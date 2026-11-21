@@ -181,6 +181,18 @@ poll_changes() { # 지난 조회 상태 파일, 지금 상태 → 사람이 읽�
   [[ -n "$line" ]] && out+=("세션 $line")
   local IFS=$'\x1f' s; s="${out[*]}"; echo "${s//$'\x1f'/; }"
 }
+transcript_input() { # Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다
+  local f line
+  f="$(awk -F'\t' '$3 == "commander" && $8 != "" { f = $8 } END { print f }' "$dir/sessions.tsv" 2>/dev/null)"
+  [[ -f "$f" ]] || { echo 0; return; }
+  # Claude: type user의 글(도구 결과·isMeta 제외). Codex: 역할 user의 message. 끝에서부터 같은 규칙(commander-input.sh)으로 고른다
+  tail -n 4000 "$f" | jq -c 'select((.type == "user" and (.isMeta | not) and (.message.content | type) == "string")
+        or (.type == "response_item" and .payload.type == "message" and .payload.role == "user"))
+      | {ts: (.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601), prompt: (if .type == "user" then .message.content else ([.payload.content[]?.text // empty] | join(" ")) end)}' 2>/dev/null |
+    tail -n 200 | tac | while IFS= read -r line; do
+      if printf '%s' "$line" | "$BIN/../hooks/commander-input.sh" --classify; then jq -r .ts <<<"$line"; break; fi
+    done | head -n 1 | grep . || echo 0
+}
 dur() { if [[ "$1" -lt 120 ]]; then echo "${1}초"; else echo "$(($1 / 60))분"; fi; }
 check_poll() {
   poll_load || return 0
@@ -191,6 +203,8 @@ check_poll() {
   input="$(cat "$dir/.commander.input" 2>/dev/null || echo 0)"
   since=$((input > p_started ? input : p_started))
   [[ $((now - since)) -ge "$p_idle" ]] || return 0
+  local tin; tin="$(transcript_input)" # hook이 놓친 입력(hook 설정 전에 뜬 세션)을 보내기 직전에 한 번 더 본다
+  [[ "${tin:-0}" -gt "$since" ]] && { since="$tin"; [[ $((now - since)) -ge "$p_idle" ]] || return 0; }
   last="$(cat "$poll.last" 2>/dev/null || echo 0)"
   [[ "$last" -lt "$since" ]] && last=0 # 사용자 입력이 새로 오면 간격을 처음부터 잰다
   [[ $((now - last)) -ge "$p_every" ]] || return 0

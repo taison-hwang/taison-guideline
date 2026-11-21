@@ -1058,6 +1058,25 @@ check "상태 조회: 결정 대기·쉼은 완료가 아니어서 감시자가 
 rm -f "$D/pending-decisions.md"
 res="$(echo '{"source":"clear"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
 check "상태 조회: /clear 뒤 Commander에 켜져 있음과 끝내는 법을 다시 알림" "printf '%s' \"\$res\" | grep -q '상태 주기 조회 켜짐' && printf '%s' \"\$res\" | grep -q '목표 A 전체' && printf '%s' \"\$res\" | grep -q 'poll done'"
+# hook을 읽기 전에 뜬 Commander: 감시자가 대화 기록(Claude·Codex)에서 마지막 사용자 입력을 같은 규칙으로 읽는다
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S.000Z; }
+TR="$WORK/cmd-transcript.jsonl"; printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\tclaude\tm\ts\tstartup\t%s\n' "$TR" >"$D/sessions.tsv"
+now=$(date +%s); echo $((now - 9000)) >"$D/.commander.input"; printf '9\tt\tworker-1\ts\t완료\tA-3\tabe\t\n' >>"$D/reports.tsv"; n="$(sent)"
+{ jq -nc --arg ts "$(iso $((now - 10)))" '{type:"user",timestamp:$ts,message:{content:"그거 말고 C부터"}}'
+  jq -nc --arg ts "$(iso $((now - 5)))" '{type:"user",timestamp:$ts,message:{content:"<hc from=\"t101\">[완료] A-3"}}'
+  jq -nc --arg ts "$(iso $((now - 3)))" '{type:"user",timestamp:$ts,message:{content:[{type:"tool_result",content:"x"}]}}'; } >"$TR"
+pw --once
+check "상태 조회: hook 기록이 없어도 Claude 대화 기록의 사용자 입력으로 간격을 다시 잼(보고·도구 결과는 빼고)" "[ \"\$(sent)\" = $n ]"
+{ jq -nc --arg ts "$(iso $((now - 700)))" '{type:"user",timestamp:$ts,message:{content:"그거 말고 C부터"}}'
+  jq -nc --arg ts "$(iso $((now - 5)))" '{type:"user",timestamp:$ts,message:{content:"[상태 조회] 사용자 입력 없이 5분"}}'; } >"$TR"
+pw --once
+check "상태 조회: 기록의 마지막 사용자 입력이 무입력 시간보다 오래면 보냄" "[ \"\$(sent)\" = $((n + 1)) ]"
+printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\tcodex\tm\ts\tstartup\t%s\n' "$TR" >"$D/sessions.tsv"
+cx_user() { jq -nc --arg ts "$(iso "$1")" --arg t "$2" '{type:"response_item",timestamp:$ts,payload:{type:"message",role:"user",content:[{type:"input_text",text:$t}]}}'; }
+{ cx_user $((now - 20)) '진행상황은?'; cx_user $((now - 5)) '[차단] B-2 결정 (orchestrator t101 · compact 0 · 11-22 10:00)'; } >"$TR"
+printf '10\tt\tworker-1\ts\t완료\tA-4\tabf\t\n' >>"$D/reports.tsv"; pw --once
+check "상태 조회: Codex 대화 기록도 같은 규칙(herdr-report 꼬리는 사용자 입력 아님)" "[ \"\$(sent)\" = $((n + 1)) ]"
+rm -f "$D/sessions.tsv"
 check "상태 조회: 끝낼 때 근거가 없으면 거부" "! pw --poll done >/dev/null 2>&1 && [ -f '$PS' ]"
 n="$(sent)"; pw --poll done '최종 [완료] 확인: 조건 3/3, main 1a2b3c PASS' >/dev/null; echo $(($(date +%s) - 9000)) >"$D/.commander.input"; echo working >"$PD/t9"; pw --once
 check "상태 조회: --poll done이면 끝나고 근거를 남기며 더 보내지 않음" "[ ! -f '$PS' ] && [ \"\$(sent)\" = $n ] && grep -q \$'\tdone\t목표 A 전체\t최종 \\[완료\\] 확인' '$D/watch/poll.history' && pw --poll status | grep -q '꺼짐'"
