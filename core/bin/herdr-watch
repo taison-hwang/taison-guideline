@@ -4,6 +4,8 @@
 #   herdr-watch --status   감시자 상태
 #   herdr-watch --stop     감시자를 끈다
 #   herdr-watch --once     한 번만 살핀다(수동 확인·테스트)
+#   herdr-watch --poll on [--idle 초] [--every 초] [--stall 초] ["<목표>"] | off | done "<근거>" | status
+#                          Commander 상태 주기 조회(아래 4)
 # 살피는 것(HERDR_WATCH_INTERVAL초마다):
 #   1. Orchestrator가 비정상으로 끝났으면(hc holder가 죽음 holder_lost, SIGKILL·OOM) "재개"로 다시 띄운다.
 #      hc kill이나 정상 종료는 사용자·Commander의 뜻이므로 다시 띄우지 않는다. 한 시간에 HERDR_WATCH_MAX_RESTARTS번까지.
@@ -11,6 +13,7 @@
 #      HERDR_WATCH_RENOTIFY초마다 다시 알린다. Commander가 holder_lost로 끝났으면 다시 띄우라고 알린다.
 #   3. Orchestrator의 [CLEAR 요청]이 Commander에 닿지 않았거나 HERDR_CLEAR_TIMEOUT초 동안 처리되지 않았으면,
 #      Orchestrator가 쉴 때 대신 정리(herdr-clear orchestrator)하고 "재개"를 보낸다.
+#   4. --poll on이면 사용자 입력이 없는 동안 Commander에 [상태 조회]를 주기적으로 보낸다(check_poll 위 설명).
 # hc holder와 다른 cgroup에서 돌아야 holder가 OOM으로 죽어도 남는다. systemd가 없으면 setsid로 띄운다(holder와 같이 죽을 수 있다).
 # 프로젝트에 살아 있는 세션도, 할 일도 없이 HERDR_WATCH_IDLE_EXIT초가 지나면 스스로 끝난다.
 # 기록: <handoff>/watch.log
@@ -27,7 +30,7 @@ unit="herdr-watch-$(printf '%s' "$PROJECT" | tr -c 'A-Za-z0-9_.-' '_')"
 env_watch="${HERDR_WATCH:-}" # 환경 변수가 있으면 harness.env보다 앞선다(시험·일시 끄기)
 load_env() {
   HERDR_WATCH=1 HERDR_WATCH_INTERVAL=60 HERDR_WATCH_MAX_RESTARTS=3 HERDR_WATCH_RENOTIFY=1800 HERDR_CLEAR_TIMEOUT=1800
-  HERDR_WATCH_IDLE_EXIT=21600
+  HERDR_WATCH_IDLE_EXIT=21600 HERDR_POLL_IDLE=300 HERDR_POLL_EVERY=300 HERDR_POLL_STALL=1800
   # shellcheck disable=SC1091
   [[ -f "$BIN/../harness.env" ]] && . "$BIN/../harness.env" >/dev/null 2>&1
   [[ -n "$env_watch" ]] && HERDR_WATCH="$env_watch"
@@ -141,8 +144,124 @@ check_clear() {
   fi
 }
 
+# ── 상태 주기 조회(--poll) ────────────────────────────────────────────────
+# Commander가 자율주행 목표를 넘긴 뒤 켠다. 사용자 입력이 HERDR_POLL_IDLE초 없으면 HERDR_POLL_EVERY초마다
+# Commander에 "[상태 조회]"를 보내 상태판·실행 상태를 읽게 한다. 사용자 입력 시각은 commander-input.sh hook이 남긴다
+# (hc send로 온 보고·전달과 이 조회는 사용자 입력으로 세지 않는다). Commander가 일하는 중이면 보내지 않고,
+# 지난 조회 뒤 바뀐 것이 없으면 HERDR_POLL_STALL초가 지날 때까지 보내지 않는다. 쉬거나 결정을 기다리는 것은
+# 완료가 아니므로 감시자가 끄지 않는다. Commander가 최종 [완료]를 시작 계약 전체로 확인한 뒤 --poll done으로 끝낸다.
+poll="$state/poll"
+poll_load() { # 설정을 읽는다. 꺼져 있으면 1
+  [[ -f "$poll" ]] || return 1
+  p_started=0 p_idle=300 p_every=300 p_stall=1800 p_goal=""
+  # shellcheck disable=SC1090
+  . "$poll"
+}
+poll_snapshot() { # 바뀌었는지 견줄 상태: 상태판·결정 요청 내용, 보고 수, 세션별 상태(Commander 빼고)
+  local f
+  for f in "$ROOT/docs/status/status-board.md" "$dir/pending-decisions.md"; do
+    if [[ -f "$f" ]]; then printf 'file %s %s\n' "${f##*/}" "$(cksum <"$f" | cut -d' ' -f1)"; else printf 'file %s -\n' "${f##*/}"; fi
+  done
+  printf 'reports %s\n' "$(grep -vc '^epoch' "$dir/reports.tsv" 2>/dev/null || true)"
+  hc ls --json --label "project=$PROJECT" 2>/dev/null | enrich |
+    jq -r '.[] | select(.labels.role != "commander") | "session \(.labels.role // "?")(\(.address)) \((.status | if type == "object" then .state else . end) // .state // "?")"' 2>/dev/null | sort
+}
+poll_changes() { # 지난 조회 상태 파일, 지금 상태 → 사람이 읽는 변화 요약(없으면 빈 줄)
+  local old="$1" new="$2" out=() n0 n1 line
+  [[ -s "$old" ]] || { echo "첫 조회"; return; }
+  grep -q '^file status-board.md' <<<"$(grep -vxFf "$old" <<<"$new")" && out+=("상태판")
+  grep -q '^file pending-decisions.md' <<<"$(grep -vxFf "$old" <<<"$new")" && out+=("결정 요청")
+  n0="$(awk '$1 == "reports" { print $2 }' "$old")"; n1="$(awk '$1 == "reports" { print $2 }' <<<"$new")"
+  if [[ "${n1:-0}" -gt "${n0:-0}" ]]; then
+    line="$(grep -v '^epoch' "$dir/reports.tsv" 2>/dev/null | tail -n +"$((n0 + 1))" | awk -F'\t' '{ printf "%s%s [%s] %s", (n++ ? ", " : ""), $3, $5, $6 } END { if (n > 4) printf " 외" }' | cut -c1-300)"
+    out+=("보고 $((n1 - n0))건(${line})")
+  fi
+  line="$(join -a1 -a2 -e '없음' -o '0,1.2,2.2' <(awk '$1 == "session" { print $2, $3 }' "$old" | sort) <(awk '$1 == "session" { print $2, $3 }' <<<"$new" | sort) |
+    awk '$2 != $3 { printf "%s%s %s→%s", (n++ ? ", " : ""), $1, $2, $3 }')"
+  [[ -n "$line" ]] && out+=("세션 $line")
+  local IFS=$'\x1f' s; s="${out[*]}"; echo "${s//$'\x1f'/; }"
+}
+dur() { if [[ "$1" -lt 120 ]]; then echo "${1}초"; else echo "$(($1 / 60))분"; fi; }
+check_poll() {
+  poll_load || return 0
+  local now cmd st last input since changes snap msg
+  now=$(date +%s)
+  cmd="$(terminals commander | jq -r '[.[] | select(.state != "finished")] | last | .address // empty')"
+  [[ -n "$cmd" ]] || return 0 # Commander가 없으면 check_commander가 사용자에게 알린다
+  input="$(cat "$dir/.commander.input" 2>/dev/null || echo 0)"
+  since=$((input > p_started ? input : p_started))
+  [[ $((now - since)) -ge "$p_idle" ]] || return 0
+  last="$(cat "$poll.last" 2>/dev/null || echo 0)"
+  [[ "$last" -lt "$since" ]] && last=0 # 사용자 입력이 새로 오면 간격을 처음부터 잰다
+  [[ $((now - last)) -ge "$p_every" ]] || return 0
+  st="$(hc get "$cmd" --json 2>/dev/null | jq -r '.status | if type == "object" then .state else . end // empty')"
+  if [[ "$st" == working ]]; then
+    [[ "$(cat "$poll.busy" 2>/dev/null)" == "$last" ]] || { echo "$last" >"$poll.busy"; log "상태 조회: Commander($cmd)가 일하는 중이라 미룸"; }
+    return 0
+  fi
+  snap="$(poll_snapshot)"
+  changes="$(poll_changes "$poll.snap" "$snap")"
+  if [[ -z "$changes" ]]; then
+    [[ $((now - last)) -ge "$p_stall" && "$last" -gt 0 ]] || {
+      [[ "$(cat "$poll.same" 2>/dev/null)" == "$last" ]] || { echo "$last" >"$poll.same"; log "상태 조회: 지난 조회 뒤 변동 없음 — 보내지 않음"; }
+      return 0
+    }
+    changes="$(dur $((now - last)))째 변동 없음 — 멈춘 곳이 없는지 본다"
+  fi
+  msg="[상태 조회] 사용자 입력 없이 $(dur $((now - since)))(감시자 herdr-watch --poll, $(dur "$p_every") 간격). 바뀐 것: ${changes}. 목표: ${p_goal:-시작 계약}. docs/status/status-board.md와 hc ls --label project=$PROJECT 로 지금 상태를 읽는다. 완료·차단·결정 요청처럼 사용자가 알아야 할 변화만 짧게 알리고, 없으면 한 줄로 끝낸다. Orchestrator를 깨워 상태를 묻지 않는다. Orchestrator의 최종 [완료]를 시작 계약 전체로 확인했으면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 이 조회를 끝낸다."
+  if hc send "$cmd" "$msg" >/dev/null 2>&1; then
+    echo "$now" >"$poll.last"; printf '%s\n' "$snap" >"$poll.snap"
+    log "상태 조회: Commander($cmd)에 보냄 — ${changes}"
+  else
+    log "상태 조회: Commander($cmd)에 보내지 못함"
+  fi
+}
+poll_cmd() { # on|off|done|status
+  local sub="${1:-status}"; shift || true
+  local idle="${HERDR_POLL_IDLE:-300}" every="${HERDR_POLL_EVERY:-300}" stall="${HERDR_POLL_STALL:-1800}" goal="" why
+  case "$sub" in
+    on)
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --idle) idle="$2"; shift 2 ;;
+          --every) every="$2"; shift 2 ;;
+          --stall) stall="$2"; shift 2 ;;
+          -*) echo "모르는 옵션: $1" >&2; exit 2 ;;
+          *) goal="$1"; shift ;;
+        esac
+      done
+      [[ "$idle$every$stall" =~ ^[0-9]+$ ]] || { echo "--idle·--every·--stall은 초 단위 숫자다" >&2; exit 2; }
+      local was=켬 said=켰다; [[ -f "$poll" ]] && was=갱신 said="이미 켜져 있어 설정을 바꿨다"
+      # 이미 켜져 있으면 설정만 바꾼다(한 프로젝트에 하나). 시작 시각은 지금으로 다시 잰다
+      { printf 'p_started=%q\np_idle=%q\np_every=%q\np_stall=%q\np_goal=%q\n' "$(date +%s)" "$idle" "$every" "$stall" "${goal:-}"; } >"$poll"
+      rm -f "$poll.last" "$poll.snap" "$poll.busy" "$poll.same"
+      printf '%s\n' "${goal:-시작 계약}" >"$poll.goal"
+      log "상태 조회 $was: 무입력 ${idle}초 뒤 ${every}초 간격, 목표: ${goal:-시작 계약}"
+      echo "상태 조회: $said — 사용자 입력이 ${idle}초 없으면 ${every}초마다 Commander에 [상태 조회]를 보낸다"
+      "$SELF" --ensure ;;
+    off | done)
+      why="$*"
+      [[ "$sub" == done && -z "$why" ]] && { echo "--poll done \"<완료 근거>\"(최종 [완료]를 확인한 근거)를 적는다" >&2; exit 2; }
+      [[ -f "$poll" ]] || { echo "상태 조회: 꺼져 있다"; exit 0; }
+      poll_load
+      printf '%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$sub" "${p_goal:-}" "${why:-}" >>"$state/poll.history"
+      rm -f "$poll" "$poll.goal" "$poll.last" "$poll.snap" "$poll.busy" "$poll.same"
+      log "상태 조회 끝($sub): ${why:-사용자 중지}"
+      echo "상태 조회: 끝냈다($sub)" ;;
+    status)
+      if poll_load; then
+        local now input last; now=$(date +%s); input="$(cat "$dir/.commander.input" 2>/dev/null || echo 0)"; last="$(cat "$poll.last" 2>/dev/null || echo 0)"
+        echo "상태 조회: 켜짐 — 무입력 ${p_idle}초 뒤 ${p_every}초 간격(변동 없으면 ${p_stall}초까지 보내지 않음), 목표: ${p_goal:-시작 계약}"
+        echo "  마지막 사용자 입력: $([[ $input -gt 0 ]] && echo "$(((now - input) / 60))분 전" || echo 없음) · 마지막 조회: $([[ $last -gt 0 ]] && echo "$(((now - last) / 60))분 전" || echo 아직)"
+      else
+        echo "상태 조회: 꺼짐"
+      fi ;;
+    *) echo "사용: herdr-watch --poll on [--idle 초] [--every 초] [--stall 초] [\"<목표>\"] | off | done \"<근거>\" | status" >&2; exit 2 ;;
+  esac
+}
+
 busy() { # 할 일이 남았거나 세션이 살아 있으면 0
-  [[ -s "$dir/pending-decisions.md" || -f "$dir/.orchestrator.clear-request" ]] && return 0
+  [[ -s "$dir/pending-decisions.md" || -f "$dir/.orchestrator.clear-request" || -f "$poll" ]] && return 0
   [[ "$(hc ls --json --label "project=$PROJECT" 2>/dev/null | jq '.terminals | length' 2>/dev/null || echo 1)" -gt 0 ]]
 }
 
@@ -153,14 +272,17 @@ once() {
   check_orchestrator
   check_commander
   check_clear
+  check_poll
 }
 
 case "${1:-}" in
   --once) once ;;
+  --poll) shift; load_env; poll_cmd "$@" ;;
   --loop)
     . "$BIN/herdr-lock.sh"
     herdr_lock "$state/lock" try || { echo "감시자가 이미 돈다" >&2; exit 0; }
     trap 'herdr_unlock "$state/lock"' EXIT
+    cksum <"$SELF" >"$state/loop.version" # --ensure가 sync로 바뀐 코드를 알아보고 다시 띄운다
     log "감시 시작(pid $$)"
     idle_since=$(date +%s)
     while :; do
@@ -173,8 +295,13 @@ case "${1:-}" in
   --ensure)
     load_env
     [[ "$HERDR_WATCH" == 1 ]] || exit 0
+    # 도는 감시 루프는 띄울 때 읽은 코드로 돈다. sync로 코드가 바뀌었으면 끄고 새로 띄운다(세션은 건드리지 않는다)
+    stale=""; [[ "$(cat "$state/loop.version" 2>/dev/null)" == "$(cksum <"$SELF")" ]] || stale=1
     if has_systemd; then
-      systemctl --user is-active --quiet "$unit" && { echo "감시자: 이미 돈다($unit)"; exit 0; }
+      if systemctl --user is-active --quiet "$unit"; then
+        [[ -n "$stale" ]] || { echo "감시자: 이미 돈다($unit)"; exit 0; }
+        systemctl --user stop "$unit" >/dev/null 2>&1; log "코드가 바뀌어 감시자를 다시 띄운다"
+      fi
       systemctl --user reset-failed "$unit" >/dev/null 2>&1
       envs=(--setenv=PATH="$PATH" --setenv=HOME="$HOME" --setenv=HERDR_PROJECT="$PROJECT")
       for v in DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY HERDR_SOCKET_PATH XDG_RUNTIME_DIR; do
@@ -184,7 +311,10 @@ case "${1:-}" in
         --working-directory="$ROOT" "${envs[@]}" -- "$SELF" --loop && { echo "감시자: 띄움($unit)"; exit 0; }
       echo "감시자: systemd로 띄우지 못해 setsid로 띄운다" >&2
     fi
-    if [[ -f "$state/pid" ]] && kill -0 "$(cat "$state/pid")" 2>/dev/null; then echo "감시자: 이미 돈다(pid $(cat "$state/pid"))"; exit 0; fi
+    if [[ -f "$state/pid" ]] && kill -0 "$(cat "$state/pid")" 2>/dev/null; then
+      [[ -n "$stale" ]] || { echo "감시자: 이미 돈다(pid $(cat "$state/pid"))"; exit 0; }
+      kill "$(cat "$state/pid")" 2>/dev/null; log "코드가 바뀌어 감시자를 다시 띄운다"; sleep 1
+    fi
     detach=(nohup); command -v setsid >/dev/null && detach=(setsid nohup)
     # 리디렉션을 subshell 전체에 걸고 exec로 바꾼다. 중간 셸이 남아 부른 쪽의 출력 파이프를 쥐면 $(herdr-session …)이 끝나지 않는다.
     # 비대화형 셸의 뒤 작업은 프로세스 그룹 리더가 아니라 setsid가 fork하지 않으므로 $!가 감시 루프의 번호다
@@ -201,5 +331,5 @@ case "${1:-}" in
     elif [[ -f "$state/pid" ]] && kill -0 "$(cat "$state/pid")" 2>/dev/null; then echo "감시자: 돈다(pid $(cat "$state/pid"))"
     else echo "감시자: 없음"; fi
     tail -n 5 "$dir/watch.log" 2>/dev/null ;;
-  *) sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2 ;;
+  *) sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2 ;;
 esac

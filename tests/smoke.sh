@@ -990,12 +990,79 @@ check "Commander가 시작하면 전하지 못한 보고를 먼저 전하게 함
 PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1 | cat >/dev/null & ep=$!
 for _ in $(seq 50); do kill -0 $ep 2>/dev/null || break; sleep 0.1; done
 check "--ensure는 부른 쪽의 출력 파이프를 붙잡지 않고, pid 파일은 감시 루프를 가리킴" "! kill -0 $ep 2>/dev/null && ps -o command= -p \"\$(cat '$D/watch/pid')\" | grep -q -- '--loop'"
+wait_for . "$D/watch/loop.version"; p1="$(cat "$D/watch/pid")"
+ens() { PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1; }
+check "--ensure: 같은 코드로 돌면 그대로 둠" "ens | grep -q '이미 돈다' && [ \"\$(cat '$D/watch/pid')\" = $p1 ]"
+echo 0 >"$D/watch/loop.version"; ens >/dev/null
+check "--ensure: sync로 코드가 바뀌었으면 감시자를 새로 띄움" "! kill -0 $p1 2>/dev/null && [ \"\$(cat '$D/watch/pid')\" != $p1 ] && grep -q '코드가 바뀌어 감시자를 다시 띄운다' '$D/watch.log'"
 XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --stop >/dev/null; kill $ep 2>/dev/null
 rm -rf "$D/watch" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; unset WD WLOG
 if command -v systemd-run >/dev/null && [ -S "${XDG_RUNTIME_DIR:-/x}/bus" ] && systemctl --user show-environment >/dev/null 2>&1; then
   check "herdr-scope: 자기 scope에서 메모리 상한을 걸고 끝 코드를 넘김" "out=\$(HERDR_SCOPE=1 '$P/.agents/bin/herdr-scope' smoke 64M -- bash -c 'cat /proc/self/cgroup; exit 7'); [ \$? -eq 7 ] && printf '%s' \"\$out\" | grep -q 'herdr-smoke-.*\\.scope'"
 fi
 check "herdr-scope: HERDR_SCOPE=0이면 그대로 실행" "[ \"\$(HERDR_SCOPE=0 '$P/.agents/bin/herdr-scope' x 1G -- echo ok)\" = ok ]"
+
+echo "== 상태 주기 조회(herdr-watch --poll)"
+PD="$WORK/pstub.d"; mkdir -p "$WORK/pstub" "$PD"; PLOG="$WORK/hcp.log"; export PD PLOG
+# Commander t7, 워커 t9. get은 status 파일의 상태를 준다
+cat >"$WORK/pstub/hc" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  ls) case "$*" in
+        *role=commander*) echo '{"terminals":[{"address":"t7","state":"live"}]}' ;;
+        *role=*) echo '{"terminals":[]}' ;;
+        *) echo '{"terminals":[{"address":"t7","state":"live"},{"address":"t9","state":"live"}]}' ;;
+      esac ;;
+  get) case "$2" in
+         t7) jq -nc --arg s "$(cat "$PD/t7")" '{address:"t7",state:"live",created_ms:1,labels:{role:"commander"},status:{app:"codex",state:$s}}' ;;
+         t9) jq -nc --arg s "$(cat "$PD/t9")" '{address:"t9",state:"live",created_ms:2,labels:{role:"worker-1"},status:{app:"claude-code",state:$s}}' ;;
+       esac ;;
+  send) printf '%s\t%s\n' "$2" "$3" >>"$PLOG" ;;
+esac
+EOF
+chmod +x "$WORK/pstub/hc"; echo done >"$PD/t7"; echo working >"$PD/t9"
+WT="$P/.agents/bin/herdr-watch"; PS="$D/watch/poll"; rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; : >"$PLOG"
+pw() { PATH="$WORK/pstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" "$@"; }
+sent() { wc -l <"$PLOG" | tr -d ' '; }
+ci() { jq -nc --arg p "$2" '{prompt:$p}' | HERDR_ROLE="$1" HERDR_PROJECT=demo "$P/.agents/hooks/commander-input.sh"; }
+check "상태 조회: 처음엔 꺼짐" "pw --poll status | grep -q '꺼짐'"
+pon() { PATH="$WORK/pstub:$PATH" HERDR_WATCH=0 HERDR_PROJECT=demo "$WT" --poll on "$@"; } # 시험은 감시 루프를 띄우지 않는다
+out1="$(pon --idle 600 --every 0 '목표 A 전체')"; out2="$(pon --idle 600 --every 0 '목표 A 전체')"
+check "상태 조회: 켜기, 다시 켜면 설정만 바꿈(한 프로젝트에 하나)" "printf '%s' \"\$out1\" | grep -q '켰다' && printf '%s' \"\$out2\" | grep -q '이미 켜져' && [ \"\$(ls '$D/watch' | grep -c '^poll\$')\" = 1 ] && pw --poll status | grep '목표 A 전체' >/dev/null"
+check "상태 조회: 잘못된 간격은 거부" "! pon --every 5m >/dev/null 2>&1"
+set_env "s/^p_started=.*/p_started=$(($(date +%s) - 4000))/" "$PS"
+ci commander '이제 B도 해 주세요'
+check "사용자 입력 hook: 사용자가 친 글은 입력 시각을 남김" "[ -s '$D/.commander.input' ]"
+echo 1 >"$D/.commander.input"
+ci commander '<hc from="t101">[완료] A-1 끝 (orchestrator t101 · 11-22 10:00)'; ci commander '[상태 조회] 사용자 입력 없이 5분'; ci worker-1 '아무 글'
+ci commander '[차단] B-1 결정 필요 (orchestrator  · compact 0 · 11-22 10:00)'; ci commander '이전 결정은 A (commander 2026-11-22 10:00 보냄)'
+check "사용자 입력 hook: hc send로 온 보고(감쌈·herdr-report 꼬리)·herdr-tell 전달·감시자 조회·다른 역할은 세지 않음" "[ \"\$(cat '$D/.commander.input')\" = 1 ]"
+date +%s >"$D/.commander.input"; pw --once
+check "상태 조회: 사용자 입력 뒤 무입력 시간이 안 찼으면 보내지 않음" "[ \"\$(sent)\" = 0 ]"
+echo $(($(date +%s) - 700)) >"$D/.commander.input"; pw --once
+check "상태 조회: 무입력 시간이 차면 Commander에 [상태 조회]를 보냄(Orchestrator 아님)" "[ \"\$(sent)\" = 1 ] && grep -q \$'^t7\t\\[상태 조회\\] 사용자 입력 없이 11분' '$PLOG' && grep -q '첫 조회' '$PLOG' && grep -q 'Orchestrator를 깨워 상태를 묻지 않는다' '$PLOG' && grep -q 'poll done' '$PLOG'"
+pw --once
+check "상태 조회: 지난 조회 뒤 변동이 없으면 보내지 않음" "[ \"\$(sent)\" = 1 ] && grep -q '변동 없음 — 보내지 않음' '$D/watch.log'"
+printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n1\tt\tworker-1\ts\t완료\tA-1\tabc\t\n' >"$D/reports.tsv"; echo done >"$PD/t9"; pw --once
+check "상태 조회: 바뀐 것(보고, 세션 상태)을 적어 보냄" "[ \"\$(sent)\" = 2 ] && tail -n 1 '$PLOG' | grep -q 'worker-1 \\[완료\\] A-1' && tail -n 1 '$PLOG' | grep -q 'worker-1(t9) working→done'"
+echo working >"$PD/t7"; printf '2\tt\torchestrator\ts\t차단\tB-1\t\t\n' >>"$D/reports.tsv"; pw --once; pw --once
+check "상태 조회: Commander가 일하는 중이면 보내지 않고 쌓지 않음(기록도 한 번)" "[ \"\$(sent)\" = 2 ] && [ \"\$(grep -c '일하는 중이라 미룸' '$D/watch.log')\" = 1 ]"
+echo done >"$PD/t7"; pw --once
+check "상태 조회: 쉬면 미룬 변화를 보냄" "[ \"\$(sent)\" = 3 ] && tail -n 1 '$PLOG' | grep -q 'orchestrator \\[차단\\] B-1'"
+date +%s >"$D/.commander.input"; printf '3\tt\tworker-1\ts\t완료\tA-2\tabd\t\n' >>"$D/reports.tsv"; pw --once
+check "상태 조회: 새 사용자 입력은 간격을 처음부터 잼" "[ \"\$(sent)\" = 3 ]"
+echo $(($(date +%s) - 4000)) >"$D/.commander.input"; pw --once; echo $(($(date +%s) - 2000)) >"$PS.last"; pw --once
+check "상태 조회: 오래 변동이 없으면 HERDR_POLL_STALL 뒤 한 번 알림" "[ \"\$(sent)\" = 5 ] && tail -n 1 '$PLOG' | grep -q '33분째 변동 없음'"
+echo working >"$PD/t9"; : >"$D/pending-decisions.md"
+check "상태 조회: 결정 대기·쉼은 완료가 아니어서 감시자가 끄지 않음" "pw --once; [ -f '$PS' ]"
+rm -f "$D/pending-decisions.md"
+res="$(echo '{"source":"clear"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
+check "상태 조회: /clear 뒤 Commander에 켜져 있음과 끝내는 법을 다시 알림" "printf '%s' \"\$res\" | grep -q '상태 주기 조회 켜짐' && printf '%s' \"\$res\" | grep -q '목표 A 전체' && printf '%s' \"\$res\" | grep -q 'poll done'"
+check "상태 조회: 끝낼 때 근거가 없으면 거부" "! pw --poll done >/dev/null 2>&1 && [ -f '$PS' ]"
+n="$(sent)"; pw --poll done '최종 [완료] 확인: 조건 3/3, main 1a2b3c PASS' >/dev/null; echo $(($(date +%s) - 9000)) >"$D/.commander.input"; echo working >"$PD/t9"; pw --once
+check "상태 조회: --poll done이면 끝나고 근거를 남기며 더 보내지 않음" "[ ! -f '$PS' ] && [ \"\$(sent)\" = $n ] && grep -q \$'\tdone\t목표 A 전체\t최종 \\[완료\\] 확인' '$D/watch/poll.history' && pw --poll status | grep -q '꺼짐'"
+check "상태 조회: 사용자 입력 hook을 Claude·Codex에 등록" "jq -e '.hooks.UserPromptSubmit[].hooks[] | select(.command | endswith(\"commander-input.sh\"))' '$P/.claude/settings.json' >/dev/null && jq -e '.hooks.UserPromptSubmit[].hooks[] | select(.command | endswith(\"commander-input.sh\"))' '$P/.codex/hooks.json' >/dev/null"
+rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; unset PD PLOG
 
 echo "== 넓은 패턴 kill 막기"
 GK="$P/.agents/hooks/guard-kill.py"; GM="$WORK/gk-main"; git init -q -b main "$GM"; git -C "$GM" -c user.email=t@t -c user.name=t commit -q --allow-empty -m i

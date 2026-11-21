@@ -46,6 +46,10 @@ skill="${HERDR_HOME:-.}/.agents/skills/running-herdr-autopilot"
     echo "[전하지 못한 보고] Commander가 없는 동안 Orchestrator가 남긴 보고가 $(grep -c '^- ' "$dir/pending-decisions.md") 건 있다($dir/pending-decisions.md)."
     echo "먼저 그 파일을 읽어 결정 요청을 사용자에게 전하고, 전한 줄은 pending-decisions.done.md 끝으로 옮긴다(감시자가 이 파일이 비어 있지 않으면 계속 알린다)."
   fi
+  if [ "$HERDR_ROLE" = commander ] && [ -f "$dir/watch/poll" ]; then
+    echo "[상태 주기 조회 켜짐] 사용자 입력이 없는 동안 감시자가 [상태 조회]를 보낸다(목표: $(head -c 200 "$dir/watch/poll.goal" 2>/dev/null)). 받으면 상태판과 hc ls로 읽고 사용자가 알아야 할 변화만 짧게 알린다. Orchestrator에 상태를 묻지 않는다."
+    echo "Orchestrator의 최종 [완료]를 시작 계약 전체로 확인하면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 끝낸다. 상태: .agents/bin/herdr-watch --poll status"
+  fi
   if [ "$role_file" = worker ]; then
     echo '모든 턴은 herdr-report "[완료] <내용>" 로 끝낸다. 화면에 쓴 글은 아무도 읽지 않는다.'
   fi
