@@ -36,12 +36,11 @@ def narrowed(text, cwd, root):
     """패턴·파이프라인이 이 linked worktree 안의 경로(최상위 경로 자체는 제외)로 좁혀졌는가."""
     if root is None:
         return False
-    for form in {root, cwd, os.path.realpath(cwd)}:
-        if form and form.startswith(root) and (form + "/") in text:
-            return True
     if re.search(r"\$\{?PWD\}?/\S|\$\(pwd\)/\S", text):
         return os.path.realpath(cwd).startswith(root)
-    return (root + "/") in text
+    # macOS의 /var·/tmp는 /private/... 링크다. 사용자는 링크 쪽 경로를 쓰므로 둘 다 받는다
+    roots = {root, root[len("/private"):] if root.startswith("/private/") else root}
+    return any((r + "/") in text for r in roots)
 
 
 def mask(command):

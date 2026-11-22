@@ -247,7 +247,9 @@ poll_cmd() { # on|off|done|status
       [[ "$idle$every$stall" =~ ^[0-9]+$ ]] || { echo "--idle·--every·--stall은 초 단위 숫자다" >&2; exit 2; }
       local was=켬 said=켰다; [[ -f "$poll" ]] && was=갱신 said="이미 켜져 있어 설정을 바꿨다"
       # 이미 켜져 있으면 설정만 바꾼다(한 프로젝트에 하나). 시작 시각은 지금으로 다시 잰다
-      { printf 'p_started=%q\np_idle=%q\np_every=%q\np_stall=%q\np_goal=%q\n' "$(date +%s)" "$idle" "$every" "$stall" "${goal:-}"; } >"$poll"
+      # 목표는 작은따옴표로 감싼다. bash 3.2(macOS)의 %q는 한글을 깨진 바이트로 적어 sed·grep이 못 읽는다
+      local q="'\\''"
+      { printf 'p_started=%s\np_idle=%s\np_every=%s\np_stall=%s\np_goal=%s\n' "$(date +%s)" "$idle" "$every" "$stall" "'${goal//\'/$q}'"; } >"$poll"
       rm -f "$poll.last" "$poll.snap" "$poll.busy" "$poll.same"
       printf '%s\n' "${goal:-시작 계약}" >"$poll.goal"
       log "상태 조회 $was: 무입력 ${idle}초 뒤 ${every}초 간격, 목표: ${goal:-시작 계약}"
