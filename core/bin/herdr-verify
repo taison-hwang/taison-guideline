@@ -283,11 +283,11 @@ watchdog() { # 검증 세션 PID. 실행 시간(경과 - 대기)이나 대기가
   local now waited=0 used=0 why left sp=""
   trap '[[ -n "$sp" ]] && { kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; }; exit 0' TERM # 끝날 때 자기가 띄운 sleep도 거둔다(회수까지)
   nap() { sleep "$1" & sp=$!; wait "$sp"; sp=""; }
-  while kill -0 "$1" 2>/dev/null; do
+  while kill -0 "$1" 2>/dev/null && [[ ! -f "$waitdir/.end" ]]; do # 세션이 끝났으면(정리·회수 중) 더 재지 않는다
     # 감시 주기와 남은 실행·대기 예산 중 짧은 만큼 잔다(상한을 넘긴 채 주기만큼 더 돌지 않게)
     left="$(awk -v p="$HERDR_VERIFY_POLL" -v a="$((HERDR_VERIFY_TIMEOUT))" -v b="$HERDR_VERIFY_WAIT_MAX" -v u="$used" -v q="$waited" \
       'BEGIN { m = p; if (a - u < m) m = a - u; if (b - q < m) m = b - q; if (m < 0.2) m = 0.2; printf "%.2f", m }')"
-    nap "$left"
+    nap "$left"; [[ -f "$waitdir/.end" ]] && return 0
     now="$(now_f)"; waited="$(queue_waited "$now")"; used="$(awk -v n="$now" -v s="$start" -v q="$waited" 'BEGIN { printf "%.3f", n - s - q }')"
     why="$(over "$used" "$waited")" || continue
     echo "$why $used $waited" >"$waitdir/.reason"
@@ -315,6 +315,7 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   trap '[[ -n "$wpid" ]] && { kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null; }; [[ -n "$apid" ]] && { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; }; echo "독립 검증을 취소했다"; exit 143' TERM INT
   # 검증 세션은 자기 scope(cgroup)에서 메모리 상한을 두고 돈다. OOM이 나도 이 검증만 끝난다
   (cd "$wt" || exit 2
+    set -m # 검증 세션을 자기 프로세스 묶음(PGID = 그 PID)에서 띄운다. timeout이 없어도 아래에서 묶음째 거둔다
     "$BIN/herdr-scope" "$HERDR_PROJECT-$HERDR_ROLE-verify" "$HERDR_HEAVY_MEM_MAX" -- \
       env "${UNSETS[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false HERDR_VERIFY_RECORD="$out_file" HERDR_QUEUE_WAIT_DIR="$waitdir" \
       "${TIMEOUT[@]}" "${AGENT[@]}" <"$wt/.herdr-prompt.md" >"$wt/.herdr-stdout" 2>"$wt/.herdr-stderr" &
@@ -342,9 +343,8 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   waited="$(queue_waited "$end")"; used="$(awk -v n="$end" -v s="$start" -v q="$waited" 'BEGIN { printf "%.3f", n - s - q }')"
   secs="$(awk -v n="$end" -v s="$start" 'BEGIN { printf "%d", n - s + 0.5 }')"
   wait_s="$(awk -v q="$waited" 'BEGIN { printf "%d", q + 0.5 }')" run_s="$(awk -v u="$used" 'BEGIN { printf "%d", u + 0.5 }')"
-  stop_why=""
-  [[ -f "$waitdir/.reason" ]] && read -r stop_why _ _ <"$waitdir/.reason"
-  [[ -n "$stop_why" ]] || stop_why="$(over "$used" "$waited")"
+  # 판정은 끝난 때 잰 값으로만 정한다. 감시 루프가 끊었다면 그때 이미 상한을 넘었으므로 여기서도 넘는다
+  stop_why="$(over "$used" "$waited")"
   [[ -n "$stop_why" || "$rc" == 124 ]] && rc=124 # 실행·대기 상한을 넘긴 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
   case "$stop_why" in
     run) why="실행 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT}초를 넘었다(실행 ${used}초, 대기열 대기 ${waited}초는 세지 않음)" ;;

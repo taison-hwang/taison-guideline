@@ -645,6 +645,9 @@ v="\$(cat "$V/verdict.next" 2>/dev/null || echo PASS)"
 # QUEUE: 실제 herdr-queue로 짧은 명령을 넣는다(앞 자리를 다른 줄이 쥐고 있으면 대기열에서 기다린다). RUNLONG: 오래 실행한다
 [ "\$v" = QUEUE ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 1 >/dev/null 2>&1; v=PASS; }
 [ "\$v" = RUNLONG ] && { sleep 97.3; v=PASS; }
+# CLEANUP: TERM을 무시하고 3.3초 뒤 스스로 끝나는 자식을 남기고 곧바로 PASS. SHORT: 0.5초 뒤 PASS
+[ "\$v" = CLEANUP ] && { ( trap '' TERM; exec sleep 3.3 ) & v=PASS; }
+[ "\$v" = SHORT ] && { sleep 0.5; v=PASS; }
 [ "\$v" = BGLEAK ] && { sleep 97.3 & v=PASS; } # 뒤에 띄운 프로세스를 남기고 판정을 쓴 뒤 끝난다
 [ "\$v" = QLONG ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 97.3 >/dev/null 2>&1; v=PASS; }
 # LATE: 감시 주기 사이에 상한을 넘긴 뒤 PASS를 쓴다. EARLY: PASS를 먼저 써 두고 상한을 넘겨 멈춘다
@@ -804,6 +807,21 @@ if [ -r /proc/self/task ]; then
   check "독립 검증: 검증자가 뒤에 띄워 둔 프로세스도 실행기가 끝나기 전에 끝냄(기존 결함), 판정은 그대로 PASS: $r5" "[ '$r5' = '0 0 ' ]"
   check "독립 검증: 대기열 명령을 돌리던 검증을 취소하면 그 명령까지 끝난 뒤 실행기가 끝남(기존 결함): $r4" "[ '$r4' = '143 0 ' ]"
 fi
+# 상한 안에 끝난 PASS는 끝난 뒤의 정리·실행기 지연이 길어도 그대로(HV-1 2회째 지적: 감시 루프가 끝난 뒤에 남긴 사유로 버렸다)
+set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=2/; s/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=0.5/' "$P/.agents/harness.env"
+echo CLEANUP >"$V/verdict.next"; echo k1 >k1.txt; vcommit k1; t0=$(date +%s)
+"$VF" --criteria "$V/crit.txt" V-40 >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
+check "독립 검증: 끝난 뒤 남은 자손을 거두는 데 상한보다 오래 걸려도 판정은 끝난 때 기준(PASS), 그 자손도 거둔 뒤 끝남" "[ $rc -eq 0 ] && [ $el -ge 3 ] && [ \"\$('$VF' --status V-40 | cut -d' ' -f1)\" = PASS ] && ! pgrep -fx 'sleep 3.3' >/dev/null"
+echo SHORT >"$V/verdict.next"; echo k2 >k2.txt; vcommit k2
+n0=$(wc -l <"$V/agent.log"); "$VF" --criteria "$V/crit.txt" V-41 >/dev/null 2>&1 & vp=$!
+for _ in $(seq 100); do [ "$(wc -l <"$V/agent.log")" -gt "$n0" ] && break; sleep 0.05; done; kill -STOP $vp; sleep 3; kill -CONT $vp; wait $vp; rc=$?
+check "독립 검증: 실행기만 멈췄다 깨어나도 상한 안에 끝난 PASS는 그대로" "[ $rc -eq 0 ] && [ \"\$('$VF' --status V-41 | cut -d' ' -f1)\" = PASS ]"
+# timeout 명령이 없는 환경(macOS 기본 등)에서도 검증 세션의 프로세스 묶음을 거둔다
+mkdir -p "$WORK/notimeout"; for f in /usr/bin/* /bin/*; do b="${f##*/}"; [ "$b" = timeout ] || [ -e "$WORK/notimeout/$b" ] || ln -s "$f" "$WORK/notimeout/$b"; done
+echo BGLEAK >"$V/verdict.next"; echo k3 >k3.txt; vcommit k3
+r6="$(PATH="$V/bin:$WORK/stub2:$WORK/notimeout" python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-42)"
+check "독립 검증: timeout이 없어도 판정(PASS)을 내고 검증자가 남긴 프로세스를 거둔 뒤 끝남: $r6" "[ '$r6' = '0 0 ' ] && ! PATH='$WORK/notimeout' command -v timeout >/dev/null"
+set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/; s/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=7.7/' "$P/.agents/harness.env"
 # 기존 결함(기준판도 같음): PASS를 먼저 써 두고 상한을 넘겨 멈추면 그 PASS를 채택했다
 echo EARLY >"$V/verdict.next"; echo q9 >q9.txt; vcommit q9
 "$VF" --criteria "$V/crit.txt" V-33 >/dev/null 2>&1; rc=$?
