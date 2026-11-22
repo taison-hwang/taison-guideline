@@ -257,29 +257,37 @@ for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE
 done
 # 바깥 timeout은 마지막 안전판이다(실행 제한 + 대기 상한). 실행 시간은 아래 감시 루프가 잰다
 TIMEOUT=(); command -v timeout >/dev/null && TIMEOUT=(timeout -k 30 "$((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))")
-queue_waited() { # 지금(epoch) → 이 검증 세션의 herdr-queue가 기다린 초. 구간이 겹치면 한 번만 센다
+now_f() { local t="${EPOCHREALTIME:-}"; if [[ -n "$t" ]]; then echo "${t/,/.}"; else date +%s; fi; } # 소수 초(bash 5), 없으면 초
+queue_waited() { # 지금(epoch) → 이 검증 세션의 herdr-queue가 기다린 초(소수). 구간이 겹치면 한 번만 센다
   local f s e pid
   for f in "$waitdir"/*; do
     [[ -f "$f" ]] || continue
-    read -r s e <"$f" || true
-    [[ "$s" =~ ^[0-9]+$ ]] || continue
+    s="" e=""; read -r s e <"$f" || true
+    [[ "$s" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
     if [[ -z "${e:-}" ]]; then # 아직 기다리는 중. 그 프로세스가 죽었으면 마지막으로 적은 때 끝난 것으로 본다
       pid="${f##*/}"; pid="${pid%%-*}"
       if kill -0 "$pid" 2>/dev/null; then e="$1"; else e="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f")"; fi
     fi
     echo "$s $e"
-  done | sort -n | awk '{ if ($1 > ce) { t += ce - cs; cs = $1; ce = $2 } else if ($2 > ce) ce = $2 } END { print t + ce - cs }'
+  done | sort -n | awk '{ if ($1 > ce) { t += ce - cs; cs = $1; ce = $2 } else if ($2 > ce) ce = $2 } END { printf "%.3f\n", t + ce - cs }'
+}
+over() { # 실행 초, 대기 초 → 넘은 상한(run|wait). 넘지 않았으면 끝 코드 1
+  awk -v u="$1" -v q="$2" -v r="$HERDR_VERIFY_TIMEOUT" -v w="$HERDR_VERIFY_WAIT_MAX" 'BEGIN { if (u >= r) print "run"; else if (q >= w) print "wait"; else exit 1 }'
 }
 watchdog() { # 검증 세션 PID. 실행 시간(경과 - 대기)이나 대기가 상한을 넘으면 끊고 이유를 남긴다
-  local now waited used
+  local now waited=0 used=0 why left sp=""
+  trap '[[ -n "$sp" ]] && kill "$sp" 2>/dev/null; exit 0' TERM # 끝날 때 자기가 띄운 sleep도 거둔다
+  nap() { sleep "$1" & sp=$!; wait "$sp"; sp=""; }
   while kill -0 "$1" 2>/dev/null; do
-    sleep "$HERDR_VERIFY_POLL"
-    now=$(date +%s); waited="$(queue_waited "$now")"; used=$((now - start - waited))
-    if [[ "$used" -ge "$HERDR_VERIFY_TIMEOUT" ]]; then echo "run $used $waited" >"$waitdir/.reason"
-    elif [[ "$waited" -ge "$HERDR_VERIFY_WAIT_MAX" ]]; then echo "wait $used $waited" >"$waitdir/.reason"
-    else continue; fi
+    # 감시 주기와 남은 실행·대기 예산 중 짧은 만큼 잔다(상한을 넘긴 채 주기만큼 더 돌지 않게)
+    left="$(awk -v p="$HERDR_VERIFY_POLL" -v a="$((HERDR_VERIFY_TIMEOUT))" -v b="$HERDR_VERIFY_WAIT_MAX" -v u="$used" -v q="$waited" \
+      'BEGIN { m = p; if (a - u < m) m = a - u; if (b - q < m) m = b - q; if (m < 0.2) m = 0.2; printf "%.2f", m }')"
+    nap "$left"
+    now="$(now_f)"; waited="$(queue_waited "$now")"; used="$(awk -v n="$now" -v s="$start" -v q="$waited" 'BEGIN { printf "%.3f", n - s - q }')"
+    why="$(over "$used" "$waited")" || continue
+    echo "$why $used $waited" >"$waitdir/.reason"
     kill -TERM "$1" 2>/dev/null # timeout이 받아 검증 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
-    for _ in $(seq 40); do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
+    for _ in $(seq 40); do kill -0 "$1" 2>/dev/null || return 0; nap 1; done
     kill -KILL "$1" 2>/dev/null
     return 0
   done
@@ -293,7 +301,7 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
     AGENT=(claude -p "${PERM[@]}" --model "$model" --effort "$effort" --no-chrome --settings "$BIN/../config/claude-slim-settings.json")
   fi
   echo "독립 검증: $task ${sha:0:12} · $tool $model/$effort · 범위 ${base:0:12}..${sha:0:12} · ${n}회째"
-  start=$(date +%s)
+  start="$(now_f)"
   printf '%s\n' "$prompt" >"$wt/.herdr-prompt.md"
   # 검증 세션을 이 프로세스의 자식으로 바로 띄운다(exec). 이 실행기가 TERM을 받으면(검사 FAIL로 취소) 그 세션도 끝낸다
   apid="" wpid=""
@@ -308,15 +316,20 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   wpid=$!
   wait "$apid"
   rc=$?
+  end="$(now_f)"
   kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
   trap - TERM INT
-  secs=$(($(date +%s) - start))
-  waited="$(queue_waited "$(date +%s)")"; stop_why=""
+  # 끝난 때로 다시 잰다. 감시 루프가 자는 사이에 상한을 넘기고 끝났어도 시간 초과다
+  waited="$(queue_waited "$end")"; used="$(awk -v n="$end" -v s="$start" -v q="$waited" 'BEGIN { printf "%.3f", n - s - q }')"
+  secs="$(awk -v n="$end" -v s="$start" 'BEGIN { printf "%d", n - s + 0.5 }')"
+  wait_s="$(awk -v q="$waited" 'BEGIN { printf "%d", q + 0.5 }')" run_s="$(awk -v u="$used" 'BEGIN { printf "%d", u + 0.5 }')"
+  stop_why=""
   [[ -f "$waitdir/.reason" ]] && read -r stop_why _ _ <"$waitdir/.reason"
-  [[ -n "$stop_why" || "$rc" == 124 ]] && rc=124 # 실행·대기 상한으로 끊은 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
+  [[ -n "$stop_why" ]] || stop_why="$(over "$used" "$waited")"
+  [[ -n "$stop_why" || "$rc" == 124 ]] && rc=124 # 실행·대기 상한을 넘긴 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
   case "$stop_why" in
-    run) why="실행 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT}초를 넘어 끊었다(대기열 대기 ${waited}초는 세지 않음)" ;;
-    wait) why="대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=${HERDR_VERIFY_WAIT_MAX}초를 넘어 끊었다(실행 $((secs - waited))초)" ;;
+    run) why="실행 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT}초를 넘었다(실행 ${used}초, 대기열 대기 ${waited}초는 세지 않음)" ;;
+    wait) why="대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=${HERDR_VERIFY_WAIT_MAX}초를 넘었다(대기 ${waited}초, 실행 ${used}초)" ;;
     *) [[ "$rc" == 124 ]] && why="바깥 시간 제한(실행 ${HERDR_VERIFY_TIMEOUT}초 + 대기 ${HERDR_VERIFY_WAIT_MAX}초)을 넘었다" || why="" ;;
   esac
 
@@ -326,10 +339,15 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   else cp "$wt/.herdr-stdout" "$record" 2>/dev/null || : >"$record"
   fi
   result="$(grep -m1 -oE '판정:[[:space:]]*(PASS|ISSUES|BLOCKED)' "$record" | grep -oE 'PASS|ISSUES|BLOCKED')"
+  # 시간 초과(실행·대기 상한, 바깥 timeout)로 끝났으면 기록에 판정 줄이 있어도 채택하지 않는다.
+  # 상한 뒤에 쓴 판정이거나, 먼저 써 두고 확인을 끝내지 못한 판정이다
+  local late=""; [[ "$rc" == 124 && -n "$result" ]] && { late="$result"; result=""; }
   if [[ -z "$result" ]]; then
     # 판정 줄 없이 끝났다: 도구 거절, 즉시 종료, 시간 초과. 검증자의 판단이 아니므로 ERROR로 적고 횟수에 세지 않는다
     result=ERROR
-    { echo "판정 없음(ERROR, 검증 횟수에 세지 않음)"; echo; echo "검증 세션이 판정 줄을 남기지 않았다(끝 코드 $rc, ${secs}초 중 대기열 대기 ${waited}초·실행 $((secs - waited))초${why:+. $why})."
+    { echo "판정 없음(ERROR, 검증 횟수에 세지 않음)"; echo
+      if [[ -n "$late" ]]; then echo "검증 세션이 시간 상한을 넘겨 끝나 기록의 판정($late)을 채택하지 않았다(끝 코드 $rc, ${secs}초 중 대기열 대기 ${wait_s}초·실행 ${run_s}초${why:+. $why})."
+      else echo "검증 세션이 판정 줄을 남기지 않았다(끝 코드 $rc, ${secs}초 중 대기열 대기 ${wait_s}초·실행 ${run_s}초${why:+. $why})."; fi
       echo "--- stderr 끝부분"; tail -n 30 "$wt/.herdr-stderr" 2>/dev/null; echo "--- 남긴 내용"; cat "$record"; } >"$record.tmp" && mv "$record.tmp" "$record"
   fi
 }
@@ -349,6 +367,6 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(d
 case "$result" in
   PASS) notify "[판정] $task PASS ${sha:0:12} $record — herdr-report \"[완료] $task …\"로 보낸다(판정이 자동으로 붙는다)."; exit 0 ;;
   ISSUES) notify "[판정] $task ISSUES ${sha:0:12} $record — 기록의 차단 지적을 고쳐 커밋하고 다시 보낸다(지적 항목만 다시 본다). 지적이 틀렸다고 보면 근거 명령과 출력을 herdr-verify --focus로 넘긴다. 남은 횟수 $((HERDR_VERIFY_MAX_ROUNDS - n))번."; exit 1 ;;
-  ERROR) notify "[판정] $task ERROR ${sha:0:12} $record — 검증 도구가 판정 없이 끝났다(끝 코드 $rc, ${secs}초 중 대기 ${waited}초${why:+, $why}). 하네스·도구 원인이라 횟수에 세지 않는다. 기록의 stderr로 원인을 보고, 풀었으면 다시 보낸다(오류 $((errors + 1))/${HERDR_VERIFY_MAX_ERRORS})."; exit 6 ;;
+  ERROR) notify "[판정] $task ERROR ${sha:0:12} $record — 검증 도구가 판정 없이 끝났다(끝 코드 $rc, ${secs}초 중 대기 ${wait_s}초${why:+, $why}). 하네스·도구 원인이라 횟수에 세지 않는다. 기록의 stderr로 원인을 보고, 풀었으면 다시 보낸다(오류 $((errors + 1))/${HERDR_VERIFY_MAX_ERRORS})."; exit 6 ;;
   *) notify "[판정] $task BLOCKED ${sha:0:12} $record — 검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시, 아니면 herdr-report \"[차단] $task …\"로 올린다."; exit 4 ;;
 esac

@@ -272,7 +272,7 @@ def cmd_run(a):
         try:
             os.makedirs(wait_dir, exist_ok=True)
             with open(os.path.join(wait_dir, f"{os.getpid()}-{me['id']}"), "w") as f:
-                f.write(f"{int(entered)}" + (f" {int(end)}" if end else "") + "\n")
+                f.write(f"{entered:.3f}" + (f" {end:.3f}" if end else "") + "\n")
         except OSError:
             pass
 

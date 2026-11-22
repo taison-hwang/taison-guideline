@@ -644,7 +644,10 @@ v="\$(cat "$V/verdict.next" 2>/dev/null || echo PASS)"
 [ "\$v" = SLOW ] && { sleep 3; v=PASS; }
 # QUEUE: 실제 herdr-queue로 짧은 명령을 넣는다(앞 자리를 다른 줄이 쥐고 있으면 대기열에서 기다린다). RUNLONG: 오래 실행한다
 [ "\$v" = QUEUE ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 1 >/dev/null 2>&1; v=PASS; }
-[ "\$v" = RUNLONG ] && { sleep 97.3; v=PASS; } # 다른 프로세스(감시자 sleep 60 등)와 겹치지 않는 값
+[ "\$v" = RUNLONG ] && { sleep 97.3; v=PASS; }
+# LATE: 감시 주기 사이에 상한을 넘긴 뒤 PASS를 쓴다. EARLY: PASS를 먼저 써 두고 상한을 넘겨 멈춘다
+[ "\$v" = LATE ] && { sleep 5.6; v=PASS; }
+[ "\$v" = EARLY ] && { printf '판정: PASS\n' >"\$HERDR_VERIFY_RECORD"; sleep 97.3; exit 0; } # 다른 프로세스(감시자 sleep 60 등)와 겹치지 않는 값
 [ "\$v" = SILENT ] && exit 0
 printf '판정: %s\n\n- 항목 결과\n' "\$v" >"\$HERDR_VERIFY_RECORD"
 AGENT
@@ -735,11 +738,11 @@ check "독립 검증: 대기열에서 실행 제한(4초)보다 오래 기다려
 check "독립 검증: 검증자에게 대기 시간은 실행 제한에 세지 않는다고 알림" "grep -q '대기열에서 기다린 시간은 이 검증의 실행 시간 제한(4초)에 세지 않는다' '$V/prompt.last'"
 echo RUNLONG >"$V/verdict.next"; echo q2 >q2.txt; vcommit q2; t0=$(date +%s)
 "$VF" --criteria "$V/crit.txt" V-14 >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
-check "독립 검증: 실제 실행이 제한을 넘으면 끊고 ERROR(실행 시간 제한, 횟수에 세지 않음)" "[ $rc -eq 6 ] && [ $el -lt 20 ] && grep -q '실행 시간 제한 HERDR_VERIFY_TIMEOUT=4초를 넘어 끊었다' \"\$(vrec V-14)\" && grep -q '끝 코드 124' \"\$(vrec V-14)\" && ! pgrep -fx 'sleep 97.3' >/dev/null"
+check "독립 검증: 실제 실행이 제한을 넘으면 끊고 ERROR(실행 시간 제한, 횟수에 세지 않음)" "[ $rc -eq 6 ] && [ $el -lt 20 ] && grep -q '실행 시간 제한 HERDR_VERIFY_TIMEOUT=4초를 넘었다' \"\$(vrec V-14)\" && grep -q '끝 코드 124' \"\$(vrec V-14)\" && ! pgrep -fx 'sleep 97.3' >/dev/null"
 set_env 's/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=3/' "$P/.agents/harness.env"; grep -q '^HERDR_VERIFY_WAIT_MAX=' "$P/.agents/harness.env" || printf 'HERDR_VERIFY_WAIT_MAX=3\n' >>"$P/.agents/harness.env"
 echo QUEUE >"$V/verdict.next"; echo q3 >q3.txt; vcommit q3; hold 15; t0=$(date +%s)
 "$VF" --criteria "$V/crit.txt" V-15 >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
-check "독립 검증: 대기가 HERDR_VERIFY_WAIT_MAX를 넘으면 끊고 ERROR(대기 상한), 대기열 줄도 정리" "[ $rc -eq 6 ] && [ $el -lt 14 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=3초를 넘어' \"\$(vrec V-15)\" && ! grep -q 'worker-13-verify' <<<\"\$('$P/.agents/bin/herdr-queue' 2>/dev/null)\""
+check "독립 검증: 대기가 HERDR_VERIFY_WAIT_MAX를 넘으면 끊고 ERROR(대기 상한), 대기열 줄도 정리" "[ $rc -eq 6 ] && [ $el -lt 14 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=3초를 넘었다' \"\$(vrec V-15)\" && ! grep -q 'worker-13-verify' <<<\"\$('$P/.agents/bin/herdr-queue' 2>/dev/null)\""
 kill %% 2>/dev/null; pkill -f 'herdr-queue run --role other-full' 2>/dev/null; wait 2>/dev/null
 set_env 's/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=7200/' "$P/.agents/harness.env"
 echo RUNLONG >"$V/verdict.next"; echo q4 >q4.txt; vcommit q4
@@ -747,7 +750,30 @@ echo RUNLONG >"$V/verdict.next"; echo q4 >q4.txt; vcommit q4
 check "독립 검증: 취소(TERM)는 검증 세션을 끝내고 143, 판정·ERROR를 남기지 않음" "[ $rc -eq 143 ] && grep -q '독립 검증을 취소했다' '$WORK/v16.out' && ! awk -F'\t' '\$4==\"V-16\"' '$D/verdicts.tsv' | grep -q . && sleep 1 && ! pgrep -fx 'sleep 97.3' >/dev/null"
 echo SILENT >"$V/verdict.next"; echo q5 >q5.txt; vcommit q5
 "$VF" --criteria "$V/crit.txt" V-17 >/dev/null 2>&1; rc=$?
-check "독립 검증: 판정 없이 바로 끝나면(실패) 시간 초과 문구 없이 ERROR" "[ $rc -eq 6 ] && ! grep -q '끊었다' \"\$(vrec V-17)\" && grep -q '대기열 대기 0초' \"\$(vrec V-17)\""
+check "독립 검증: 판정 없이 바로 끝나면(실패) 시간 초과 문구 없이 ERROR" "[ $rc -eq 6 ] && ! grep -q '넘었다' \"\$(vrec V-17)\" && grep -q '대기열 대기 0초' \"\$(vrec V-17)\""
+# 감시 주기(7.7초)가 상한보다 길어도 끝난 때 다시 잰다(ohmystock HARNESS-VERIFY-WAIT ISSUES: 주기 사이에 끝나면 PASS로 채택)
+set_env 's/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=7.7/' "$P/.agents/harness.env"
+echo LATE >"$V/verdict.next"; echo q6 >q6.txt; vcommit q6
+"$VF" --criteria "$V/crit.txt" V-18 >/dev/null 2>&1; rc=$?
+check "독립 검증: 실행 상한(4초)을 넘기는 검증은 PASS를 쓰기 전에 끊거나 채택하지 않아 ERROR, --status NONE(완료 관문이 열리지 않음)" "[ $rc -eq 6 ] && grep -q '실행 시간 제한 HERDR_VERIFY_TIMEOUT=4초를 넘었다' \"\$(vrec V-18)\" && [ \"\$('$VF' --status V-18)\" = NONE ]"
+# 감시 루프가 늦어도(멈춤) 끝난 때 다시 재어 상한 뒤의 PASS를 채택하지 않는다
+echo LATE >"$V/verdict.next"; echo q10 >q10.txt; vcommit q10
+"$VF" --criteria "$V/crit.txt" V-34 >/dev/null 2>&1 & vp=$!; sleep 1
+wd="$(pgrep -P $vp -f 'herdr-verify' | head -n 1)"; [ -n "$wd" ] && kill -STOP "$wd"; sleep 6; [ -n "$wd" ] && kill -CONT "$wd"; wait $vp; rc=$?
+check "독립 검증: 감시 루프가 늦어 끊지 못해도 끝난 때 실행 시간을 다시 재어 상한 뒤 PASS를 채택하지 않음" "[ -n '$wd' ] && [ $rc -eq 6 ] && grep -q '판정(PASS)을 채택하지 않았다' \"\$(vrec V-34)\" && grep -q '실행 시간 제한 HERDR_VERIFY_TIMEOUT=4초를 넘었다' \"\$(vrec V-34)\" && [ \"\$('$VF' --status V-34)\" = NONE ]"
+set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=20/; s/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=3/' "$P/.agents/harness.env"
+echo QUEUE >"$V/verdict.next"; echo q7 >q7.txt; vcommit q7; hold 5.5
+"$VF" --criteria "$V/crit.txt" V-19 >/dev/null 2>&1; rc=$?; wait
+check "독립 검증: 대기 상한(3초)을 넘긴 뒤 끝난 PASS도 채택하지 않음" "[ $rc -eq 6 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=3초를 넘었다' \"\$(vrec V-19)\" && [ \"\$('$VF' --status V-19)\" = NONE ]"
+set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/; s/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=7200/' "$P/.agents/harness.env"
+echo PASS >"$V/verdict.next"; echo q8 >q8.txt; vcommit q8
+"$VF" --criteria "$V/crit.txt" V-32 >/dev/null 2>&1; rc=$?
+check "독립 검증: 상한 안에 끝난 PASS는 그대로(긴 감시 주기여도 기다리지 않고 끝남)" "[ $rc -eq 0 ] && [ \"\$('$VF' --status V-32 | cut -d' ' -f1)\" = PASS ]"
+check "독립 검증: 정상·취소·즉시 실패 뒤 감시 루프의 sleep이 남지 않음" "! pgrep -fx 'sleep [0-9]+\\.[0-9]{2}' >/dev/null"
+# 기존 결함(기준판도 같음): PASS를 먼저 써 두고 상한을 넘겨 멈추면 그 PASS를 채택했다
+echo EARLY >"$V/verdict.next"; echo q9 >q9.txt; vcommit q9
+"$VF" --criteria "$V/crit.txt" V-33 >/dev/null 2>&1; rc=$?
+check "독립 검증: 먼저 써 둔 PASS도 상한을 넘겨 끝나면 채택하지 않음(기존 결함)" "[ $rc -eq 6 ] && grep -q '판정(PASS)을 채택하지 않았다' \"\$(vrec V-33)\" && [ \"\$('$VF' --status V-33)\" = NONE ] && ! pgrep -fx 'sleep 97.3' >/dev/null"
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=3600/; /^HERDR_VERIFY_POLL=/d' "$P/.agents/harness.env"; unset HERDR_HEAVY_DIR HERDR_HEAVY_POLL HERDR_HEAVY_FORCE_SLOTS
 # 앞 기록이 길면 글자 단위로 자른다(바이트로 자르면 한글이 끊겨 도구가 거절한다)
 echo ISSUES >"$V/verdict.next"; echo g >g.txt; vcommit g
