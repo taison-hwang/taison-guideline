@@ -17,6 +17,8 @@
 #   설치: codex 명령이 없으면 바꾼다.
 #   실행: codex가 판정 줄 없이 끝나면(로그인·모델 거절 등) 같은 검증을 대체 도구로 한 번 더 돌린다. 시간 초과는 제외한다.
 # 검증 세션은 자기 systemd scope에서 돈다(herdr-scope, 메모리 상한 HERDR_HEAVY_MEM_MAX).
+# 시간 제한: HERDR_VERIFY_TIMEOUT은 실행 시간이다. 검증 세션이 herdr-queue로 넣은 명령이 대기열·시작 가드에서 기다린 시간
+#   (겹치면 한 번)은 세지 않는다. 기다린 시간이 HERDR_VERIFY_WAIT_MAX를 넘어도 끊는다. 둘 다 끝 코드 124로 보고 ERROR로 적는다.
 set -uo pipefail
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() { sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
@@ -73,7 +75,7 @@ notify() { # 결과 기록. 뒤에서 돌 때는 이 세션에 [판정]을 보�
 
 HERDR_WORKER_TOOL="" HERDR_WORKER_MODEL="" HERDR_WORKER_EFFORT=""
 HERDR_VERIFIER_TOOL="" HERDR_VERIFIER_MODEL="" HERDR_VERIFIER_EFFORT=""
-HERDR_VERIFY_TIMEOUT=3600 HERDR_VERIFY_MAX_ROUNDS=3 HERDR_VERIFY_MAX_ERRORS=2 HERDR_AUTONOMOUS=1
+HERDR_VERIFY_TIMEOUT=3600 HERDR_VERIFY_WAIT_MAX=7200 HERDR_VERIFY_POLL=5 HERDR_VERIFY_MAX_ROUNDS=3 HERDR_VERIFY_MAX_ERRORS=2 HERDR_AUTONOMOUS=1
 HERDR_VERIFIER_LIMIT_PCT=95 HERDR_VERIFIER_FALLBACK_TOOL="" HERDR_VERIFIER_FALLBACK_MODEL="" HERDR_VERIFIER_FALLBACK_EFFORT=""
 HERDR_HEAVY_MEM_MAX=50%
 # shellcheck disable=SC1091
@@ -203,11 +205,11 @@ git worktree add -q --detach "$wt" "$sha" || { echo "검증용 worktree를 만�
 # 끝날 때(끝 신호 포함)는 이 실행이 만든 폴더만 지운다. 표를 넣어 두고, 같은 경로에 다른 실행이 새로 만든 폴더면 남긴다
 own="$$-$(date +%s)-$RANDOM"; printf '%s\n' "$own" >"$wt/.herdr-owner"
 cleanup() {
-  if [[ "$(cat "$wt/.herdr-owner" 2>/dev/null)" == "$own" ]]; then git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; fi
+  if [[ "$(cat "$wt/.herdr-owner" 2>/dev/null)" == "$own" ]]; then git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"; [[ -n "${waitdir:-}" ]] && rm -rf "$waitdir"; fi
   git worktree prune 2>/dev/null; release
 }
 trap cleanup EXIT
-out_file="$wt/.herdr-verdict.md" last_msg="$wt/.herdr-last-message.md"
+out_file="$wt/.herdr-verdict.md" last_msg="$wt/.herdr-last-message.md" waitdir="$wt.queue-wait"
 
 utf8_clean() { # 잘못된 UTF-8 바이트를 버린다
   if command -v iconv >/dev/null; then iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; else python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "ignore"))'; fi
@@ -222,7 +224,7 @@ prompt="$(
 - 커밋 메시지, 주석, 문서의 설명은 근거가 아니다. 아래 [배정]의 수용 기준마다 실제로 실행하거나 코드를 읽어 확인한다.
 - 사용자가 쓰는 경로를 실행한다. 테스트 통과만으로 기능이 동작한다고 판정하지 않는다.
 - [배정]에 "독립 검증" 항목이 있으면 그 항목을 적힌 순서(위험이 큰 것부터)대로 본다. 수용 기준 전체를 다시 하지 않는다.
-- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 $BIN/herdr-queue run --role ${HERDR_ROLE}-verify -- <명령> 으로 돌린다. 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
+- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 $BIN/herdr-queue run --role ${HERDR_ROLE}-verify -- <명령> 으로 돌린다. 대기열에서 기다린 시간은 이 검증의 실행 시간 제한(${HERDR_VERIFY_TIMEOUT}초)에 세지 않는다(대기 상한 ${HERDR_VERIFY_WAIT_MAX}초). 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
 - 차단 기준: 재현 명령과 출력으로 증명한 것만 막는다. 사용자가 겪을 버그, 실패한 검사, 이번 변경으로 틀려진 문서가 해당한다. 이미 있던 문제, 스타일, 가능성만 있는 위험은 막지 않고 후속 제안으로 적는다. 찾은 문제를 사소하다고 넘기지 말고 이 기준으로 나눈다.
 - 기록: ${out_file} 에 쓴다. 첫 줄은 정확히 "판정: PASS", "판정: ISSUES", "판정: BLOCKED" 중 하나다. 이어서 항목별 결과, 실행한 명령과 출력, 차단 결함(재현 명령과 출력), 후속 제안을 적는다. BLOCKED는 실행할 수 없었던 이유를 적는다.
 - 끝나면 마지막 메시지에 판정 줄을 한 번 더 쓴다.
@@ -253,7 +255,35 @@ for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE
   CLAUDE_CODE_EXECPATH CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SSE_PORT CLAUDE_PID CLAUDE_EFFORT; do
   UNSETS+=(-u "$v")
 done
-TIMEOUT=(); command -v timeout >/dev/null && TIMEOUT=(timeout -k 30 "$HERDR_VERIFY_TIMEOUT")
+# 바깥 timeout은 마지막 안전판이다(실행 제한 + 대기 상한). 실행 시간은 아래 감시 루프가 잰다
+TIMEOUT=(); command -v timeout >/dev/null && TIMEOUT=(timeout -k 30 "$((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))")
+queue_waited() { # 지금(epoch) → 이 검증 세션의 herdr-queue가 기다린 초. 구간이 겹치면 한 번만 센다
+  local f s e pid
+  for f in "$waitdir"/*; do
+    [[ -f "$f" ]] || continue
+    read -r s e <"$f" || true
+    [[ "$s" =~ ^[0-9]+$ ]] || continue
+    if [[ -z "${e:-}" ]]; then # 아직 기다리는 중. 그 프로세스가 죽었으면 마지막으로 적은 때 끝난 것으로 본다
+      pid="${f##*/}"; pid="${pid%%-*}"
+      if kill -0 "$pid" 2>/dev/null; then e="$1"; else e="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f")"; fi
+    fi
+    echo "$s $e"
+  done | sort -n | awk '{ if ($1 > ce) { t += ce - cs; cs = $1; ce = $2 } else if ($2 > ce) ce = $2 } END { print t + ce - cs }'
+}
+watchdog() { # 검증 세션 PID. 실행 시간(경과 - 대기)이나 대기가 상한을 넘으면 끊고 이유를 남긴다
+  local now waited used
+  while kill -0 "$1" 2>/dev/null; do
+    sleep "$HERDR_VERIFY_POLL"
+    now=$(date +%s); waited="$(queue_waited "$now")"; used=$((now - start - waited))
+    if [[ "$used" -ge "$HERDR_VERIFY_TIMEOUT" ]]; then echo "run $used $waited" >"$waitdir/.reason"
+    elif [[ "$waited" -ge "$HERDR_VERIFY_WAIT_MAX" ]]; then echo "wait $used $waited" >"$waitdir/.reason"
+    else continue; fi
+    kill -TERM "$1" 2>/dev/null # timeout이 받아 검증 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
+    for _ in $(seq 40); do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
+    kill -KILL "$1" 2>/dev/null
+    return 0
+  done
+}
 run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, secs, result를 남긴다
   if [[ "$tool" == codex ]]; then
     PERM=(--sandbox workspace-write); [[ "$HERDR_AUTONOMOUS" == 1 ]] && PERM=(--dangerously-bypass-approvals-and-sandbox)
@@ -266,17 +296,29 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   start=$(date +%s)
   printf '%s\n' "$prompt" >"$wt/.herdr-prompt.md"
   # 검증 세션을 이 프로세스의 자식으로 바로 띄운다(exec). 이 실행기가 TERM을 받으면(검사 FAIL로 취소) 그 세션도 끝낸다
-  apid=""
-  trap '[[ -n "$apid" ]] && { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; }; echo "독립 검증을 취소했다"; exit 143' TERM INT
+  apid="" wpid=""
+  rm -rf "$waitdir"; mkdir -p "$waitdir"
+  trap '[[ -n "$wpid" ]] && kill "$wpid" 2>/dev/null; [[ -n "$apid" ]] && { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; }; echo "독립 검증을 취소했다"; exit 143' TERM INT
   # 검증 세션은 자기 scope(cgroup)에서 메모리 상한을 두고 돈다. OOM이 나도 이 검증만 끝난다
   (cd "$wt" && exec "$BIN/herdr-scope" "$HERDR_PROJECT-$HERDR_ROLE-verify" "$HERDR_HEAVY_MEM_MAX" -- \
-    env "${UNSETS[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false HERDR_VERIFY_RECORD="$out_file" \
+    env "${UNSETS[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false HERDR_VERIFY_RECORD="$out_file" HERDR_QUEUE_WAIT_DIR="$waitdir" \
     "${TIMEOUT[@]}" "${AGENT[@]}" <"$wt/.herdr-prompt.md" >"$wt/.herdr-stdout" 2>"$wt/.herdr-stderr") &
   apid=$!
+  watchdog "$apid" &
+  wpid=$!
   wait "$apid"
   rc=$?
+  kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
   trap - TERM INT
   secs=$(($(date +%s) - start))
+  waited="$(queue_waited "$(date +%s)")"; stop_why=""
+  [[ -f "$waitdir/.reason" ]] && read -r stop_why _ _ <"$waitdir/.reason"
+  [[ -n "$stop_why" || "$rc" == 124 ]] && rc=124 # 실행·대기 상한으로 끊은 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
+  case "$stop_why" in
+    run) why="실행 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT}초를 넘어 끊었다(대기열 대기 ${waited}초는 세지 않음)" ;;
+    wait) why="대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=${HERDR_VERIFY_WAIT_MAX}초를 넘어 끊었다(실행 $((secs - waited))초)" ;;
+    *) [[ "$rc" == 124 ]] && why="바깥 시간 제한(실행 ${HERDR_VERIFY_TIMEOUT}초 + 대기 ${HERDR_VERIFY_WAIT_MAX}초)을 넘었다" || why="" ;;
+  esac
 
   # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지. 판정 줄이 없으면 BLOCKED
   if [[ -s "$out_file" ]]; then cp "$out_file" "$record"
@@ -287,7 +329,7 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   if [[ -z "$result" ]]; then
     # 판정 줄 없이 끝났다: 도구 거절, 즉시 종료, 시간 초과. 검증자의 판단이 아니므로 ERROR로 적고 횟수에 세지 않는다
     result=ERROR
-    { echo "판정 없음(ERROR, 검증 횟수에 세지 않음)"; echo; echo "검증 세션이 판정 줄을 남기지 않았다(끝 코드 $rc, ${secs}초, 124면 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT})."
+    { echo "판정 없음(ERROR, 검증 횟수에 세지 않음)"; echo; echo "검증 세션이 판정 줄을 남기지 않았다(끝 코드 $rc, ${secs}초 중 대기열 대기 ${waited}초·실행 $((secs - waited))초${why:+. $why})."
       echo "--- stderr 끝부분"; tail -n 30 "$wt/.herdr-stderr" 2>/dev/null; echo "--- 남긴 내용"; cat "$record"; } >"$record.tmp" && mv "$record.tmp" "$record"
   fi
 }
@@ -307,6 +349,6 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(d
 case "$result" in
   PASS) notify "[판정] $task PASS ${sha:0:12} $record — herdr-report \"[완료] $task …\"로 보낸다(판정이 자동으로 붙는다)."; exit 0 ;;
   ISSUES) notify "[판정] $task ISSUES ${sha:0:12} $record — 기록의 차단 지적을 고쳐 커밋하고 다시 보낸다(지적 항목만 다시 본다). 지적이 틀렸다고 보면 근거 명령과 출력을 herdr-verify --focus로 넘긴다. 남은 횟수 $((HERDR_VERIFY_MAX_ROUNDS - n))번."; exit 1 ;;
-  ERROR) notify "[판정] $task ERROR ${sha:0:12} $record — 검증 도구가 판정 없이 끝났다(끝 코드 $rc, ${secs}초). 하네스·도구 원인이라 횟수에 세지 않는다. 기록의 stderr로 원인을 보고, 풀었으면 다시 보낸다(오류 $((errors + 1))/${HERDR_VERIFY_MAX_ERRORS})."; exit 6 ;;
+  ERROR) notify "[판정] $task ERROR ${sha:0:12} $record — 검증 도구가 판정 없이 끝났다(끝 코드 $rc, ${secs}초 중 대기 ${waited}초${why:+, $why}). 하네스·도구 원인이라 횟수에 세지 않는다. 기록의 stderr로 원인을 보고, 풀었으면 다시 보낸다(오류 $((errors + 1))/${HERDR_VERIFY_MAX_ERRORS})."; exit 6 ;;
   *) notify "[판정] $task BLOCKED ${sha:0:12} $record — 검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시, 아니면 herdr-report \"[차단] $task …\"로 올린다."; exit 4 ;;
 esac

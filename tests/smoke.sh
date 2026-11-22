@@ -642,6 +642,9 @@ env | grep -E '^(HERDR_ROLE|HC_TERMINAL_ID|CLAUDECODE)=' >>"$V/agent.env"
 cat >"$V/prompt.last"
 v="\$(cat "$V/verdict.next" 2>/dev/null || echo PASS)"
 [ "\$v" = SLOW ] && { sleep 3; v=PASS; }
+# QUEUE: 실제 herdr-queue로 짧은 명령을 넣는다(앞 자리를 다른 줄이 쥐고 있으면 대기열에서 기다린다). RUNLONG: 오래 실행한다
+[ "\$v" = QUEUE ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 1 >/dev/null 2>&1; v=PASS; }
+[ "\$v" = RUNLONG ] && { sleep 97.3; v=PASS; } # 다른 프로세스(감시자 sleep 60 등)와 겹치지 않는 값
 [ "\$v" = SILENT ] && exit 0
 printf '판정: %s\n\n- 항목 결과\n' "\$v" >"\$HERDR_VERIFY_RECORD"
 AGENT
@@ -721,6 +724,31 @@ n0="$(wc -l <"$V/agent.log")"; out="$("$VF" --criteria "$V/crit.txt" V-05 2>&1)"
 check "ERROR가 HERDR_VERIFY_MAX_ERRORS번 쌓이면 띄우지 않음" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '검증 도구 오류 반복' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
 echo PASS >"$V/verdict.next"
 check "--focus면 ERROR 상한 뒤에도 다시 검증" "'$VF' --focus '도구 설정을 고쳤다' --criteria '$V/crit.txt' V-05 >/dev/null 2>&1"
+# 실행 시간 제한은 대기열에서 기다린 시간을 빼고 잰다(CHECK-AFF: 대기 43분 뒤 실행 중 3600초에 걸림)
+export HERDR_HEAVY_DIR="$WORK/heavy-verify" HERDR_HEAVY_POLL=0.2 HERDR_HEAVY_FORCE_SLOTS=1; mkdir -p "$HERDR_HEAVY_DIR"
+set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/' "$P/.agents/harness.env"; printf 'HERDR_VERIFY_POLL=1\n' >>"$P/.agents/harness.env"
+hold() { "$P/.agents/bin/herdr-queue" run --role other-full -- sleep "$1" >/dev/null 2>&1 & sleep 1; } # 대기열 자리를 쥔다
+vrec() { awk -F'\t' -v t="$1" '$4 == t { r = $9 } END { print r }' "$D/verdicts.tsv"; }
+echo QUEUE >"$V/verdict.next"; echo q1 >q1.txt; vcommit q1; hold 8; t0=$(date +%s)
+"$VF" --criteria "$V/crit.txt" V-13 >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0)); wait
+check "독립 검증: 대기열에서 실행 제한(4초)보다 오래 기다려도 실행 시간만 세어 판정(PASS)" "[ $rc -eq 0 ] && [ $el -ge 6 ] && awk -F'\t' '\$4==\"V-13\" && \$8==\"PASS\"' '$D/verdicts.tsv' | grep -q ."
+check "독립 검증: 검증자에게 대기 시간은 실행 제한에 세지 않는다고 알림" "grep -q '대기열에서 기다린 시간은 이 검증의 실행 시간 제한(4초)에 세지 않는다' '$V/prompt.last'"
+echo RUNLONG >"$V/verdict.next"; echo q2 >q2.txt; vcommit q2; t0=$(date +%s)
+"$VF" --criteria "$V/crit.txt" V-14 >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
+check "독립 검증: 실제 실행이 제한을 넘으면 끊고 ERROR(실행 시간 제한, 횟수에 세지 않음)" "[ $rc -eq 6 ] && [ $el -lt 20 ] && grep -q '실행 시간 제한 HERDR_VERIFY_TIMEOUT=4초를 넘어 끊었다' \"\$(vrec V-14)\" && grep -q '끝 코드 124' \"\$(vrec V-14)\" && ! pgrep -fx 'sleep 97.3' >/dev/null"
+set_env 's/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=3/' "$P/.agents/harness.env"; grep -q '^HERDR_VERIFY_WAIT_MAX=' "$P/.agents/harness.env" || printf 'HERDR_VERIFY_WAIT_MAX=3\n' >>"$P/.agents/harness.env"
+echo QUEUE >"$V/verdict.next"; echo q3 >q3.txt; vcommit q3; hold 15; t0=$(date +%s)
+"$VF" --criteria "$V/crit.txt" V-15 >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
+check "독립 검증: 대기가 HERDR_VERIFY_WAIT_MAX를 넘으면 끊고 ERROR(대기 상한), 대기열 줄도 정리" "[ $rc -eq 6 ] && [ $el -lt 14 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=3초를 넘어' \"\$(vrec V-15)\" && ! grep -q 'worker-13-verify' <<<\"\$('$P/.agents/bin/herdr-queue' 2>/dev/null)\""
+kill %% 2>/dev/null; pkill -f 'herdr-queue run --role other-full' 2>/dev/null; wait 2>/dev/null
+set_env 's/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=7200/' "$P/.agents/harness.env"
+echo RUNLONG >"$V/verdict.next"; echo q4 >q4.txt; vcommit q4
+"$VF" --criteria "$V/crit.txt" V-16 >"$WORK/v16.out" 2>&1 & vp=$!; sleep 2; kill -TERM $vp; wait $vp; rc=$?
+check "독립 검증: 취소(TERM)는 검증 세션을 끝내고 143, 판정·ERROR를 남기지 않음" "[ $rc -eq 143 ] && grep -q '독립 검증을 취소했다' '$WORK/v16.out' && ! awk -F'\t' '\$4==\"V-16\"' '$D/verdicts.tsv' | grep -q . && sleep 1 && ! pgrep -fx 'sleep 97.3' >/dev/null"
+echo SILENT >"$V/verdict.next"; echo q5 >q5.txt; vcommit q5
+"$VF" --criteria "$V/crit.txt" V-17 >/dev/null 2>&1; rc=$?
+check "독립 검증: 판정 없이 바로 끝나면(실패) 시간 초과 문구 없이 ERROR" "[ $rc -eq 6 ] && ! grep -q '끊었다' \"\$(vrec V-17)\" && grep -q '대기열 대기 0초' \"\$(vrec V-17)\""
+set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=3600/; /^HERDR_VERIFY_POLL=/d' "$P/.agents/harness.env"; unset HERDR_HEAVY_DIR HERDR_HEAVY_POLL HERDR_HEAVY_FORCE_SLOTS
 # 앞 기록이 길면 글자 단위로 자른다(바이트로 자르면 한글이 끊겨 도구가 거절한다)
 echo ISSUES >"$V/verdict.next"; echo g >g.txt; vcommit g
 "$VF" --criteria "$V/crit.txt" V-07 >/dev/null 2>&1
