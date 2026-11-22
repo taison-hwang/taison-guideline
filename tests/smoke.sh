@@ -645,6 +645,8 @@ v="\$(cat "$V/verdict.next" 2>/dev/null || echo PASS)"
 # QUEUE: 실제 herdr-queue로 짧은 명령을 넣는다(앞 자리를 다른 줄이 쥐고 있으면 대기열에서 기다린다). RUNLONG: 오래 실행한다
 [ "\$v" = QUEUE ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 1 >/dev/null 2>&1; v=PASS; }
 [ "\$v" = RUNLONG ] && { sleep 97.3; v=PASS; }
+[ "\$v" = BGLEAK ] && { sleep 97.3 & v=PASS; } # 뒤에 띄운 프로세스를 남기고 판정을 쓴 뒤 끝난다
+[ "\$v" = QLONG ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 97.3 >/dev/null 2>&1; v=PASS; }
 # LATE: 감시 주기 사이에 상한을 넘긴 뒤 PASS를 쓴다. EARLY: PASS를 먼저 써 두고 상한을 넘겨 멈춘다
 [ "\$v" = LATE ] && { sleep 5.6; v=PASS; }
 [ "\$v" = EARLY ] && { printf '판정: PASS\n' >"\$HERDR_VERIFY_RECORD"; sleep 97.3; exit 0; } # 다른 프로세스(감시자 sleep 60 등)와 겹치지 않는 값
@@ -769,7 +771,39 @@ set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/; s/^HERDR_VERIFY_WAI
 echo PASS >"$V/verdict.next"; echo q8 >q8.txt; vcommit q8
 "$VF" --criteria "$V/crit.txt" V-32 >/dev/null 2>&1; rc=$?
 check "독립 검증: 상한 안에 끝난 PASS는 그대로(긴 감시 주기여도 기다리지 않고 끝남)" "[ $rc -eq 0 ] && [ \"\$('$VF' --status V-32 | cut -d' ' -f1)\" = PASS ]"
-check "독립 검증: 정상·취소·즉시 실패 뒤 감시 루프의 sleep이 남지 않음" "! pgrep -fx 'sleep [0-9]+\\.[0-9]{2}' >/dev/null"
+# 자손 회수: herdr-verify에 이 시험만의 환경 표지를 붙여 띄우고, 끝난 바로 그때 표지를 가진 산 프로세스를 센다
+# (감시 루프의 sleep, 검증자가 띄운 대기열 명령). 다른 세션의 프로세스는 표지가 없어 세지 않는다
+cat >"$WORK/reap.py" <<'PYR'
+import os, signal, subprocess, sys, time
+term, cmd = float(sys.argv[1]), sys.argv[2:]
+mark = ('HERDR_REAP_MARK=%d-%f' % (os.getpid(), time.time())).encode()
+env = dict(os.environ, HERDR_REAP_MARK=mark.decode().split('=', 1)[1])
+p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if term:
+    time.sleep(term); p.terminate()
+rc = p.wait()
+left = []
+for d in os.listdir('/proc'):
+    if not d.isdigit(): continue
+    try:
+        if mark in open(f'/proc/{d}/environ', 'rb').read().split(b'\0') and open(f'/proc/{d}/stat').read().rsplit(')', 1)[1].split()[0] != 'Z':
+            left.append(d + ':' + open(f'/proc/{d}/cmdline').read().replace('\0', ' ').strip())
+    except OSError: pass
+for c in left:
+    try: os.kill(int(c.split(':')[0]), signal.SIGKILL)
+    except OSError: pass
+print(rc, len(left), ' | '.join(left))
+PYR
+if [ -r /proc/self/task ]; then
+  echo PASS >"$V/verdict.next"; echo r1 >r1.txt; vcommit r1; r1="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-35)"
+  echo RUNLONG >"$V/verdict.next"; echo r2 >r2.txt; vcommit r2; r2="$(python3 "$WORK/reap.py" 2 "$VF" --criteria "$V/crit.txt" V-36)"
+  echo SILENT >"$V/verdict.next"; echo r3 >r3.txt; vcommit r3; r3="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-37)"
+  echo QLONG >"$V/verdict.next"; echo r4 >r4.txt; vcommit r4; r4="$(python3 "$WORK/reap.py" 2 "$VF" --criteria "$V/crit.txt" V-38)"
+  check "독립 검증: 정상·취소·즉시 실패 뒤 감시 루프의 sleep이 남지 않음: $r1 / $r2 / $r3" "[ '$r1' = '0 0 ' ] && [ '$r2' = '143 0 ' ] && [ '$r3' = '6 0 ' ]"
+  echo BGLEAK >"$V/verdict.next"; echo r5 >r5.txt; vcommit r5; r5="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-39)"
+  check "독립 검증: 검증자가 뒤에 띄워 둔 프로세스도 실행기가 끝나기 전에 끝냄(기존 결함), 판정은 그대로 PASS: $r5" "[ '$r5' = '0 0 ' ]"
+  check "독립 검증: 대기열 명령을 돌리던 검증을 취소하면 그 명령까지 끝난 뒤 실행기가 끝남(기존 결함): $r4" "[ '$r4' = '143 0 ' ]"
+fi
 # 기존 결함(기준판도 같음): PASS를 먼저 써 두고 상한을 넘겨 멈추면 그 PASS를 채택했다
 echo EARLY >"$V/verdict.next"; echo q9 >q9.txt; vcommit q9
 "$VF" --criteria "$V/crit.txt" V-33 >/dev/null 2>&1; rc=$?

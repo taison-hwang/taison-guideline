@@ -257,7 +257,12 @@ for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE
 done
 # 바깥 timeout은 마지막 안전판이다(실행 제한 + 대기 상한). 실행 시간은 아래 감시 루프가 잰다
 TIMEOUT=(); command -v timeout >/dev/null && TIMEOUT=(timeout -k 30 "$((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))")
-now_f() { local t="${EPOCHREALTIME:-}"; if [[ -n "$t" ]]; then echo "${t/,/.}"; else date +%s; fi; } # 소수 초(bash 5), 없으면 초
+now_f() { # 지금(epoch, 소수 초). bash 5의 EPOCHREALTIME, 없으면 GNU date, python3. 대기 기록(herdr-queue)과 같은 정밀도로 잰다
+  local t="${EPOCHREALTIME:-}"
+  [[ -n "$t" ]] && { echo "${t/,/.}"; return; }
+  t="$(date +%s.%N 2>/dev/null)"; [[ "$t" =~ ^[0-9]+\.[0-9]+$ ]] && { echo "$t"; return; }
+  python3 -c 'import time; print("%.6f" % time.time())'
+}
 queue_waited() { # 지금(epoch) → 이 검증 세션의 herdr-queue가 기다린 초(소수). 구간이 겹치면 한 번만 센다
   local f s e pid
   for f in "$waitdir"/*; do
@@ -266,9 +271,9 @@ queue_waited() { # 지금(epoch) → 이 검증 세션의 herdr-queue가 기다�
     [[ "$s" =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
     if [[ -z "${e:-}" ]]; then # 아직 기다리는 중. 그 프로세스가 죽었으면 마지막으로 적은 때 끝난 것으로 본다
       pid="${f##*/}"; pid="${pid%%-*}"
-      if kill -0 "$pid" 2>/dev/null; then e="$1"; else e="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f")"; fi
+      if kill -0 "$pid" 2>/dev/null; then e="$1"; else e="$(stat -c %.3Y "$f" 2>/dev/null || stat -f %Fm "$f" 2>/dev/null || stat -c %Y "$f")"; fi
     fi
-    echo "$s $e"
+    awk -v s="$s" -v e="$e" 'BEGIN { if (e < s) e = s; print s, e }' # 끝이 시작보다 앞서면(정밀도 차) 0초로 본다
   done | sort -n | awk '{ if ($1 > ce) { t += ce - cs; cs = $1; ce = $2 } else if ($2 > ce) ce = $2 } END { printf "%.3f\n", t + ce - cs }'
 }
 over() { # 실행 초, 대기 초 → 넘은 상한(run|wait). 넘지 않았으면 끝 코드 1
@@ -276,7 +281,7 @@ over() { # 실행 초, 대기 초 → 넘은 상한(run|wait). 넘지 않았으�
 }
 watchdog() { # 검증 세션 PID. 실행 시간(경과 - 대기)이나 대기가 상한을 넘으면 끊고 이유를 남긴다
   local now waited=0 used=0 why left sp=""
-  trap '[[ -n "$sp" ]] && kill "$sp" 2>/dev/null; exit 0' TERM # 끝날 때 자기가 띄운 sleep도 거둔다
+  trap '[[ -n "$sp" ]] && { kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; }; exit 0' TERM # 끝날 때 자기가 띄운 sleep도 거둔다(회수까지)
   nap() { sleep "$1" & sp=$!; wait "$sp"; sp=""; }
   while kill -0 "$1" 2>/dev/null; do
     # 감시 주기와 남은 실행·대기 예산 중 짧은 만큼 잔다(상한을 넘긴 채 주기만큼 더 돌지 않게)
@@ -288,7 +293,7 @@ watchdog() { # 검증 세션 PID. 실행 시간(경과 - 대기)이나 대기가
     echo "$why $used $waited" >"$waitdir/.reason"
     kill -TERM "$1" 2>/dev/null # timeout이 받아 검증 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
     for _ in $(seq 40); do kill -0 "$1" 2>/dev/null || return 0; nap 1; done
-    kill -KILL "$1" 2>/dev/null
+    kill -KILL "$(cat "$waitdir/.child" 2>/dev/null)" "$1" 2>/dev/null
     return 0
   done
 }
@@ -303,20 +308,34 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   echo "독립 검증: $task ${sha:0:12} · $tool $model/$effort · 범위 ${base:0:12}..${sha:0:12} · ${n}회째"
   start="$(now_f)"
   printf '%s\n' "$prompt" >"$wt/.herdr-prompt.md"
-  # 검증 세션을 이 프로세스의 자식으로 바로 띄운다(exec). 이 실행기가 TERM을 받으면(검사 FAIL로 취소) 그 세션도 끝낸다
+  # 검증 세션을 띄우고 끝난 때를 그 자리에서 적는다(실행기가 늦게 깨어나도 그 지연을 실행 시간에 세지 않게).
+  # 이 실행기가 TERM을 받으면(검사 FAIL로 취소) 감싼 셸이 TERM을 timeout에 넘겨 그 세션도 끝낸다
   apid="" wpid=""
   rm -rf "$waitdir"; mkdir -p "$waitdir"
-  trap '[[ -n "$wpid" ]] && kill "$wpid" 2>/dev/null; [[ -n "$apid" ]] && { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; }; echo "독립 검증을 취소했다"; exit 143' TERM INT
+  trap '[[ -n "$wpid" ]] && { kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null; }; [[ -n "$apid" ]] && { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; }; echo "독립 검증을 취소했다"; exit 143' TERM INT
   # 검증 세션은 자기 scope(cgroup)에서 메모리 상한을 두고 돈다. OOM이 나도 이 검증만 끝난다
-  (cd "$wt" && exec "$BIN/herdr-scope" "$HERDR_PROJECT-$HERDR_ROLE-verify" "$HERDR_HEAVY_MEM_MAX" -- \
-    env "${UNSETS[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false HERDR_VERIFY_RECORD="$out_file" HERDR_QUEUE_WAIT_DIR="$waitdir" \
-    "${TIMEOUT[@]}" "${AGENT[@]}" <"$wt/.herdr-prompt.md" >"$wt/.herdr-stdout" 2>"$wt/.herdr-stderr") &
+  (cd "$wt" || exit 2
+    "$BIN/herdr-scope" "$HERDR_PROJECT-$HERDR_ROLE-verify" "$HERDR_HEAVY_MEM_MAX" -- \
+      env "${UNSETS[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false HERDR_VERIFY_RECORD="$out_file" HERDR_QUEUE_WAIT_DIR="$waitdir" \
+      "${TIMEOUT[@]}" "${AGENT[@]}" <"$wt/.herdr-prompt.md" >"$wt/.herdr-stdout" 2>"$wt/.herdr-stderr" &
+    c=$!; echo "$c" >"$waitdir/.child"
+    trap 'kill -TERM "$c" 2>/dev/null' TERM INT
+    while :; do wait "$c"; r=$?; kill -0 "$c" 2>/dev/null || break; done # TERM으로 깬 wait는 다시 기다린다
+    now_f >"$waitdir/.end"
+    # timeout이 만든 프로세스 묶음(그 PID)에 아직 산 것이 있으면(검증자가 띄운 대기열 명령 등) 끝내고 빌 때까지 기다린다
+    alive() { ps -eo pgid=,stat= 2>/dev/null | awk -v g="$c" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'; }
+    if alive; then
+      kill -TERM -- "-$c" 2>/dev/null
+      for _ in $(seq 50); do alive || break; sleep 0.1; done
+      alive && kill -KILL -- "-$c" 2>/dev/null
+    fi
+    exit "$r") &
   apid=$!
   watchdog "$apid" &
   wpid=$!
   wait "$apid"
   rc=$?
-  end="$(now_f)"
+  end="$(cat "$waitdir/.end" 2>/dev/null)"; [[ "$end" =~ ^[0-9]+(\.[0-9]+)?$ ]] || end="$(now_f)"
   kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
   trap - TERM INT
   # 끝난 때로 다시 잰다. 감시 루프가 자는 사이에 상한을 넘기고 끝났어도 시간 초과다
@@ -330,7 +349,7 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   case "$stop_why" in
     run) why="실행 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT}초를 넘었다(실행 ${used}초, 대기열 대기 ${waited}초는 세지 않음)" ;;
     wait) why="대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=${HERDR_VERIFY_WAIT_MAX}초를 넘었다(대기 ${waited}초, 실행 ${used}초)" ;;
-    *) [[ "$rc" == 124 ]] && why="바깥 시간 제한(실행 ${HERDR_VERIFY_TIMEOUT}초 + 대기 ${HERDR_VERIFY_WAIT_MAX}초)을 넘었다" || why="" ;;
+    *) [[ "$rc" == 124 ]] && why="끝 코드 124: 바깥 시간 제한(실행 ${HERDR_VERIFY_TIMEOUT}초 + 대기 ${HERDR_VERIFY_WAIT_MAX}초)이 끝났거나 도구가 124로 끝났다" || why="" ;;
   esac
 
   # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지. 판정 줄이 없으면 BLOCKED
