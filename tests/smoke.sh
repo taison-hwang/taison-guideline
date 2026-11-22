@@ -648,6 +648,10 @@ v="\$(cat "$V/verdict.next" 2>/dev/null || echo PASS)"
 # CLEANUP: TERM을 무시하고 3.3초 뒤 스스로 끝나는 자식을 남기고 곧바로 PASS. SHORT: 0.5초 뒤 PASS
 [ "\$v" = CLEANUP ] && { ( trap '' TERM; exec sleep 3.3 ) & v=PASS; }
 [ "\$v" = SHORT ] && { sleep 0.5; v=PASS; }
+# STUBBORN: TERM을 무시하고 같은 묶음에 자식을 띄워 기다린다
+# QKILL: PASS를 먼저 써 두고 대기열에서 기다리다, TERM을 받으면 자기 대기열 프로세스를 KILL하고(대기 끝 시각을 못 남김) 143으로 끝난다
+[ "\$v" = QKILL ] && { printf '판정: PASS\n' >"\$HERDR_VERIFY_RECORD"; "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- true >/dev/null 2>&1 & qp=\$!; trap 'kill -KILL \$qp; wait \$qp; exit 143' TERM; wait \$qp; exit 0; }
+[ "\$v" = STUBBORN ] && { trap '' TERM; sleep 90.07 & wait; exit 0; }
 [ "\$v" = BGLEAK ] && { sleep 97.3 & v=PASS; } # 뒤에 띄운 프로세스를 남기고 판정을 쓴 뒤 끝난다
 [ "\$v" = QLONG ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 97.3 >/dev/null 2>&1; v=PASS; }
 # LATE: 감시 주기 사이에 상한을 넘긴 뒤 PASS를 쓴다. EARLY: PASS를 먼저 써 두고 상한을 넘겨 멈춘다
@@ -809,23 +813,38 @@ if [ -r /proc/self/task ]; then
 fi
 # 상한 안에 끝난 PASS는 끝난 뒤의 정리·실행기 지연이 길어도 그대로(HV-1 2회째 지적: 감시 루프가 끝난 뒤에 남긴 사유로 버렸다)
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=2/; s/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=0.5/' "$P/.agents/harness.env"
-echo CLEANUP >"$V/verdict.next"; echo k1 >k1.txt; vcommit k1; t0=$(date +%s)
-"$VF" --criteria "$V/crit.txt" V-40 >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
-check "독립 검증: 끝난 뒤 남은 자손을 거두는 데 상한보다 오래 걸려도 판정은 끝난 때 기준(PASS), 그 자손도 거둔 뒤 끝남" "[ $rc -eq 0 ] && [ $el -ge 3 ] && [ \"\$('$VF' --status V-40 | cut -d' ' -f1)\" = PASS ] && ! pgrep -fx 'sleep 3.3' >/dev/null"
+if [ -r /proc/self/task ]; then
+  echo CLEANUP >"$V/verdict.next"; echo k1 >k1.txt; vcommit k1; t0=$(date +%s)
+  r7="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-40)"; el=$(($(date +%s) - t0))
+  check "독립 검증: 끝난 뒤 남은 자손을 거두는 데 상한보다 오래 걸려도 판정은 끝난 때 기준(PASS), 그 자손도 거둔 뒤 끝남: $r7" "[ '$r7' = '0 0 ' ] && [ $el -ge 3 ] && [ \"\$('$VF' --status V-40 | cut -d' ' -f1)\" = PASS ]"
+fi
 echo SHORT >"$V/verdict.next"; echo k2 >k2.txt; vcommit k2
 n0=$(wc -l <"$V/agent.log"); "$VF" --criteria "$V/crit.txt" V-41 >/dev/null 2>&1 & vp=$!
 for _ in $(seq 100); do [ "$(wc -l <"$V/agent.log")" -gt "$n0" ] && break; sleep 0.05; done; kill -STOP $vp; sleep 3; kill -CONT $vp; wait $vp; rc=$?
 check "독립 검증: 실행기만 멈췄다 깨어나도 상한 안에 끝난 PASS는 그대로" "[ $rc -eq 0 ] && [ \"\$('$VF' --status V-41 | cut -d' ' -f1)\" = PASS ]"
 # timeout 명령이 없는 환경(macOS 기본 등)에서도 검증 세션의 프로세스 묶음을 거둔다
-mkdir -p "$WORK/notimeout"; for f in /usr/bin/* /bin/*; do b="${f##*/}"; [ "$b" = timeout ] || [ -e "$WORK/notimeout/$b" ] || ln -s "$f" "$WORK/notimeout/$b"; done
-echo BGLEAK >"$V/verdict.next"; echo k3 >k3.txt; vcommit k3
-r6="$(PATH="$V/bin:$WORK/stub2:$WORK/notimeout" python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-42)"
-check "독립 검증: timeout이 없어도 판정(PASS)을 내고 검증자가 남긴 프로세스를 거둔 뒤 끝남: $r6" "[ '$r6' = '0 0 ' ] && ! PATH='$WORK/notimeout' command -v timeout >/dev/null"
+if [ -r /proc/self/task ]; then
+  mkdir -p "$WORK/notimeout"; for f in /usr/bin/* /bin/*; do b="${f##*/}"; [ "$b" = timeout ] || [ -e "$WORK/notimeout/$b" ] || ln -s "$f" "$WORK/notimeout/$b"; done
+  echo BGLEAK >"$V/verdict.next"; echo k3 >k3.txt; vcommit k3
+  r6="$(PATH="$V/bin:$WORK/stub2:$WORK/notimeout" python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-42)"
+  check "독립 검증: timeout이 없어도 판정(PASS)을 내고 검증자가 남긴 프로세스를 거둔 뒤 끝남: $r6" "[ '$r6' = '0 0 ' ] && ! PATH='$WORK/notimeout' command -v timeout >/dev/null"
+  # 강제 종료(TERM을 무시해 40초 뒤 KILL)에서도 묶음째 거둔다
+  echo STUBBORN >"$V/verdict.next"; echo k4 >k4.txt; vcommit k4
+  set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=1/' "$P/.agents/harness.env"
+  r8="$(PATH="$V/bin:$WORK/stub2:$WORK/notimeout" python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-43)"
+  check "독립 검증: timeout 없이 TERM을 무시하는 검증도 묶음째 KILL해 ERROR, 남은 자손 없음: $r8" "[ '$r8' = '6 0 ' ]"
+  # 감시 루프가 대기 상한으로 끊었는데 대기열 프로세스가 끝 시각 없이 죽어도(HV-1 3회째 지적) 먼저 써 둔 PASS를 채택하지 않는다
+  set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=12/; s/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=1/' "$P/.agents/harness.env"
+  echo QKILL >"$V/verdict.next"; echo k5 >k5.txt; vcommit k5; hold 6
+  PATH="$V/bin:$WORK/stub2:$WORK/notimeout" "$VF" --criteria "$V/crit.txt" V-44 >/dev/null 2>&1; rc=$?; wait
+  check "독립 검증: 대기 상한으로 끊긴 검증은 대기열 기록이 열린 채 끝나도 ERROR(대기 상한), --status NONE" "[ $rc -eq 6 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=1초를 넘었다' \"\$(vrec V-44)\" && [ \"\$('$VF' --status V-44)\" = NONE ]"
+  set_env 's/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=7200/' "$P/.agents/harness.env"
+fi
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/; s/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=7.7/' "$P/.agents/harness.env"
 # 기존 결함(기준판도 같음): PASS를 먼저 써 두고 상한을 넘겨 멈추면 그 PASS를 채택했다
 echo EARLY >"$V/verdict.next"; echo q9 >q9.txt; vcommit q9
-"$VF" --criteria "$V/crit.txt" V-33 >/dev/null 2>&1; rc=$?
-check "독립 검증: 먼저 써 둔 PASS도 상한을 넘겨 끝나면 채택하지 않음(기존 결함)" "[ $rc -eq 6 ] && grep -q '판정(PASS)을 채택하지 않았다' \"\$(vrec V-33)\" && [ \"\$('$VF' --status V-33)\" = NONE ] && ! pgrep -fx 'sleep 97.3' >/dev/null"
+if [ -r /proc/self/task ]; then r9="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-33)"; else "$VF" --criteria "$V/crit.txt" V-33 >/dev/null 2>&1; r9="$? 0 "; fi
+check "독립 검증: 먼저 써 둔 PASS도 상한을 넘겨 끝나면 채택하지 않음(기존 결함), 남은 자손 없음: $r9" "[ '$r9' = '6 0 ' ] && grep -q '판정(PASS)을 채택하지 않았다' \"\$(vrec V-33)\" && [ \"\$('$VF' --status V-33)\" = NONE ]"
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=3600/; /^HERDR_VERIFY_POLL=/d' "$P/.agents/harness.env"; unset HERDR_HEAVY_DIR HERDR_HEAVY_POLL HERDR_HEAVY_FORCE_SLOTS
 # 앞 기록이 길면 글자 단위로 자른다(바이트로 자르면 한글이 끊겨 도구가 거절한다)
 echo ISSUES >"$V/verdict.next"; echo g >g.txt; vcommit g

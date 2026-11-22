@@ -290,10 +290,10 @@ watchdog() { # 검증 세션 PID. 실행 시간(경과 - 대기)이나 대기가
     nap "$left"; [[ -f "$waitdir/.end" ]] && return 0
     now="$(now_f)"; waited="$(queue_waited "$now")"; used="$(awk -v n="$now" -v s="$start" -v q="$waited" 'BEGIN { printf "%.3f", n - s - q }')"
     why="$(over "$used" "$waited")" || continue
-    echo "$why $used $waited" >"$waitdir/.reason"
+    echo "$why $used $waited $now" >"$waitdir/.reason" # 잰 때(now)를 함께 적는다. 끝난 뒤에 잰 사유는 아래에서 버린다
     kill -TERM "$1" 2>/dev/null # timeout이 받아 검증 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
     for _ in $(seq 40); do kill -0 "$1" 2>/dev/null || return 0; nap 1; done
-    kill -KILL "$(cat "$waitdir/.child" 2>/dev/null)" "$1" 2>/dev/null
+    kill -KILL -- "-$(cat "$waitdir/.child" 2>/dev/null)" "$1" 2>/dev/null # 검증 세션의 프로세스 묶음째
     return 0
   done
 }
@@ -343,8 +343,12 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
   waited="$(queue_waited "$end")"; used="$(awk -v n="$end" -v s="$start" -v q="$waited" 'BEGIN { printf "%.3f", n - s - q }')"
   secs="$(awk -v n="$end" -v s="$start" 'BEGIN { printf "%d", n - s + 0.5 }')"
   wait_s="$(awk -v q="$waited" 'BEGIN { printf "%d", q + 0.5 }')" run_s="$(awk -v u="$used" 'BEGIN { printf "%d", u + 0.5 }')"
-  # 판정은 끝난 때 잰 값으로만 정한다. 감시 루프가 끊었다면 그때 이미 상한을 넘었으므로 여기서도 넘는다
-  stop_why="$(over "$used" "$waited")"
+  # 시간 초과: 감시 루프가 세션이 끝나기 전에 상한을 넘었다고 잰 사유, 아니면 끝난 때 잰 실행·대기.
+  # (감시 루프의 사유는 대기열 프로세스가 끝 시각을 남기지 못하고 죽어 끝난 때 대기를 덜 세는 경우를 막는다)
+  stop_why="" r_why="" r_at=""
+  [[ -f "$waitdir/.reason" ]] && read -r r_why _ _ r_at <"$waitdir/.reason"
+  [[ -n "$r_why" && "$r_at" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v a="$r_at" -v e="$end" 'BEGIN { exit !(a <= e) }' && stop_why="$r_why"
+  [[ -n "$stop_why" ]] || stop_why="$(over "$used" "$waited")"
   [[ -n "$stop_why" || "$rc" == 124 ]] && rc=124 # 실행·대기 상한을 넘긴 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
   case "$stop_why" in
     run) why="실행 시간 제한 HERDR_VERIFY_TIMEOUT=${HERDR_VERIFY_TIMEOUT}초를 넘었다(실행 ${used}초, 대기열 대기 ${waited}초는 세지 않음)" ;;
