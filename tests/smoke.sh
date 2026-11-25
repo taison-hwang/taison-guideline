@@ -1256,9 +1256,10 @@ V="$P/.agents/bin/herdr-view"
 mkdir -p "$WORK/hstub"
 cat >"$WORK/hstub/herdr" <<'EOF'
 #!/usr/bin/env python3
-"""가짜 herdr: 탭·패널·나누기 트리를 파일(HSTATE)에 두고 pane/tab 명령을 실제 herdr처럼 흉내 낸다.
-같은 탭 안 이동은 changed:false, 빈 탭은 닫힘, 나누기 비율은 첫 칸의 몫이다(실제 herdr로 확인).
-HFAIL=<정규식>에 맞는 명령은 아무것도 하지 않고 실패한다. 모든 호출은 HLOG에 남는다."""
+"""가짜 herdr: 탭·패널·나누기 트리를 파일(HSTATE)에 두고 pane 명령을 실제 herdr처럼 흉내 낸다.
+나누기 비율은 첫 칸의 몫이고, TMOUT를 준 빈 셸은 pane list 세 번 뒤 스스로 닫힌다.
+HFAIL=<정규식> 실패, HLOST 적용 뒤 응답 유실, HKILL 적용 직후 부른 실행기(HVIEW) 강제 종료(HKILLN번째).
+pane move와 tab 명령은 쓰지 말아야 하므로 HBAD에 적고 실패한다. 모든 호출은 HLOG에 남는다."""
 import json, os, re, sys
 a = sys.argv[1:]
 line = " ".join(a)
@@ -1270,7 +1271,7 @@ try:
 except (OSError, ValueError):
     s = {"n": 9, "tabs": {"w1:t1": {"label": "1", "tree": "w1:p1", "focus": "w1:p1"},
                           "w1:t2": {"label": "2", "tree": "w1:p2", "focus": "w1:p2"}},
-         "label": {"w1:p2": "hc:worker-9"}}
+         "label": {"w1:p2": "hc:worker-9"}, "run": {"w1:p2": ["hc", "attach", "t99"]}, "idle": {}, "cwd": {}}
 fail = os.environ.get("HFAIL", "")
 if fail and re.search(fail, line):
     print('{"error":{"message":"가짜 실패"}}', file=sys.stderr)
@@ -1324,7 +1325,7 @@ def new(k):
     s["n"] += 1
     return f"w1:{k}{s['n'] - 1}"
 def done(r):
-    if c[1] not in ("list", "layout"):
+    if c[1] not in ("list", "layout", "process-info"):
         json.dump(s, open(f"{S}.{os.getpid()}", "w"))
         os.replace(f"{S}.{os.getpid()}", S)
     print(json.dumps({"result": r}))
@@ -1335,18 +1336,25 @@ if os.environ.get("HLOST") and re.search(os.environ["HLOST"], line):
 if os.environ.get("HKILL") and re.search(os.environ["HKILL"], line):
     def done(r):  # 적용된 직후 부른 실행기가 죽음
         json.dump(s, open(S, "w"))
-        os.kill(int(os.environ["HVIEW"]), 9)
-        sys.exit(1)
+        print(json.dumps({"result": r}))
+        seen = sum(bool(re.search(os.environ["HKILL"], x)) for x in open(os.environ["HLOG"]).read().splitlines())
+        if seen == int(os.environ.get("HKILLN", "1")):
+            os.kill(int(os.environ["HVIEW"]), 9)
 c = a[:2]
 if c == ["pane", "list"]:
-    done({"panes": [{"pane_id": p, "tab_id": t, "workspace_id": "w1", **({"label": s["label"][p]} if p in s["label"] else {})}
+    if s["idle"]:
+        for p in list(s["idle"]):
+            s["idle"][p] -= 1
+            if s["idle"][p] < 0:
+                del s["idle"][p]
+                drop(p)
+        json.dump(s, open(f"{S}.{os.getpid()}", "w"))
+        os.replace(f"{S}.{os.getpid()}", S)
+    done({"panes": [{"pane_id": p, "tab_id": t, "workspace_id": "w1", "cwd": s["cwd"].get(p, "/home"), **({"label": s["label"][p]} if p in s["label"] else {})}
                     for t, v in s["tabs"].items() for p in leaves(v["tree"])]})
-elif c == ["tab", "list"]:
-    done({"tabs": [{"tab_id": t, "label": v["label"], "workspace_id": "w1"} for t, v in s["tabs"].items()]})
-elif c == ["tab", "create"]:
-    t, p = new("t"), new("p")
-    s["tabs"][t] = {"label": opt("--label"), "tree": p, "focus": p}
-    done({"tab": {"tab_id": t}, "root_pane": {"pane_id": p}})
+elif c == ["pane", "process-info"]:
+    p = opt("--pane")
+    done({"process_info": {"foreground_processes": [{"pid": 1, "argv": s["run"].get(p, ["-zsh"])}]}})
 elif c == ["pane", "layout"]:
     v = s["tabs"][tab_of(opt("--pane"))]
     done({"layout": {"focused_pane_id": v["focus"], "panes": [
@@ -1355,38 +1363,34 @@ elif c == ["pane", "layout"]:
 elif c == ["pane", "split"]:
     t, p = tab_of(a[2]), new("p")
     s["tabs"][t]["tree"] = insert(s["tabs"][t]["tree"], a[2], p, opt("--direction"), float(opt("--ratio") or 0.5))
+    s["cwd"][p] = opt("--cwd") or "/home"
+    if any(x.startswith("TMOUT=") for x in a):
+        s["idle"][p] = 3
     done({"pane": {"pane_id": p}})
 elif c == ["pane", "rename"]:
     s["label"][a[2]] = a[3]
+    if os.environ.get("HATT") and a[3].startswith("hc:"):
+        s["run"][a[2]] = ["hc", "attach", "t0"]
     done({})
 elif c == ["pane", "close"]:
     drop(a[2])
     done({})
-elif c == ["pane", "move"]:
-    p, src = a[2], tab_of(a[2])
-    if src is None:
-        sys.exit(1)
-    if "--new-tab" in a:
-        drop(p)
-        t = new("t")
-        s["tabs"][t] = {"label": opt("--label"), "tree": p, "focus": p}
-        done({"move_result": {"changed": True, "created_tab": {"tab_id": t}}})
-    else:
-        t, at = opt("--tab"), opt("--target-pane")
-        if t == src or t not in s["tabs"] or tab_of(at) != t:
-            done({"move_result": {"changed": False, "reason": "same_tab"}})
-        else:
-            drop(p)
-            s["tabs"][t]["tree"] = insert(s["tabs"][t]["tree"], at, p, opt("--split"), float(opt("--ratio") or 0.5))
-            done({"move_result": {"changed": True}})
+elif c == ["pane", "run"]:
+    m = re.match(r"hc attach (\S+); exit$", a[3])
+    s["run"][a[2]] = ["hc", "attach", m[1]] if m else a[3].split()
+    s["idle"].pop(a[2], None)
+    done({})
+elif c == ["pane", "move"] or c[0] == "tab":
+    open(os.environ["HBAD"], "a").write(line + "\n")
+    sys.exit(1)
 else:
     done({})
 EOF
 chmod +x "$WORK/hstub/herdr"
-export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" HOME_OLD="$HOME" HOME="$WORK/view-home"
+export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" HBAD="$WORK/herdr.bad" HOME_OLD="$HOME" HOME="$WORK/view-home"
 # 기준 w1:p1(탭 w1:t1), 다른 탭 w1:t2에 남의 hc:worker-9. 새 패널은 w1:p9부터
-vreset() { rm -f "$HSTATE" "$HOME"/.cache/herdr/view/*.out; : >"$HLOG"; }
-fh() { HLOG=/dev/null HFAIL='' "$WORK/hstub/herdr" "$@"; }
+vreset() { : >"$HSTATE"; : >"$HLOG"; }
+fh() { HLOG=/dev/null HATT=1 HFAIL='' "$WORK/hstub/herdr" "$@"; }
 view() { PATH="$WORK/hstub:$PATH" "$V" "$@"; }
 open_views() { local i; for i in $(seq 1 "$1"); do view w1:p1 "t$i" "w-$i" >/dev/null 2>&1 || return 1; done; }
 vpane() { fh pane list | jq -r --arg l "hc:$1" '.result.panes[] | select(.label == $l) | .pane_id'; }
@@ -1412,7 +1416,6 @@ ok &= not hs or max(hs) - min(hs) <= 2 and len(spans) == 1
 print(" ".join(str(len(r)) for r in rows.values()) if ok else "bad")
 PY
 }
-tmp_tabs() { fh tab list | jq '[.result.tabs[] | select(.label | startswith("hc-grid:"))] | length'; }
 outside() { fh pane list | jq -c '[.result.panes[] | select(((.label // "") | startswith("hc:w-")) | not)]'; }
 vreset; view w1:p1 t7 orchestrator 2>/dev/null
 check "첫 보기 패널은 기준 오른쪽" "grep -q '^pane split w1:p1 --direction right --no-focus' '$HLOG'"
@@ -1420,12 +1423,12 @@ check "보기 패널 이름과 크기를 맞추는 접속" "grep -q '^pane renam
 vreset; n=0
 for want in "1" "1 1" "2 1" "2 2" "2 2 1" "2 2 2" "3 3 1" "3 3 2" "3 3 3"; do
   n=$((n + 1)); view w1:p1 "t$n" "w-$n" >/dev/null 2>&1; rc=$?
-  check "보기 패널 ${n}개는 바둑판($want)" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '$want' ] && [ \"\$(tmp_tabs)\" = 0 ]"
+  check "보기 패널 ${n}개는 바둑판($want)" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '$want' ]"
 done
-check "다른 탭의 보기 패널과 기준 패널은 옮기지 않음" "! grep -qE '^pane (move|close) (w1:p1|w1:p2) ' '$HLOG' && [ \"\$(fh pane layout --pane w1:p1 | jq '[.result.layout.panes[] | select(.pane_id == \"w1:p1\") | .rect.width][0]')\" = 216 ]"
-check "옮긴 패널의 라벨과 포커스 유지" "[ \"\$(fh pane list | jq '[.result.panes[] | select(.tab_id == \"w1:t1\" and ((.label // \"\") | startswith(\"hc:w-\")))] | length')\" = 9 ] && ! grep -E '^pane (move|split)' '$HLOG' | grep -qv -- '--no-focus'"
+check "다른 탭의 보기 패널과 기준 패널은 옮기지 않음" "! grep -qE '^pane close (w1:p1|w1:p2)$' '$HLOG' && [ \"\$(fh pane layout --pane w1:p1 | jq '[.result.layout.panes[] | select(.pane_id == \"w1:p1\") | .rect.width][0]')\" = 216 ]"
+check "옮긴 패널의 라벨과 포커스 유지" "[ \"\$(fh pane list | jq '[.result.panes[] | select(.tab_id == \"w1:t1\" and ((.label // \"\") | startswith(\"hc:w-\")))] | length')\" = 9 ] && ! grep -E '^pane split' '$HLOG' | grep -qv -- '--no-focus'"
 vreset; open_views 4; : >"$HLOG"; view w1:p1 t3 w-3 2>/dev/null; rc=$?
-check "같은 역할의 보기 패널이 있으면 만들지 않고, 이미 바둑판이면 옮기지 않음" "[ $rc -eq 0 ] && ! grep -qE '^pane (split|move)' '$HLOG'"
+check "같은 역할의 보기 패널이 있으면 만들지 않고, 이미 바둑판이면 닫지 않음" "[ $rc -eq 0 ] && ! grep -qE '^pane (split|close)' '$HLOG'"
 for k in 1 2 3 4; do
   vreset; open_views 4; fh pane close "$(vpane w-$k)" >/dev/null; view w1:p1 t5 w-5 2>/dev/null
   check "2x2에서 ${k}번째를 닫고 새로 열면 다시 2x2" "[ \"\$(grid)\" = '2 2' ]"
@@ -1434,71 +1437,49 @@ others() { fh pane layout --pane w1:p1 | jq -c --argjson v "$(fh pane list | jq 
 vreset; open_views 4; fh pane split w1:p1 --direction down >/dev/null; before="$(outside)$(others)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
 check "보기 패널 밖의 라벨 없는 패널은 자리·크기까지 그대로" "[ $rc -eq 0 ] && [ \"\$(outside)\$(others)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
 vreset; open_views 4; fh pane split "$(vpane w-2)" --direction down >/dev/null; before="$(outside)$(others)"; : >"$HLOG"; out="$(view w1:p1 t5 w-5 2>&1)"; rc=$?
-check "보기 패널 사이에 낀 라벨 없는 패널이 있으면 열기만 하고 옮기지 않아 그 패널의 자리·크기가 그대로" "[ $rc -eq 0 ] && [ -n \"\$(vpane w-5)\" ] && [ \"\$(outside)\$(others)\" = '$before' ] && ! grep -qE '^pane (move|close)' '$HLOG' && printf '%s' \"\$out\" | grep -q '옮기지 않는다'"
+check "보기 패널 사이에 낀 라벨 없는 패널이 있으면 열기만 하고 옮기지 않아 그 패널의 자리·크기가 그대로" "[ $rc -eq 0 ] && [ -n \"\$(vpane w-5)\" ] && [ \"\$(outside)\$(others)\" = '$before' ] && ! grep -qE '^pane close' '$HLOG' && printf '%s' \"\$out\" | grep -q '다시 놓지 않는다'"
 vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-2 >/dev/null; fh pane split "$(vpane w-1)" --direction right >/dev/null; fh pane split "$x" --direction right >/dev/null; x="$(fh pane split "$x" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-3 >/dev/null; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
 check "겉으로 사각형을 이뤄도 나누기가 다른 패널과 섞여 있으면 옮기지 않음" "[ \"\$(others)\" = '$before' ]"
 vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null; view "$x" t8 w-8 2>/dev/null
-check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -q \"^pane move $x \" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
+check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -qx \"pane close $x\" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
 : >"$HLOG"; view "$x" t2 w-2 2>/dev/null
 check "기준 패널과 같은 역할이면 또 만들지 않음" "! grep -q '^pane split' '$HLOG'"
-vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1:w1:p8", tree: "w1:p8", focus: "w1:p8"} | .label["w1:p8"] = "hc:user-owned"' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "이름만 같은 사용자 탭의 패널은 가져오지 않음" "[ $rc -eq 0 ] && [ \"\$(jq -r '.tabs[\"w1:t7\"].tree' '$HSTATE')\" = w1:p8 ] && [ \"\$(grid)\" = '2 2 1' ]"
-vreset; open_views 4; f="$(vpane w-2)"; jq --arg f "$f" '.tabs["w1:t1"].focus = $f' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; : >"$HLOG"; view w1:p1 t5 w-5 2>/dev/null
-check "사용자가 포커스한 보기 패널은 옮기지 않아 포커스가 그대로다" "[ \"\$(grid)\" = '2 2 1' ] && grep -q '^pane move' '$HLOG' && ! grep -q \"^pane move $f \" '$HLOG' && [ \"\$(jq -r '.tabs[\"w1:t1\"].focus' '$HSTATE')\" = '$f' ]"
-vreset; open_views 4; HFAIL='^tab create' view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "빼는 이동이 실패하면 끝 코드 1, 새 패널은 열려 있고 임시 탭은 없음" "[ $rc -eq 1 ] && [ -n \"\$(vpane w-5)\" ] && [ \"\$(tmp_tabs)\" = 0 ]"
-vreset; open_views 4; HFAIL='^pane move .*--ratio' view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "되돌리는 이동이 실패하면 다른 자리로라도 되돌려 임시 탭에 남기지 않음" "[ $rc -eq 1 ] && [ \"\$(tmp_tabs)\" = 0 ]"
-view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "다음 호출이 바둑판으로 맞춤" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2 1' ]"
-vreset; open_views 4; HFAIL='^pane move .*--tab w1:t1 ' view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "되돌리기가 모두 실패하면 끝 코드 1이고 패널은 살아 있음" "[ $rc -eq 1 ] && [ \"\$(tmp_tabs)\" = 1 ] && [ \"\$(fh pane list | jq '[.result.panes[] | select((.label // \"\") | startswith(\"hc:w-\"))] | length')\" = 5 ]"
-s="$(fh pane list | jq -r '.result.panes[] | select(.tab_id != "w1:t1" and .tab_id != "w1:t2") | .label[3:]')"
-: >"$HLOG"; HFAIL='^pane move' view w1:p1 t8 "$s" 2>/dev/null; rc=$?
-check "임시 탭에 남은 역할의 패널을 또 만들지 않음" "[ $rc -eq 1 ] && ! grep -q '^pane split' '$HLOG'"
-view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "다음 호출이 임시 탭의 패널을 되돌려 바둑판으로 맞춤" "[ $rc -eq 0 ] && [ \"\$(tmp_tabs)\" = 0 ] && [ \"\$(grid)\" = '2 2 1' ]"
-vreset; open_views 4; HFAIL='^pane move .*--tab w1:t1 ' XDG_CACHE_HOME="$WORK/c1" view w1:p1 t5 w-5 2>/dev/null; before="$(fh pane list | jq -c '[.result.panes[] | .pane_id] | sort')"; XDG_CACHE_HOME="$WORK/c2" view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "캐시 위치가 다른 호출도 임시 탭의 패널을 되돌리고 중복을 만들지 않음" "[ $rc -eq 0 ] && [ \"\$(tmp_tabs)\" = 0 ] && [ \"\$(fh pane list | jq -c '[.result.panes[] | .pane_id] | sort')\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
-vreset; open_views 2; for k in 1 2; do fh pane split "$(vpane w-$k)" --direction right >/dev/null; done; for r in w-3 w-4; do x="$(fh pane split "$(vpane w-1)" --direction right | jq -r .result.pane.pane_id)"; fh pane rename "$x" "hc:$r" >/dev/null; done; before="$(others)"; skew="$(grid)"; view w1:p1 t4 w-4 2>/dev/null; rc=$?
-check "다른 패널이 끼어 있어도 그 자리·크기를 지키며 2x2가 되면 놓음" "[ '$skew' = bad ] && [ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && [ \"\$(others)\" = '$before' ]"
-# 패널 하나가 임시 탭에 남은 상태를 만들고 그 ID를 left에 둔다
-strand() { vreset; open_views 4; HFAIL='^pane move .*--tab w1:t1 ' view w1:p1 t5 w-5 2>/dev/null; left="$(fh pane list | jq -r '.result.panes[] | select(.tab_id != "w1:t1" and .tab_id != "w1:t2") | .pane_id')"; tmp="$(fh pane list | jq -r --arg p "$left" '.result.panes[] | select(.pane_id == $p) | .tab_id')"; }
-away() { fh pane list | jq -c '[.result.panes[] | select(.tab_id != "w1:t1")]'; }
-strand; rm -f "$HOME"/.cache/herdr/view/*.out; before="$(away)"; : >"$HLOG"; view w1:p1 t6 w-6 2>/dev/null
-check "이동 기록이 지워졌으면 다른 탭의 패널을 건드리지 않음" "[ -n '$left' ] && [ \"\$(away)\" = '$before' ] && ! grep -qE '^pane (move|close) $left ' '$HLOG'"
-strand; l="$(fh tab list | jq -r '.result.tabs[] | select(.label | startswith("hc-grid:")) | .label')"; fh pane move "$left" --new-tab --label "$l" >/dev/null; before="$(away)"; : >"$HLOG"; view w1:p1 t6 w-6 2>/dev/null; view w1:p1 t7 w-7 2>/dev/null
-check "기록된 패널을 사용자가 다른 탭(이름이 같아도)으로 옮겼으면 건드리지 않음" "[ -n '$left' ] && [ \"\$(away)\" = '$before' ] && ! grep -qE '^pane (move|close) $left ' '$HLOG'"
-strand; fh pane close "$left" >/dev/null; before="$(away)"; view w1:p1 t6 w-6 2>/dev/null; rc=$?
-check "기록된 패널이 이미 닫혔으면 넘어가고 바둑판으로 맞춤" "[ $rc -eq 0 ] && [ \"\$(away)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
-strand; x="$(fh pane split "$left" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:user >/dev/null; view w1:p1 t5 w-5 2>/dev/null
-check "임시 탭에 사용자가 연 패널은 남기고 기록된 패널만 되돌림" "[ \"\$(fh pane list | jq -r --arg x '$x' '.result.panes[] | select(.pane_id == \$x) | .tab_id')\" != w1:t1 ] && [ \"\$(grid)\" = '2 2 1' ]"
-rename_tab() { jq --arg t "$1" --arg l "$2" '.tabs[$t].label = $l' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; }
-all_ids() { fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .pane_id] | sort'; }
-strand; rename_tab "$tmp" "내 탭"; before="$(all_ids)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "임시 탭 이름이 바뀌어도 되돌리고 중복을 만들지 않음" "[ $rc -eq 0 ] && [ \"\$(all_ids)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ] && [ \"\$(fh tab list | jq '.result.tabs | length')\" = 2 ]"
-vreset; open_views 4; HLOST='^tab create' view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "임시 탭을 만든 응답이 오지 않아도 빈 탭을 남기지 않음" "[ $rc -eq 1 ] && [ \"\$(fh tab list | jq '.result.tabs | length')\" = 2 ]"
-vreset; open_views 4; HLOST='^pane move .*--tab w1:t1[0-9]' view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "빼는 이동의 응답이 오지 않아도 되돌림" "[ $rc -eq 1 ] && [ \"\$(fh tab list | jq '.result.tabs | length')\" = 2 ] && [ \"\$(all_ids | jq length)\" = 5 ]"
-vreset; open_views 4; HFAIL='^pane move .*--tab w1:t1 ' HLOST='^pane move .*--tab w1:t1[0-9]' view w1:p1 t5 w-5 2>/dev/null
-left="$(fh pane list | jq -r '.result.panes[] | select(.tab_id != "w1:t1" and .tab_id != "w1:t2") | .pane_id')"; l="$(fh tab list | jq -r '.result.tabs[] | select(.label | startswith("hc-grid:")) | .label')"; fh pane move "$left" --new-tab --label "$l" >/dev/null; before="$(away)"; view w1:p1 t6 w-6 2>/dev/null
-check "응답이 유실된 뒤 사용자가 같은 이름의 다른 탭으로 옮긴 패널을 건드리지 않음" "[ -n '$left' ] && [ \"\$(away)\" = '$before' ]"
-# 명령마다 적용된 직후 실행기가 죽는 경우(같은 명령의 n번째)
-for k in '^tab create' '^pane move .*--tab w1:t1[0-9]' '^pane move .*--tab w1:t1 ' '^pane close'; do
-  vreset; open_views 4
-  ( export HKILL="$k"; PATH="$WORK/hstub:$PATH" bash -c 'export HVIEW=$$; exec "$0" "$@"' "$V" w1:p1 t5 w-5 ) >/dev/null 2>&1
-  before="$(all_ids)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-  check "'$k' 직후 실행기가 죽어도 다음 호출이 되돌리고 바둑판으로 맞춤" "[ $rc -eq 0 ] && [ \"\$(all_ids)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ] && [ \"\$(fh tab list | jq '.result.tabs | length')\" = 2 ]"
+mkdir -p "$WORK/hcall2"
+cat >"$WORK/hcall2/hc" <<'EOF'
+#!/usr/bin/env bash
+# 가짜 hc: demo 프로젝트에 w-1..w-$HCN(주소 t1..)
+case "$1" in
+  ls) jq -nc --argjson n "$HCN" '{terminals: [range(1; $n + 1) | {address: "t\(.)"}]}' ;;
+  get) echo "{\"labels\":{\"role\":\"w-${2#t}\"}}" ;;
+esac
+EOF
+chmod +x "$WORK/hcall2/hc"
+alln() { HCN="$1" HERDR_PROJECT=demo HERDR_VIEW_ANCHOR=w1:p1 PATH="$WORK/hcall2:$WORK/hstub:$PATH" "$V" --all; }
+roles() { fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .label] | sort'; }
+addview() { local x; x="$(fh pane split "$1" --direction "$2" | jq -r .result.pane.pane_id)"; fh pane rename "$x" "hc:$3" >/dev/null; fh pane run "$x" "hc attach t${3#w-}; exit" >/dev/null; }
+set_run() { jq --arg p "$1" --argjson a "$2" '.run[$p] = $a' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; }
+rect() { fh pane layout --pane w1:p1 | jq -c --arg x "$1" '.result.layout.panes[] | select(.pane_id == $x) | .rect'; }
+# 세로로만 쌓인 4개. 다섯 번째를 열려면 닫고 다시 나눠야 한다
+stack() { local i; vreset; open_views 1; for i in 2 3 4; do addview "$(vpane w-1)" down "w-$i"; done; : >"$HLOG"; }
+kept() { fh pane list | jq -c '[.result.panes[] | select(.pane_id == "w1:p1" or .tab_id != "w1:t1")]'; rect w1:p1; }
+stack; b4="$(kept)"; alln 5 2>/dev/null; rc=$?
+check "닫고 다시 나눠 바둑판, 모든 역할이 원래 세션에 다시 붙음" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2 1' ] && [ \"\$(kept)\" = '$b4' ] && [ \"\$(jq -c '. as \$s | [.tabs[\"w1:t1\"].tree | .. | strings | select((\$s.label[.] // \"\") | startswith(\"hc:w-\")) | select(\$s.run[.] != [\"hc\", \"attach\", \"t\" + \$s.label[.][5:]])] | length' '$HSTATE')\" = 0 ]"
+for a in '["-zsh"]' '["hc","attach"]' '["hc","ls","t3"]' '["vim","attach","t3"]' '["hc","attach","t3","--observe"]'; do
+  stack; x="$(vpane w-3)"; set_run "$x" "$a"; r="$(rect "$x")"; out="$(alln 5 2>&1)"; rc=$?; printf '%s\n' "$out" >"$WORK/view.out"
+  check "라벨만 hc:이고 hc attach <주소>가 아닌 패널($(tr -d '"' <<<"$a"))이 있으면 닫지 않고 건너뜀" "[ $rc -eq 0 ] && ! grep -q '^pane close' '$HLOG' && [ -n \"\$(vpane w-5)\" ] && [ \"\$(rect $x)\" = '$r' ] && grep -q '다시 놓지 않는다' '$WORK/view.out'"
 done
-vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1:x", tree: "w1:p8", focus: "w1:p8"}' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; echo "new hc-grid:w1:t1:y" >"$HOME/.cache/herdr/view/w1-t1.out"; view w1:p1 t5 w-5 2>/dev/null
-check "끊긴 기록의 탭이 없으면 다른 임시 탭을 닫지 않음" "[ \"\$(jq -r '.tabs[\"w1:t7\"].tree' '$HSTATE')\" = w1:p8 ]"
-vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1:y", tree: ["right", 0.5, "w1:p7", "w1:p8"], focus: "w1:p8"}' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; echo "new hc-grid:w1:t1:y" >"$HOME/.cache/herdr/view/w1-t1.out"; view w1:p1 t5 w-5 2>/dev/null
-check "만들다 끊긴 임시 탭에 사용자가 패널을 더 열었으면 닫지 않음" "[ \"\$(jq -c '.tabs[\"w1:t7\"].tree' '$HSTATE')\" = '[\"right\",0.5,\"w1:p7\",\"w1:p8\"]' ]"
-strand; echo "w1:t77 w1:p77 $left" >"$HOME/.cache/herdr/view/w1-t1.out"; before="$(away)"; view w1:p1 t5 w-5 2>/dev/null
-check "기록의 탭에 있지 않은 패널은 건드리지 않음" "[ \"\$(away)\" = '$before' ]"
-strand; x="$(fh pane split "$left" --direction down | jq -r .result.pane.pane_id)"; view w1:p1 t5 w-5 2>/dev/null
-check "임시 탭에 사용자가 연 패널은 닫지 않음" "[ \"\$(fh pane list | jq -r --arg x '$x' '.result.panes[] | select(.pane_id == \$x) | .tab_id')\" = '$tmp' ]"
+# 명령마다 실패·유실·강제 종료. 다음 --all 한 번으로 복원된다(HOME이 달라도)
+for mode in HFAIL HLOST HKILL; do
+  for k in '^pane split' '^pane rename' '^pane run' '^pane close' '^pane layout' '^pane process-info' '^pane list'; do
+    for n in 1 2 3; do
+      [ "$mode" = HKILL ] || [ "$n" = 1 ] || continue
+      stack; b4="$(kept)"
+      ( export "$mode=$k" HKILLN="$n" HCN=5 HERDR_PROJECT=demo HERDR_VIEW_ANCHOR=w1:p1 PATH="$WORK/hcall2:$WORK/hstub:$PATH"; bash -c 'export HVIEW=$$; exec "$0" --all' "$V" ) >/dev/null 2>&1
+      mid="$(kept)"; HOME="$WORK/other-home" alln 5 2>/dev/null; rc=$?
+      check "$mode '$k' ${n}번째 뒤: 남의 패널 그대로, --all 한 번에 바둑판" "[ '$mid' = '$b4' ] && [ $rc -eq 0 ] && [ \"\$(kept)\" = '$b4' ] && [ \"\$(grid)\" = '2 2 1' ] && [ \"\$(roles)\" = '[\"hc:w-1\",\"hc:w-2\",\"hc:w-3\",\"hc:w-4\",\"hc:w-5\"]' ]"
+    done
+  done
+done
 vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction right --ratio 0.3333 | jq -r .result.pane.pane_id)"; y="$(fh pane split "$x" --direction right | jq -r .result.pane.pane_id)"; fh pane rename "$y" hc:w-2 >/dev/null
 for r in w-3 w-4; do y="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$y" "hc:$r" >/dev/null; done; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
 check "다른 패널이 가운데를 가로질러도 행·칸 크기가 맞으면 놓음" "[ \"\$(others)\" = '$before' ] && [ \"\$(fh pane layout --pane w1:p1 | jq -c --arg x '$x' '[.result.layout.panes[] | select(.pane_id != \"w1:p1\" and .pane_id != \$x) | .rect | [.y, .height]] | group_by(.) | map(length)')\" = '[2,2]' ]"
@@ -1541,10 +1522,11 @@ vreset; all; open_views 2; fh pane close "$(vpane w-2)" >/dev/null; fh pane clos
 check "--all: 일부만 닫힌 뒤에도 빠진 패널을 열고 바둑판" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 1' ] && [ -n \"\$(vpane orchestrator)\" ]"
 vreset; view w1:p1 t2 orchestrator 2>/dev/null; for r in worker-1 w-1; do x="$(fh pane split "$(vpane orchestrator)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" "hc:$r" >/dev/null; done
 skew="$(grid)"; : >"$HLOG"; all; rc=$?
-check "--all: 빠진 패널이 없어도 어긋난 배치를 다시 놓음" "[ '$skew' = bad ] && [ $rc -eq 0 ] && [ \"\$(grid)\" = '2 1' ] && ! grep -q '^pane split' '$HLOG'"
+check "--all: 빠진 패널이 없어도 어긋난 배치를 다시 놓음" "[ '$skew' = bad ] && [ $rc -eq 0 ] && [ \"\$(grid)\" = '2 1' ] && [ \"\$(grep -c '^pane close' '$HLOG')\" = 2 ] && [ -n \"\$(vpane w-1)\$(vpane worker-1)\" ]"
 : >"$HLOG"; all
-check "--all: 이미 바둑판이면 아무것도 옮기지 않음" "! grep -qE '^pane (move|split)' '$HLOG'"
-HOME="$HOME_OLD"; unset HLOG HSTATE HOME_OLD
+check "--all: 이미 바둑판이면 아무것도 옮기지 않음" "! grep -qE '^pane (close|split)' '$HLOG'"
+HOME="$HOME_OLD"; check "pane move와 탭 만들기·닫기·이름 바꾸기를 부르지 않음" "[ ! -s '$HBAD' ]"
+unset HLOG HSTATE HBAD HOME_OLD
 
 echo "== 문서"
 W_REF="$P/.agents/skills/running-herdr-autopilot/references/worker.md"; O_REF2="$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md"

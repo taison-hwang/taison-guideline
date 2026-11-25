@@ -3,25 +3,28 @@
 # 보기 전용(--observe)은 크기를 바꾸지 않아 hc 기본 크기(200x120)로 그린 화면이 작은 패널에서 겹쳐 깨진다.
 # 그래서 일반 접속으로 붙어 세션 크기를 패널에 맞춘다. 패널은 포커스 없이 만들어 입력이 새지 않는다.
 # 배치: 첫 패널은 기준 패널 오른쪽. N개를 행 R=ceil(sqrt(N)), 열 ceil(N/R)로 위 행부터 채운다. 마지막 행은 덜 찰 수 있다.
-# 배치가 바둑판이 아닐 때만 옮긴다. 기준 패널, 라벨이 hc: 로 시작하지 않는 패널, 다른 탭의 패널은 건드리지 않는다.
-# 그런 패널이 보기 패널 사이에 끼어 있으면 그 패널의 자리·크기를 바꾸지 않고 바둑판이 될 때만 옮긴다.
-# 옮길 때는 임시 탭으로 뺐다가 되돌린다. 실패해 남으면 다음 호출이 되돌리되, 이동 기록(~/.cache/herdr/view/<탭>.out)에 적힌 임시 탭에 그대로 있을 때만이다.
+# 나누기만으로 바둑판이 안 되면 보기 패널 하나(포커스된 것이 있으면 그것)를 남기고 나머지를 닫았다가 다시 나눠 연다.
+# 보기 패널은 hc attach 화면일 뿐이라 닫아도 세션은 계속 돈다. 중간에 끊기면 빠진 패널만 생기고 --all이 다시 연다.
+# 닫는 것은 기준 탭 안, 라벨 hc:<role>, hc attach <주소> 실행 중을 닫기 직전에 확인한 패널뿐이다.
+# 기준 패널, 그 밖의 패널, 다른 탭은 닫지도 옮기지도 크기를 바꾸지도 않는다. 그 자리를 지키며 바둑판이 안 되면 열기만 한다.
 # 세션이 끝나면 hc attach가 끝나고 패널의 셸도 exit로 닫힌다. 남은 패널은 다음 호출 때 다시 놓는다.
 #   herdr-view <기준 패널 ID> <hc 주소> <role>   그 세션의 보기 패널을 연다(herdr-session이 띄울 때 부른다)
 #   herdr-view --all                            이 프로젝트의 살아 있는 세션(Commander 제외) 중 보기 패널이 없는 것을 모두 열고 다시 놓는다.
 #                                               기준 패널은 HERDR_VIEW_ANCHOR, 없으면 지금 패널(HERDR_PANE_ID)
 set -euo pipefail
 USAGE="사용: herdr-view <기준 패널 ID> <hc 주소> <role> | herdr-view --all"
-BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$BIN/herdr-lock.sh"
 PREFIX="hc:"
 say() { echo "보기 패널: $*" >&2; }
 
-# grid <spot|plan> <보기 패널 ID JSON>: 표준 입력의 pane layout에서 나눌 곳("패널 방향")이나
-# 옮길 순서("패널 대상 방향 비율", 비율은 나눈 첫 칸의 몫)를 낸다. 놓을 방법이 없으면 "mixed".
+# GRID_PY <보기 패널 ID JSON> <새로 열 수> <비지 않으면 닫지 않음>: 표준 입력의 pane layout에서 할 일을 한 줄씩 낸다.
+#   close <패널>                     닫았다가 다시 연다(새로 열 목록의 앞에 이 순서로 들어간다)
+#   split <패널|+k> <방향> <비율>    나눠 연다(+k는 이번에 k번째로 연 패널, 비율은 나눈 첫 칸의 몫)
+#   mixed                            바둑판으로 놓을 방법이 없다
 GRID_PY="$(cat <<'PY'
 import json, math, sys
-mode, ids = sys.argv[1], set(json.loads(sys.argv[2]))
+ids, extra, keep = set(json.loads(sys.argv[1])), int(sys.argv[2]), sys.argv[3] != ""
 layout = json.load(sys.stdin)["result"]["layout"]
 
 
@@ -110,180 +113,208 @@ def shapes(regs, n):
 
 
 def search(tight):
-    if len(all_regs) > 1 and len(views) > 12:
+    total = len(views) + extra
+    if len(all_regs) > total or (len(all_regs) > 1 and total > 12):
         return None
-    for s in shapes(all_regs, len(views)):
+    for s in shapes(all_regs, total):
         if is_grid([c for (b, _), shape in zip(all_regs, s) for c in cells(b, shape)], tight):
             return s
     return None
 
 
-def steps(chosen):
-    # 포커스된 패널을 빼면 포커스가 다른 패널로 넘어가 입력이 새므로 그 패널은 제자리에 둔다.
+def rebuild(chosen):
+    """구역마다 패널 하나를 남기고 다시 나누는 순서. 포커스된 패널을 닫으면 포커스가 넘어가 입력이 새므로 그 패널은 남긴다."""
     pivots = [layout.get("focused_pane_id") if layout.get("focused_pane_id") in held else held[0] for _, held in all_regs]
-    spare = [v for v in views if v not in pivots]
-    for (_, held), pivot, shape in zip(all_regs, pivots, chosen):
-        own = [v for v in held if v in spare]
-        order = [pivot] + (own + [v for v in spare if v not in own])[: sum(shape) - 1]
-        spare = [v for v in spare if v not in order]
-        rows, i = [], 0
-        for n in shape:
-            rows.append(order[i : i + n])
-            i += n
-        # 행의 머리를 먼저 놓아야 행 전체 폭으로 나뉜다.
-        for r in range(1, len(rows)):
-            print(rows[r][0], rows[r - 1][0], "down", 1 / (len(rows) - r + 1))
-        for row in rows:
-            for c in range(1, len(row)):
-                print(row[c], row[c - 1], "right", 1 / (len(row) - c + 1))
+    closing = [v for v in views if v not in pivots]
+    out, k = [f"close {v}" for v in closing], 0
+    for pivot, shape in zip(pivots, chosen):
+        # 행의 머리를 먼저 놓아야 행 전체 폭으로 나뉜다. 새 패널 번호는 여는 순서다.
+        heads = [pivot]
+        for r in range(1, len(shape)):
+            out.append(f"split {heads[-1]} down {1 / (len(shape) - r + 1)}")
+            heads.append(f"+{k}")
+            k += 1
+        for head, n in zip(heads, shape):
+            last = head
+            for c in range(1, n):
+                out.append(f"split {last} right {1 / (n - c + 1)}")
+                last = f"+{k}"
+                k += 1
+    return closing, out
 
 
-if mode == "spot":
-    # 다음 개수의 바둑판에서 칸이 모자란 첫 행의 끝, 모든 행이 찼으면 마지막 행 아래
-    rows, want = rows_of([panes[v] for v in views]), counts(len(views) + 1)
-    short = next((r for r, n in zip(rows, want) if len(r) < n), None)
-    at = short[-1] if short else rows[-1][-1]
-    print(next(v for v in views if panes[v] == at), "right" if short else "down")
-elif len(views) > 1:
-    now, all_regs = [panes[v] for v in views], regions()
-    if not is_grid(now, True):
-        chosen = search(True)
-        if chosen is None and not is_grid(now, False):
-            chosen = search(False)
-            if chosen is None:
-                print("mixed")
-        if chosen:
-            steps(chosen)
+def grow():
+    """지금 배치에 새 패널을 차례로 나눠 붙인다. (결과 배치, 순서)"""
+    at, out = {v: panes[v] for v in views}, []
+    for k in range(extra):
+        # 다음 개수의 바둑판에서 칸이 모자란 첫 행의 끝, 모든 행이 찼으면 마지막 행 아래
+        rows, want = rows_of(at.values()), counts(len(at) + 1)
+        short = next((r for r, n in zip(rows, want) if len(r) < n), None)
+        x, y, w, h = cell = short[-1] if short else rows[-1][-1]
+        target = next(v for v in at if at[v] == cell)
+        out.append(f"split {target} {'right' if short else 'down'} 0.5")
+        if short:
+            (x, a), (x2, b) = cut(x, w, 2)
+            at[target], at[f"+{k}"] = (x, y, a, h), (x2, y, b, h)
+        else:
+            (y, a), (y2, b) = cut(y, h, 2)
+            at[target], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
+    return list(at.values()), out
+
+
+if views:
+    grown, plan = grow()
+    all_regs = regions()
+    for tight in (True, False):
+        if is_grid(grown, tight):
+            break
+        chosen = search(tight)
+        if chosen is not None:
+            closing, steps = rebuild(chosen)
+            if not (closing and keep):
+                plan = steps
+                break
+            print("mixed")
+            break
+    else:
+        print("mixed")
+    print("\n".join(plan))
 PY
 )"
 grid() { python3 -c "$GRID_PY" "$@"; }
 
-moved() { jq -e '.result.move_result.changed == true' >/dev/null 2>&1; }
-# ids <탭>: 그 탭의 보기 패널 ID(JSON 배열). 기준 패널은 라벨과 상관없이 뺀다
-ids() { jq -c --arg t "$1" --arg p "$PREFIX" --arg a "$ANCHOR" '[.result.panes[] | select(.tab_id == $t and .pane_id != $a and ((.label // "") | startswith($p))) | .pane_id]'; }
-# 이동 기록(OUT) 한 줄: "<임시 탭> <그 탭의 빈 패널> <옮기는 보기 패널|->". 임시 탭을 먼저 만들어 그 ID를 적은 뒤에 옮기므로
-# 어디서 끊겨도 기록된 임시 탭에 있는 기록된 패널만 되돌리면 된다. 탭 이름은 사용자가 바꾸거나 똑같이 지을 수 있어 보지 않는다.
-# 탭을 만들다 끊기면 "new <한 번만 쓰는 탭 이름>"이 남고, 그 탭에는 보기 패널이 들어간 적이 없다.
-record() { echo "$*" >"$OUT.new" && mv "$OUT.new" "$OUT"; }
-recorded() { tmp_tab="" tmp_root="" tmp_pane=""; [[ ! -s "$OUT" ]] || read -r tmp_tab tmp_root tmp_pane <"$OUT" || true; }
-# in_tab <패널> <탭>: 표준 입력의 pane list에서 그 패널이 그 탭에 있는가
-in_tab() { jq -e --arg p "$1" --arg t "$2" '.result.panes | any(.pane_id == $p and .tab_id == $t)' >/dev/null; }
-# 임시 탭에 남은 패널 ID(JSON 배열)
-stranded() {
-  local list
-  recorded
-  list="$(herdr pane list)" || return 1
-  jq -c --arg t "$tmp_tab" --arg i "$tmp_pane" --arg p "$PREFIX" '[.result.panes[] | select(.pane_id == $i and .tab_id == $t and ((.label // "") | startswith($p))) | .pane_id]' <<<"$list"
+# labelled <pane list>: 기준 탭의 hc: 라벨 패널 ID. 기준 패널은 라벨과 상관없이 뺀다
+labelled() { jq -r --arg t "$TAB" --arg p "$PREFIX" --arg a "$ANCHOR" '.result.panes[] | select(.tab_id == $t and .pane_id != $a and ((.label // "") | startswith($p))) | .pane_id' <<<"$1"; }
+# attached <패널>: 그 패널에서 도는 hc attach의 주소. 다른 것이 돌면 1, 물어보지 못하면 2
+attached() {
+  local info
+  info="$(herdr pane process-info --pane "$1" 2>/dev/null)" || return 2
+  jq -er '.result.process_info.foreground_processes
+    | if length == 1 and (.[0].argv | length == 3 and (.[0] | split("/") | last) == "hc" and .[1] == "attach" and (.[2] | test("^[^-]"))) then .[0].argv[2] else empty end' <<<"$info" 2>/dev/null || return 1
 }
+in_list() { [[ " $2 " == *" $1 "* ]]; }
 
-# restore <패널>: 기준 탭의 아무 보기 패널 옆(없으면 기준 패널 옆)으로 되돌린다.
-restore() {
-  local target
-  target="$(herdr pane list | ids "$TAB" | jq -r --arg p "$1" --arg a "$ANCHOR" '[.[] | select(. != $p)][0] // $a')" || return 1
-  herdr pane move "$1" --tab "$TAB" --split right --target-pane "$target" --no-focus | moved
-}
-
-# 임시 탭을 만들고 기록한다.
-open_temp() {
-  local made name="hc-grid:$TAB:$$-$RANDOM$RANDOM"
-  record "new $name" || return 1
-  made="$(herdr tab create --workspace "$WORKSPACE" --label "$name" --no-focus)" || return 1
-  read -r tmp_tab tmp_root <<<"$(jq -r '.result | "\(.tab.tab_id // "") \(.root_pane.pane_id // "")"' <<<"$made")"
-  [[ -n "$tmp_tab" && -n "$tmp_root" ]] && record "$tmp_tab $tmp_root -"
-}
-
-# 임시 탭의 빈 패널을 닫는다(탭에 남은 것이 없으면 herdr가 탭도 닫는다). 기록은 남은 보기 패널이 없을 때 지운다.
-close_temp() {
-  local list name left
-  recorded
-  [[ -n "$tmp_tab" ]] || return 0
-  list="$(herdr pane list)" || return 1
-  if [[ "$tmp_tab" == new ]]; then
-    name="$tmp_root"
-    tmp_tab="$(herdr tab list | jq -r --arg l "$name" '[.result.tabs[]? | select(.label == $l) | .tab_id][0] // empty')" || return 1
-    tmp_root="$(jq -r --arg t "$tmp_tab" '[.result.panes[] | select(.tab_id == $t)] | if length == 1 and (.[0].label // "") == "" then .[0].pane_id else empty end' <<<"$list")"
-  fi
-  if in_tab "$tmp_root" "$tmp_tab" <<<"$list"; then herdr pane close "$tmp_root" >/dev/null || return 1; fi
-  left="$(stranded)" || return 1
-  [[ "$left" != "[]" ]] || rm -f "$OUT"
-}
-
-# 같은 탭 안의 pane move는 아무것도 바꾸지 않으므로(same_tab) 임시 탭으로 뺐다가 되돌린다.
-place() { # <패널> <대상> <방향> <비율>
-  record "$tmp_tab $tmp_root $1" || return 1
-  herdr pane move "$1" --tab "$tmp_tab" --split right --target-pane "$tmp_root" --no-focus | moved &&
-    herdr pane move "$1" --tab "$TAB" --split "$3" --target-pane "$2" --ratio "$4" --no-focus | moved && return 0
-  # 실패로 답했어도 옮겨졌을 수 있으므로 어디 있는지 보고 되돌린다.
-  local left
-  left="$(stranded)" && { [[ "$left" == "[]" ]] || restore "$1"; } || say "$1 을 되돌리지 못했다. 임시 탭($tmp_tab)에 있고 다음 호출이 되돌린다"
-  return 1
-}
-
-recover() {
-  local left p
-  left="$(stranded)" || return 1
-  for p in $(jq -r '.[]' <<<"$left"); do
-    restore "$p" || { say "임시 탭의 $p 를 되돌리지 못했다"; return 1; }
+# 앞 호출이 막 나눈 패널은 hc attach가 아직 돌지 않을 수 있고, 나눈 직후 끊긴 빈 셸은 TMOUT로 스스로 닫힌다.
+# 그런 패널(작업 폴더가 BIN)이 붙거나 사라질 때까지 잠깐 기다린다. 이 표지로 닫거나 입력하지는 않는다.
+settle() {
+  local i panes p busy
+  for ((i = 0; i < 40; i++)); do
+    panes="$(herdr pane list)" || return 1
+    busy=""
+    for p in $(jq -r --arg t "$TAB" --arg a "$ANCHOR" --arg d "$BIN" '.result.panes[] | select(.tab_id == $t and .pane_id != $a and .cwd == $d) | .pane_id' <<<"$panes"); do
+      attached "$p" >/dev/null && in_list "$p" "$(labelled "$panes" | tr '\n' ' ')" || busy=1
+    done
+    [[ -n "$busy" ]] || return 0
+    sleep 0.25
   done
-  close_temp || { say "임시 탭을 닫지 못했다"; return 1; }
 }
 
+# open_at <대상> <방향> <비율> <hc 주소> <role>: 나눠 열고 새 패널 ID를 NEW에 둔다.
+# 나누기와 붙이기 사이에 끊겨도 빈 셸이 남지 않게 TMOUT를 준다(입력 없는 셸은 스스로 끝나고, hc attach가 도는 동안은 세지 않는다).
+open_at() {
+  NEW="$(herdr pane split "$1" --direction "$2" ${3:+--ratio "$3"} --no-focus --cwd "$BIN" --env TMOUT=5 | jq -r '.result.pane.pane_id // empty')" || NEW=""
+  [[ -n "$NEW" ]] || { say "패널을 나누지 못했다($PREFIX$5)"; return 1; }
+  herdr pane rename "$NEW" "$PREFIX$5" >/dev/null || { say "$NEW 의 이름을 붙이지 못했다($PREFIX$5)"; return 1; }
+  # 실패로 답했어도 붙었을 수 있다. 다시 열면 같은 세션에 둘이 붙으므로 이번에는 더 열지 않는다(2).
+  herdr pane run "$NEW" "hc attach $4; exit" >/dev/null || { say "$NEW 에 붙이지 못했다($PREFIX$5 → $4)"; return 2; }
+  OPENED="$OPENED $NEW"
+  say "$NEW ($PREFIX$5 → $4)"
+}
+
+# close_view <패널>: 닫기 직전에 다시 확인하고 닫는다. 다시 열 "주소 role"을 CLOSED에 둔다.
+close_view() {
+  local panes addr label
+  addr="$(attached "$1")" && panes="$(herdr pane list)" && in_list "$1" "$(labelled "$panes" | tr '\n' ' ')" || return 1
+  label="$(jq -r --arg p "$1" '.result.panes[] | select(.pane_id == $p) | .label' <<<"$panes")"
+  [[ "$(herdr pane layout --pane "$ANCHOR" | jq -r '.result.layout.focused_pane_id')" != "$1" ]] || return 1
+  CLOSED="$addr ${label#"$PREFIX"}"
+  herdr pane close "$1" >/dev/null || return 2
+}
+
+# 기준 탭의 배치에서 할 일을 정한다. $1 새로 열 수, $2 1이면 닫지 않는다. VIEWS에 확인된 보기 패널, PLAN에 할 일을 둔다.
+plan() {
+  local panes layout p json="[]" got
+  VIEWS="" DOUBT=""
+  panes="$(herdr pane list)" || return 1
+  for p in $(labelled "$panes"); do
+    got=0
+    in_list "$p" "$OPENED" || attached "$p" >/dev/null || got=$?
+    case $got in 0) VIEWS="$VIEWS $p" ;; 1) DOUBT="$DOUBT $p" ;; *) return 1 ;; esac
+  done
+  layout="$(herdr pane layout --pane "$ANCHOR")" || return 1
+  for p in $VIEWS; do json="$(jq -c --arg p "$p" '. + [$p]' <<<"$json")"; done
+  PLAN="$(python3 -c "$GRID_PY" "$json" "$1" "${DOUBT:+1}${2:+1}" <<<"$layout")"
+}
+
+# arrange: QUEUE("주소 role"의 배열)에 있는 세션을 열면서 바둑판으로 놓는다.
 arrange() {
-  local v layout plan step rc=0
-  v="$(herdr pane list | ids "$TAB")" && layout="$(herdr pane layout --pane "$ANCHOR")" &&
-    plan="$(grid plan "$v" <<<"$layout")" || { say "배치를 읽지 못했다"; return 1; }
-  if [[ "$plan" == mixed ]]; then
-    say "다른 패널이 보기 패널 사이에 끼어 있어 그 자리를 지키면서는 바둑판이 되지 않는다. 옮기지 않는다"
-    return 0
+  local -a todo made line
+  local i=0 rc=0 item fallback=""
+  OPENED=""
+  plan "${#QUEUE[@]}" "" || { say "배치를 읽지 못했다"; return 1; }
+  if [[ -z "$VIEWS" && ${#QUEUE[@]} -gt 0 ]]; then
+    open_at "$ANCHOR" right "" ${QUEUE[0]} || return 1
+    QUEUE=("${QUEUE[@]:1}")
+    plan "${#QUEUE[@]}" "" || { say "배치를 읽지 못했다"; return 1; }
   fi
-  [[ -n "$plan" ]] || return 0
-  if open_temp; then
-    while read -r -a step; do
-      place "${step[@]}" </dev/null || { say "바둑판으로 놓지 못했다(${step[0]})"; rc=1; break; }
-    done <<<"$plan"
-  else
-    say "임시 탭을 만들지 못해 바둑판으로 놓지 못했다"
-    rc=1
+  if grep -qx mixed <<<"$PLAN"; then
+    say "다른 패널${DOUBT:+(hc attach를 확인하지 못한$DOUBT)}의 자리를 지키면서는 바둑판이 되지 않아 다시 놓지 않는다"
   fi
-  close_temp || { say "임시 탭을 닫지 못했다. 다음 호출이 닫는다"; rc=1; }
+  todo=()
+  while read -r -a line; do
+    [[ "${line[0]:-}" == close ]] || continue
+    close_view "${line[1]}" && { todo+=("$CLOSED"); continue; }
+    [[ $? -eq 1 ]] || rc=1
+    say "${line[1]} 을 확인하지 못했거나 닫지 못해 다시 놓지 않는다"
+    fallback=1
+    break
+  done <<<"$PLAN"
+  [[ ${#todo[@]} -eq 0 ]] || QUEUE=("${todo[@]}" ${QUEUE[@]+"${QUEUE[@]}"})
+  made=()
+  if [[ -z "$fallback" ]]; then
+    while read -r -a line; do
+      [[ "${line[0]:-}" == split ]] || continue
+      item="${line[1]}"
+      [[ "$item" != +* ]] || item="${made[${item#+}]}"
+      open_at "$item" "${line[2]}" "${line[3]}" ${QUEUE[$i]} </dev/null || { [[ $? -ne 2 ]] || i=$((i + 1)); rc=1; break; }
+      made+=("$NEW")
+      i=$((i + 1))
+    done <<<"$PLAN"
+  fi
+  # 중간에 멈췄으면 남은 세션은 바둑판이 아니어도 열어 둔다. 다음 호출이 다시 놓는다.
+  for ((; i < ${#QUEUE[@]}; i++)); do
+    plan 1 1 || { say "배치를 읽지 못했다"; return 1; }
+    [[ -n "$VIEWS" ]] && read -r -a line <<<"$(grep '^split' <<<"$PLAN")" || line=(split "$ANCHOR" right "")
+    open_at "${line[1]}" "${line[2]}" "${line[3]:-}" ${QUEUE[$i]} || rc=1
+  done
   return $rc
 }
 
-# open_view <hc 주소> <role>
-open_view() {
-  local addr="$1" role="$2" label="$PREFIX$2" panes left v layout spot new
-  panes="$(herdr pane list)" && left="$(stranded)" || { say "herdr에 연결하지 못했다"; return 1; }
-  # 같은 세션의 보기 패널이 이미 있으면 새로 만들지 않는다(세션 재사용). 임시 탭에 남은 것도 있는 것이다.
-  if jq -e --arg t "$TAB" --argjson s "$left" --arg l "$label" '.result.panes[] | select((.tab_id == $t or (.pane_id as $i | $s | index($i))) and .label == $l)' <<<"$panes" >/dev/null; then
-    say "이미 있다($label)"
-    return 0
-  fi
-  v="$(ids "$TAB" <<<"$panes")" || return 1
-  if [[ "$v" == "[]" ]]; then
-    spot="$ANCHOR right"
+# want <hc 주소> <role>: 보기 패널이 없으면 QUEUE에 넣는다(같은 세션의 패널이 있으면 새로 만들지 않는다).
+want() {
+  if jq -e --arg t "$TAB" --arg l "$PREFIX$2" '.result.panes | any(.tab_id == $t and .label == $l)' <<<"$PANES" >/dev/null; then
+    say "이미 있다($PREFIX$2)"
   else
-    layout="$(herdr pane layout --pane "$ANCHOR")" && spot="$(grid spot "$v" <<<"$layout")" || { say "배치를 읽지 못했다"; return 1; }
+    QUEUE+=("$1 $2")
   fi
-  new="$(herdr pane split "${spot% *}" --direction "${spot#* }" --no-focus | jq -r '.result.pane.pane_id // empty')" || new=""
-  [[ -n "$new" ]] || { say "패널을 나누지 못했다"; return 1; }
-  herdr pane rename "$new" "$label" >/dev/null && herdr pane run "$new" "hc attach $addr; exit" >/dev/null || { say "$new 에 붙이지 못했다"; return 1; }
-  say "$new ($label → $addr)"
 }
 
-# prepare <기준 패널>: 기준의 탭을 정하고, 같은 탭을 다루는 다른 herdr-view가 끝날 때까지 기다린 뒤 남은 패널을 되돌린다.
+# prepare <기준 패널>: 기준의 탭을 정하고, 같은 탭을 다루는 다른 herdr-view가 끝날 때까지 기다린다.
 prepare() {
   local panes lock
   ANCHOR="$1"
   command -v herdr >/dev/null || { say "herdr가 없어 건너뛴다"; exit 1; }
   panes="$(herdr pane list)" || { say "herdr에 연결하지 못했다"; exit 1; }
-  read -r TAB WORKSPACE <<<"$(jq -r --arg a "$ANCHOR" '.result.panes[] | select(.pane_id == $a) | "\(.tab_id) \(.workspace_id)"' <<<"$panes")" || true
+  read -r TAB <<<"$(jq -r --arg a "$ANCHOR" '.result.panes[] | select(.pane_id == $a) | .tab_id' <<<"$panes")" || true
   [[ -n "$TAB" ]] || { say "기준 패널 $ANCHOR 가 없다(닫혔을 수 있다). 건너뛴다"; exit 1; }
-  # 같은 탭을 다루는 호출끼리 같은 잠금과 기록을 쓰도록 XDG_CACHE_HOME에 따라 바꾸지 않는다.
+  # 같은 탭을 다루는 호출끼리 같은 잠금을 쓰도록 XDG_CACHE_HOME에 따라 바꾸지 않는다.
   lock="$HOME/.cache/herdr/view/${TAB//[^A-Za-z0-9]/-}"
   mkdir -p "$(dirname "$lock")"
-  OUT="$lock.out"
   herdr_lock "$lock"
   trap "herdr_unlock '$lock'" EXIT
+  QUEUE=()
+  settle || true
+  PANES="$(herdr pane list)" || { say "herdr에 연결하지 못했다"; exit 1; }
 }
 
 rc=0
@@ -297,21 +328,19 @@ if [[ "${1:-}" == --all && $# -eq 1 ]]; then
   fi
   list="$(hc ls --json --label "project=$project")" || { say "hc ls 실패"; exit 1; }
   prepare "$anchor"
-  recover || rc=1
   n=0
   for a in $(jq -r '.terminals[]?.address' <<<"$list"); do
     role="$(hc get "$a" --json | jq -r '.labels.role // empty')" || { rc=1; continue; }
     [[ -n "$role" && "$role" != commander ]] || continue
-    open_view "$a" "$role" || rc=1
+    want "$a" "$role"
     n=$((n + 1))
   done
-  [[ $rc -ne 0 && -s "$OUT" ]] || arrange || rc=1
+  arrange || rc=1
   say "${project} 세션 ${n}개 확인(기준 $anchor)"
   exit $rc
 fi
 [[ $# -eq 3 ]] || { echo "$USAGE" >&2; exit 2; }
 prepare "$1"
-recover || rc=1
-open_view "$2" "$3" || rc=1
-[[ $rc -ne 0 && -s "$OUT" ]] || arrange || rc=1
+want "$2" "$3"
+arrange || rc=1
 exit $rc
