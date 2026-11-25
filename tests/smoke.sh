@@ -1257,7 +1257,8 @@ mkdir -p "$WORK/hstub"
 cat >"$WORK/hstub/herdr" <<'EOF'
 #!/usr/bin/env python3
 """가짜 herdr: 탭·패널·나누기 트리를 파일(HSTATE)에 두고 pane 명령을 실제 herdr처럼 흉내 낸다.
-나누기 비율은 첫 칸의 몫이고, ZDOTDIR을 주면 그 안의 .zshenv대로 hc attach가 바로 뜬다(HSHELL=bash면 셸로 남음).
+나누기 비율은 첫 칸의 몫이고, 새 패널의 셸은 시작 파일에 exec -a가 있으면 hc attach로 바로 바뀐다
+(zsh는 ZDOTDIR의 .zshenv, HSHELL=bash는 HOME의 .bash_profile, bash-rc는 .bashrc, sh는 셸로 남음).
 HFAIL=<정규식> 실패, HLOST 적용 뒤 응답 유실, HKILL 적용 직후 부른 실행기(HVIEW) 강제 종료(HKILLN번째).
 pane move와 tab 명령은 쓰지 말아야 하므로 HBAD에 적고 실패한다. 모든 호출은 HLOG에 남는다."""
 import json, os, re, sys
@@ -1375,10 +1376,13 @@ elif c == ["pane", "split"]:
     t, p = tab_of(a[2]), new("p")
     s["tabs"][t]["tree"] = insert(s["tabs"][t]["tree"], a[2], p, opt("--direction"), float(opt("--ratio") or 0.5))
     env = dict(a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--env")
-    if env.get("ZDOTDIR") and os.environ.get("HSHELL") == "bash":
-        s["run"][p] = ["-bash"]
-    elif env.get("ZDOTDIR") and "exec -a" in open(env["ZDOTDIR"] + "/.zshenv").read():
+    shell = os.environ.get("HSHELL") or "zsh"
+    home, start = {"zsh": ("ZDOTDIR", ".zshenv"), "bash": ("HOME", ".bash_profile"), "bash-rc": ("HOME", ".bashrc")}.get(shell, ("", ""))
+    start = os.path.join(env.get(home, "/nonexistent"), start)
+    if "ZDOTDIR" in env and os.path.isfile(start) and "exec -a" in open(start).read():
         s["run"][p] = [f"herdr-view:{env['HERDR_VIEW_ROLE']}/hc", "attach", env["HERDR_VIEW_ADDR"]]
+    elif shell != "zsh":
+        s["run"][p] = ["-" + shell.split("-")[0]]
     done({"pane": {"pane_id": p}})
 elif c == ["pane", "rename"]:
     s["label"][a[2]] = a[3]
@@ -1389,7 +1393,7 @@ elif c == ["pane", "close"]:
     drop(a[2])
     done({})
 elif c == ["pane", "run"]:
-    m = re.match(r"hc attach (\S+); exit$", a[3])
+    m = re.search(r"hc attach (\S+); exit$", a[3])
     s["run"][a[2]] = ["hc", "attach", m[1]] if m else a[3].split()
     done({})
 elif c == ["pane", "move"] or c[0] == "tab":
@@ -1498,8 +1502,28 @@ stack; x="$(vpane w-3)"; set_run "$x" '["sleep","180"]'; alln 4 2>/dev/null; rc=
 check "이름만 같은 셸은 그대로 두고 세션에 붙는 보기를 새로 연다" "[ $rc -eq 0 ] && [ \"\$(jq -r '.run[\"$x\"][0]' '$HSTATE')\" = sleep ] && [ \"\$(jq '. as \$s | [.run | to_entries[] | select(.value[1:] == [\"attach\", \"t3\"])] | length' '$HSTATE')\" = 1 ]"
 stack; HFAIL='^pane process-info' alln 4 2>/dev/null; rc=$?
 check "보기인지 물어보지 못하면 새로 열지 않고 실패를 알림" "[ $rc -ne 0 ] && ! grep -qE '^pane (split|close)' '$HLOG'"
-vreset; HSHELL=bash view w1:p1 t7 w-7 2>/dev/null; rc=$?
-check "zsh가 아니면 hc attach를 입력해 붙인다" "[ $rc -eq 0 ] && grep -q '^pane run w1:p9 hc attach t7; exit' '$HLOG'"
+vreset; HSHELL=sh view w1:p1 t7 w-7 2>/dev/null; rc=$?
+check "시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 hc attach를 입력해 붙인다" "[ $rc -eq 0 ] && grep -qF \"pane run w1:p9 export HOME='$HOME'; hc attach t7; exit\" '$HLOG'"
+for sh in bash bash-rc; do
+  vreset; HSHELL=$sh view w1:p1 t7 w-7 2>/dev/null; rc=$?
+  check "$sh: 나누는 순간 hc attach로 바뀌고 입력하지 않음" "[ $rc -eq 0 ] && ! grep -q '^pane run' '$HLOG' && [ \"\$(jq -r '.run[\"w1:p9\"] | join(\" \")' '$HSTATE')\" = 'herdr-view:w-7/hc attach t7' ]"
+  for k in '^pane split' '^pane rename'; do
+    vreset
+    ( export HSHELL=$sh HKILL="$k" HKILLN=1 HCN=1 HERDR_PROJECT=demo HERDR_VIEW_ANCHOR=w1:p1 PATH="$WORK/hcall2:$WORK/hstub:$PATH"; bash -c 'export HVIEW=$$; exec "$0" --all' "$V" ) >/dev/null 2>&1
+    HSHELL=$sh HOME="$WORK/other-home" alln 1 2>/dev/null; rc=$?
+    check "$sh: '$k' 직후 강제 종료돼도 --all 한 번에 보기 하나, 빈 셸 없음" "[ $rc -eq 0 ] && [ \"\$(roles)\" = '[\"hc:w-1\"]' ] && [ \"\$(fh pane list | jq '[.result.panes[] | select(.tab_id == \"w1:t1\")] | length')\" = 2 ]"
+  done
+done
+# 시작 파일을 진짜 셸로 실행한다: 원래 HOME으로 되돌린 뒤 hc attach가 돈다
+vreset; view w1:p1 t7 w-7 2>/dev/null; Z="$HOME/.cache/herdr/view/zsh"
+printf '#!/bin/sh\necho "$HOME|${ZDOTDIR-}|$*"\n' >"$WORK/hcecho"; chmod +x "$WORK/hcecho"
+out="$(env ZDOTDIR="$Z" HOME="$Z" HERDR_VIEW_HOME=/orig sh -l -c 'echo "$HOME|${ZDOTDIR-}"' 2>/dev/null </dev/null)"
+check "시작 파일(sh -l): 남는 셸의 HOME은 원래 값" "[ '$out' = '/orig|' ]"
+for c in 'bash -l -c :' 'bash --rcfile RC -i -c :' 'zsh -c :'; do
+  command -v "${c%% *}" >/dev/null || continue
+  out="$(env ZDOTDIR="$Z" HOME="$Z" HERDR_VIEW_HOME=/orig HERDR_VIEW_HC="$WORK/hcecho" HERDR_VIEW_ADDR=t7 HERDR_VIEW_ROLE=w-7 ${c/RC/$Z/.bashrc} 2>/dev/null </dev/null)"
+  check "시작 파일(${c%% -c*}): 원래 HOME으로 hc attach" "[ '$out' = '/orig||attach t7' ]"
+done
 stack; fh pane split "$(vpane w-1)" --direction right >/dev/null; x="$(fh pane list | jq -r '.result.panes[-1].pane_id')"; set_run "$x" '["hc","attach","t9"]'; alln 4 2>/dev/null
 check "사용자가 직접 hc attach한 이름 없는 패널에는 이름을 붙이지 않음" "! grep -qE '^pane (rename|close) $x( |$)' '$HLOG'"
 # 같은 역할의 세션이 둘이어도 보기는 하나

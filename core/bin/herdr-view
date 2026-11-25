@@ -5,7 +5,8 @@
 # 배치: 첫 패널은 기준 패널 오른쪽. N개를 행 R=ceil(sqrt(N)), 열 ceil(N/R)로 위 행부터 채운다. 마지막 행은 덜 찰 수 있다.
 # 나누기만으로 바둑판이 안 되면 보기 패널 하나(포커스된 것이 있으면 그것)를 남기고 나머지를 닫았다가 다시 나눠 연다.
 # 보기 패널은 hc attach 화면일 뿐이라 닫아도 세션은 계속 돈다. 중간에 끊기면 빠진 패널만 생기고 --all이 다시 연다.
-# 나누기와 붙이기 사이에 끊겨 빈 셸이 남지 않게, 새 패널의 zsh는 시작하면서 바로 hc attach로 바뀐다(ZDOTDIR).
+# 나누기와 붙이기 사이에 끊겨 빈 셸이 남지 않게, 새 패널의 zsh·bash는 시작 파일에서 바로 hc attach로 바뀐다
+# (ZDOTDIR과 HOME을 전용 폴더로 주고, 시작 파일이 HOME을 되돌린다). 다른 셸에는 hc attach를 입력하므로 그 사이에 끊기면 빈 셸이 남는다.
 # 닫는 것은 기준 탭 안, 라벨 hc:<role>, hc attach <주소> 실행 중을 닫기 직전에 확인한 패널뿐이다.
 # 기준 패널, 그 밖의 패널, 다른 탭은 닫지도 옮기지도 크기를 바꾸지도 않는다. 그 자리를 지키며 바둑판이 안 되면 열기만 한다.
 # 세션이 끝나면 hc attach가 끝나고 패널의 셸도 exit로 닫힌다. 남은 패널은 다음 호출 때 다시 놓는다.
@@ -214,7 +215,7 @@ adopt() {
 # open_at <대상> <방향> <비율> <hc 주소> <role>: 나눠 열고 새 패널 ID를 NEW에 둔다. 나누지 못하면 1, 나눴지만 이름이나 접속을 확인하지 못하면 2.
 open_at() {
   local i
-  NEW="$(herdr pane split "$1" --direction "$2" ${3:+--ratio "$3"} --no-focus --env "ZDOTDIR=$ZDIR" --env "HERDR_VIEW_HC=$(command -v hc || echo hc)" --env "HERDR_VIEW_ADDR=$4" --env "HERDR_VIEW_ROLE=$5" | jq -r '.result.pane.pane_id // empty')" || NEW=""
+  NEW="$(herdr pane split "$1" --direction "$2" ${3:+--ratio "$3"} --no-focus --env "ZDOTDIR=$ZDIR" --env "HOME=$ZDIR" --env "HERDR_VIEW_HOME=$HOME" --env "HERDR_VIEW_HC=$(command -v hc || echo hc)" --env "HERDR_VIEW_ADDR=$4" --env "HERDR_VIEW_ROLE=$5" | jq -r '.result.pane.pane_id // empty')" || NEW=""
   [[ -n "$NEW" ]] || { say "패널을 나누지 못했다($PREFIX$5)"; return 1; }
   herdr pane rename "$NEW" "$PREFIX$5" >/dev/null || { say "$NEW 의 이름을 붙이지 못했다($PREFIX$5)"; return 2; }
   OPENED="$OPENED $NEW"
@@ -223,9 +224,9 @@ open_at() {
     [[ $? -eq 1 ]] || break
     sleep 0.1
   done
-  # zsh가 아니면 ZDOTDIR을 읽지 않으므로 셸에 입력해 붙인다.
+  # 시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 입력해 붙인다.
   if herdr pane process-info --pane "$NEW" 2>/dev/null | jq -e '.result.process_info.foreground_processes | length == 1 and (.[0].argv[0] | test("(^|[-/])(bash|sh|dash|ksh|fish)$"))' >/dev/null 2>&1 \
-    && herdr pane run "$NEW" "hc attach $4; exit" >/dev/null; then
+    && herdr pane run "$NEW" "export HOME='$HOME'; hc attach $4; exit" >/dev/null; then
     say "$NEW ($PREFIX$5 → $4)"
     return 0
   fi
@@ -358,7 +359,7 @@ want() {
 
 # prepare <기준 패널>: 기준의 탭을 정하고, 같은 탭을 다루는 다른 herdr-view가 끝날 때까지 기다린다.
 prepare() {
-  local panes lock
+  local panes lock f
   ANCHOR="$1"
   command -v herdr >/dev/null || { say "herdr가 없어 건너뛴다"; exit 1; }
   panes="$(herdr pane list)" || { say "herdr에 연결하지 못했다"; exit 1; }
@@ -371,7 +372,11 @@ prepare() {
   trap "herdr_unlock '$lock'" EXIT
   ZDIR="$(dirname "$lock")/zsh"
   mkdir -p "$ZDIR"
-  printf '%s\n' 'exec -a "herdr-view:$HERDR_VIEW_ROLE/hc" "$HERDR_VIEW_HC" attach "$HERDR_VIEW_ADDR"' >"$ZDIR/.zshenv.$$" && mv -f "$ZDIR/.zshenv.$$" "$ZDIR/.zshenv"
+  for f in .zshenv .bash_profile .bashrc; do
+    printf '%s\n' 'export HOME="$HERDR_VIEW_HOME"; unset ZDOTDIR' 'exec -a "herdr-view:$HERDR_VIEW_ROLE/hc" "$HERDR_VIEW_HC" attach "$HERDR_VIEW_ADDR"' >"$ZDIR/$f.$$" && mv -f "$ZDIR/$f.$$" "$ZDIR/$f"
+  done
+  # sh 로그인 셸은 exec -a를 모를 수 있어 HOME만 되돌린다.
+  printf '%s\n' 'export HOME="$HERDR_VIEW_HOME"; unset ZDOTDIR' >"$ZDIR/.profile.$$" && mv -f "$ZDIR/.profile.$$" "$ZDIR/.profile"
   QUEUE=()
   adopt || { say "이름 없는 보기 패널을 확인하지 못했다"; exit 1; }
   PANES="$(herdr pane list)" || { say "herdr에 연결하지 못했다"; exit 1; }
