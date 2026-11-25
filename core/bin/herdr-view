@@ -4,7 +4,7 @@
 # 그래서 일반 접속으로 붙어 세션 크기를 패널에 맞춘다. 패널은 포커스 없이 만들어 입력이 새지 않는다.
 # 배치: 첫 패널은 기준 패널 오른쪽. N개를 행 R=ceil(sqrt(N)), 열 ceil(N/R)로 위 행부터 채운다. 마지막 행은 덜 찰 수 있다.
 # 배치가 바둑판이 아닐 때만 옮긴다. 기준 패널, 라벨이 hc: 로 시작하지 않는 패널, 다른 탭의 패널은 건드리지 않는다.
-# 그런 패널이 보기 패널 사이에 끼어 있으면 옮길 때 그 패널의 자리·크기가 바뀌므로 열기만 하고 다시 놓지 않는다.
+# 그런 패널이 보기 패널 사이에 끼어 있으면 그 패널의 자리·크기를 바꾸지 않고 바둑판이 될 때만 옮긴다.
 # 세션이 끝나면 hc attach가 끝나고 패널의 셸도 exit로 닫힌다. 남은 패널은 다음 호출 때 다시 놓는다.
 #   herdr-view <기준 패널 ID> <hc 주소> <role>   그 세션의 보기 패널을 연다(herdr-session이 띄울 때 부른다)
 #   herdr-view --all                            이 프로젝트의 살아 있는 세션(Commander 제외) 중 보기 패널이 없는 것을 모두 열고 다시 놓는다.
@@ -16,61 +16,158 @@ BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="hc:"
 say() { echo "보기 패널: $*" >&2; }
 
-# layout과 보기 패널 ID에서 나눌 곳과 옮길 순서를 정한다.
-JQ_GRID='
-def counts($n): ($n | sqrt | ceil) as $r | (($n / ([$r, 1] | max)) | ceil) as $c
-  | [range(0; $n; [$c, 1] | max) as $i | [$c, $n - $i] | min];
-def views: [.result.layout.panes[] | select(.pane_id as $i | $ids | index($i))] | sort_by(.rect.y, .rect.x);
-def rows: group_by(.rect.y);
-def near: (max - min) <= 2;
-def is_grid: rows as $rows
-  | ($rows | map(length)) == counts(length)
-  and ($rows | all(
-        (map(.rect.height) | unique | length) == 1
-        and (map(.rect.width) | near)
-        and (. as $row | all(range(1; length); $row[.].rect.x == $row[. - 1].rect.x + $row[. - 1].rect.width))))
-  and ($rows | map(.[0].rect.height) | near)
-  and all(range(1; $rows | length); $rows[.][0].rect.y == $rows[. - 1][0].rect.y + $rows[. - 1][0].rect.height)
-  and ($rows | map([.[0].rect.x, .[-1].rect.x + .[-1].rect.width]) | unique | length) == 1;'
-# 보기 패널만으로 된 나누기 묶음이 있는가(사각형을 빈틈없이 채우고 그 사각형이 나누기 하나와 같다).
-# 있으면 그 안에서 옮겨도 다른 패널의 자리와 크기가 바뀌지 않는다.
-JQ_OWN='
-def own($splits): map(.rect) as $q
-  | {x: ($q | map(.x) | min), y: ($q | map(.y) | min), r: ($q | map(.x + .width) | max), b: ($q | map(.y + .height) | max)} as $e
-  | ($q | map(.width * .height) | add) == ($e.r - $e.x) * ($e.b - $e.y)
-  and ($splits | any(.rect.x == $e.x and .rect.y == $e.y and .rect.x + .rect.width == $e.r and .rect.y + .rect.height == $e.b));'
-# 새 패널을 만들 곳: 다음 개수의 바둑판에서 칸이 모자란 첫 행의 끝, 모든 행이 찼으면 마지막 행 아래
-JQ_SPOT="$JQ_GRID"'
-views as $v | ($v | rows) as $rows | counts(($v | length) + 1) as $want
-| ([range(0; $want | length) | select(($rows[.] // [] | length) < $want[.])][0]) as $i
-| if $i != null and $i < ($rows | length) then "\($rows[$i][-1].pane_id) right" else "\($v[-1].pane_id) down" end'
-# 옮길 순서: "패널 대상 방향 비율"(비율은 나눈 첫 칸의 몫). 바둑판이면 아무것도 내지 않는다.
-# 포커스된 패널을 빼면 포커스가 다른 패널로 넘어가 입력이 새므로 그 패널을 제자리에 두고 나머지를 그 안에 다시 놓는다.
-# 행의 머리를 먼저 놓아야 행 전체 폭으로 나뉜다.
-JQ_PLAN="$JQ_GRID$JQ_OWN"'
-.result.layout.splits as $splits
-| views | if length < 2 or is_grid then empty elif own($splits) | not then "mixed" else
-  .[0].pane_id as $first | ((map(select(.focused))[0].pane_id) // $first) as $pivot
-  | ([$pivot] + [.[].pane_id | select(. != $pivot)]) as $p
-  | counts(length) as $c | ($c | length) as $r | $c[0] as $w
-  | (range(1; $r) | "\($p[. * $w]) \($p[(. - 1) * $w]) down \(1 / ($r - . + 1))"),
-    (range(0; $r) as $i | range(1; $c[$i]) | "\($p[$i * $w + .]) \($p[$i * $w + . - 1]) right \(1 / ($c[$i] - . + 1))")
-end'
+# grid <spot|plan> <보기 패널 ID JSON>: 표준 입력의 pane layout에서 나눌 곳("패널 방향")이나
+# 옮길 순서("패널 대상 방향 비율", 비율은 나눈 첫 칸의 몫)를 낸다. 놓을 방법이 없으면 "mixed".
+GRID_PY="$(cat <<'PY'
+import json, math, sys
+mode, ids = sys.argv[1], set(json.loads(sys.argv[2]))
+layout = json.load(sys.stdin)["result"]["layout"]
+
+
+def box(o):
+    return tuple(o["rect"][k] for k in ("x", "y", "width", "height"))
+
+
+panes = {p["pane_id"]: box(p) for p in layout["panes"]}
+views = sorted((p for p in panes if p in ids), key=lambda p: (panes[p][1], panes[p][0]))
+
+
+def counts(n):
+    cols = math.ceil(n / math.ceil(math.sqrt(n)))
+    return [min(cols, n - i) for i in range(0, n, cols)]
+
+
+def rows_of(boxes):
+    rows = {}
+    for b in sorted(boxes, key=lambda b: (b[1], b[0])):
+        rows.setdefault(b[1], []).append(b)
+    return list(rows.values())
+
+
+def near(v):
+    return max(v) - min(v) <= 2
+
+
+def is_grid(boxes, tight):
+    """행·칸 수와 크기가 바둑판인가. tight면 칸이 빈틈없이 붙고 행의 폭도 같아야 한다."""
+    rows = rows_of(boxes)
+    if [len(r) for r in rows] != counts(len(boxes)) or not near([r[0][3] for r in rows]):
+        return False
+    if any(len({b[3] for b in r}) > 1 or not near([b[2] for b in r]) for r in rows):
+        return False
+    return not tight or (
+        all(a[0] + a[2] == b[0] for r in rows for a, b in zip(r, r[1:]))
+        and all(a[0][1] + a[0][3] == b[0][1] for a, b in zip(rows, rows[1:]))
+        and len({(r[0][0], r[-1][0] + r[-1][2]) for r in rows}) == 1
+    )
+
+
+def inside(a, b):
+    return b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
+
+
+def regions():
+    """보기 패널만 담은 가장 큰 나누기들. 그 안에 하나라도 남기면 안을 바꿔도 바깥 패널은 그대로다."""
+    found = {}
+    for b in [box(x) for x in layout.get("splits", [])] + [panes[v] for v in views]:
+        held = [p for p in panes if inside(panes[p], b)]
+        if held and all(p in ids for p in held):
+            found[b] = [v for v in views if v in held]
+    return [(b, v) for b, v in found.items() if not any(b != o and inside(b, o) for o in found)]
+
+
+def cut(start, size, n):
+    out = []
+    for i in range(n, 0, -1):
+        k = int(size / i + 0.5)
+        out.append((start, k))
+        start, size = start + k, size - k
+    return out
+
+
+def cells(b, shape):
+    return [(x, y, w, h) for (y, h), n in zip(cut(b[1], b[3], len(shape)), shape) for x, w in cut(b[0], b[2], n)]
+
+
+def compositions(n):
+    if n == 0:
+        yield []
+    for i in range(1, n + 1):
+        for rest in compositions(n - i):
+            yield [i] + rest
+
+
+def shapes(regs, n):
+    """구역마다 행별 칸 수를 고르는 모든 방법(구역마다 한 칸 이상)"""
+    if len(regs) == 1:
+        yield from ([c] for c in ([counts(n)] if len(all_regs) == 1 else compositions(n)))
+        return
+    for k in range(1, n - len(regs) + 2):
+        for c in compositions(k):
+            for rest in shapes(regs[1:], n - k):
+                yield [c] + rest
+
+
+def search(tight):
+    if len(all_regs) > 1 and len(views) > 12:
+        return None
+    for s in shapes(all_regs, len(views)):
+        if is_grid([c for (b, _), shape in zip(all_regs, s) for c in cells(b, shape)], tight):
+            return s
+    return None
+
+
+def steps(chosen):
+    # 포커스된 패널을 빼면 포커스가 다른 패널로 넘어가 입력이 새므로 그 패널은 제자리에 둔다.
+    pivots = [layout.get("focused_pane_id") if layout.get("focused_pane_id") in held else held[0] for _, held in all_regs]
+    spare = [v for v in views if v not in pivots]
+    for (_, held), pivot, shape in zip(all_regs, pivots, chosen):
+        own = [v for v in held if v in spare]
+        order = [pivot] + (own + [v for v in spare if v not in own])[: sum(shape) - 1]
+        spare = [v for v in spare if v not in order]
+        rows, i = [], 0
+        for n in shape:
+            rows.append(order[i : i + n])
+            i += n
+        # 행의 머리를 먼저 놓아야 행 전체 폭으로 나뉜다.
+        for r in range(1, len(rows)):
+            print(rows[r][0], rows[r - 1][0], "down", 1 / (len(rows) - r + 1))
+        for row in rows:
+            for c in range(1, len(row)):
+                print(row[c], row[c - 1], "right", 1 / (len(row) - c + 1))
+
+
+if mode == "spot":
+    # 다음 개수의 바둑판에서 칸이 모자란 첫 행의 끝, 모든 행이 찼으면 마지막 행 아래
+    rows, want = rows_of([panes[v] for v in views]), counts(len(views) + 1)
+    short = next((r for r, n in zip(rows, want) if len(r) < n), None)
+    at = short[-1] if short else rows[-1][-1]
+    print(next(v for v in views if panes[v] == at), "right" if short else "down")
+elif len(views) > 1:
+    now, all_regs = [panes[v] for v in views], regions()
+    if not is_grid(now, True):
+        chosen = search(True)
+        if chosen is None and not is_grid(now, False):
+            chosen = search(False)
+            if chosen is None:
+                print("mixed")
+        if chosen:
+            steps(chosen)
+PY
+)"
+grid() { python3 -c "$GRID_PY" "$@"; }
 
 moved() { jq -e '.result.move_result.changed == true' >/dev/null 2>&1; }
 # ids <탭>: 그 탭의 보기 패널 ID(JSON 배열). 기준 패널은 라벨과 상관없이 뺀다
 ids() { jq -c --arg t "$1" --arg p "$PREFIX" --arg a "$ANCHOR" '[.result.panes[] | select(.tab_id == $t and .pane_id != $a and ((.label // "") | startswith($p))) | .pane_id]'; }
-# 임시 탭으로 뺀 패널은 OUT 파일에 적고 되돌리면 지운다. 사용자 탭의 이름이 같아도 적힌 패널만 되돌린다.
-out_add() { echo "$1" >>"$OUT"; }
-out_del() { { grep -vxF -- "$1" "$OUT" || true; } >"$OUT.new" && mv "$OUT.new" "$OUT"; }
+# 임시 탭의 이름에 기준 탭과 뺀 패널을 담는다. 이름과 안의 패널이 맞는 탭만 여기서 뺀 것으로 보고 되돌린다.
+temp() { echo "hc-grid:$TAB:$1"; }
 # 임시 탭에 남은 패널 ID(JSON 배열)
 stranded() {
   local tabs list
-  [[ -s "$OUT" ]] || { echo '[]'; return 0; }
   tabs="$(herdr tab list)" && list="$(herdr pane list)" || return 1
-  jq -c --arg l "$TEMP" --arg p "$PREFIX" --argjson tabs "$tabs" --rawfile out "$OUT" '($out | split("\n")) as $o
-    | [$tabs.result.tabs[]? | select(.label == $l) | .tab_id] as $t
-    | [.result.panes[] | select((.pane_id as $i | $o | index($i)) and (.tab_id as $i | $t | index($i)) and ((.label // "") | startswith($p))) | .pane_id]' <<<"$list"
+  jq -c --arg t "hc-grid:$TAB:" --arg p "$PREFIX" --argjson tabs "$tabs" '[$tabs.result.tabs[]? | {key: .tab_id, value: .label}] as $l
+    | [.result.panes[] | select(((.label // "") | startswith($p)) and (. as $q | $l | any(.key == $q.tab_id and .value == $t + $q.pane_id))) | .pane_id]' <<<"$list"
 }
 
 # restore <패널>: 기준 탭의 아무 보기 패널 옆(없으면 기준 패널 옆)으로 되돌린다.
@@ -82,13 +179,9 @@ restore() {
 
 # 같은 탭 안의 pane move는 아무것도 바꾸지 않으므로(same_tab) 임시 탭으로 뺐다가 되돌린다. 빈 임시 탭은 herdr가 닫는다.
 place() { # <패널> <대상> <방향> <비율>
-  out_add "$1"
-  herdr pane move "$1" --new-tab --workspace "$WORKSPACE" --label "$TEMP" --no-focus | moved || return 1
-  if herdr pane move "$1" --tab "$TAB" --split "$3" --target-pane "$2" --ratio "$4" --no-focus | moved; then
-    out_del "$1"
-    return 0
-  fi
-  if restore "$1"; then out_del "$1"; else say "$1 을 되돌리지 못했다. 임시 탭($TEMP)에 있고 다음 호출이 되돌린다"; fi
+  herdr pane move "$1" --new-tab --workspace "$WORKSPACE" --label "$(temp "$1")" --no-focus | moved || return 1
+  herdr pane move "$1" --tab "$TAB" --split "$3" --target-pane "$2" --ratio "$4" --no-focus | moved && return 0
+  restore "$1" || say "$1 을 되돌리지 못했다. 임시 탭($(temp "$1"))에 있고 다음 호출이 되돌린다"
   return 1
 }
 
@@ -98,16 +191,15 @@ recover() {
   for p in $(jq -r '.[]' <<<"$left"); do
     restore "$p" || { say "임시 탭의 $p 를 되돌리지 못했다"; rc=1; }
   done
-  [[ $rc -ne 0 ]] || rm -f "$OUT"
   return $rc
 }
 
 arrange() {
   local v layout plan step
   v="$(herdr pane list | ids "$TAB")" && layout="$(herdr pane layout --pane "$ANCHOR")" &&
-    plan="$(jq -r --argjson ids "$v" "$JQ_PLAN" <<<"$layout")" || { say "배치를 읽지 못했다"; return 1; }
+    plan="$(grid plan "$v" <<<"$layout")" || { say "배치를 읽지 못했다"; return 1; }
   if [[ "$plan" == mixed ]]; then
-    say "다른 패널이 보기 패널 사이에 끼어 있어 바둑판으로 옮기지 않는다"
+    say "다른 패널이 보기 패널 사이에 끼어 있어 그 자리를 지키면서는 바둑판이 되지 않는다. 옮기지 않는다"
     return 0
   fi
   while read -r -a step; do
@@ -129,7 +221,7 @@ open_view() {
   if [[ "$v" == "[]" ]]; then
     spot="$ANCHOR right"
   else
-    layout="$(herdr pane layout --pane "$ANCHOR")" && spot="$(jq -r --argjson ids "$v" "$JQ_SPOT" <<<"$layout")" || { say "배치를 읽지 못했다"; return 1; }
+    layout="$(herdr pane layout --pane "$ANCHOR")" && spot="$(grid spot "$v" <<<"$layout")" || { say "배치를 읽지 못했다"; return 1; }
   fi
   new="$(herdr pane split "${spot% *}" --direction "${spot#* }" --no-focus | jq -r '.result.pane.pane_id // empty')" || new=""
   [[ -n "$new" ]] || { say "패널을 나누지 못했다"; return 1; }
@@ -145,10 +237,9 @@ prepare() {
   panes="$(herdr pane list)" || { say "herdr에 연결하지 못했다"; exit 1; }
   read -r TAB WORKSPACE <<<"$(jq -r --arg a "$ANCHOR" '.result.panes[] | select(.pane_id == $a) | "\(.tab_id) \(.workspace_id)"' <<<"$panes")" || true
   [[ -n "$TAB" ]] || { say "기준 패널 $ANCHOR 가 없다(닫혔을 수 있다). 건너뛴다"; exit 1; }
-  TEMP="hc-grid:$TAB"
-  lock="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/view/${TAB//[^A-Za-z0-9]/-}"
+  # 같은 탭을 다루는 호출끼리 같은 잠금을 쓰도록 XDG_CACHE_HOME에 따라 바꾸지 않는다.
+  lock="$HOME/.cache/herdr/view/${TAB//[^A-Za-z0-9]/-}"
   mkdir -p "$(dirname "$lock")"
-  OUT="$lock.out"
   herdr_lock "$lock"
   trap "herdr_unlock '$lock'" EXIT
 }

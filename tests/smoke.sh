@@ -1369,7 +1369,7 @@ else:
     done({})
 EOF
 chmod +x "$WORK/hstub/herdr"
-export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" XDG_CACHE_HOME_OLD="${XDG_CACHE_HOME:-}" XDG_CACHE_HOME="$WORK/view-cache"
+export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" HOME_OLD="$HOME" HOME="$WORK/view-home"
 # 기준 w1:p1(탭 w1:t1), 다른 탭 w1:t2에 남의 hc:worker-9. 새 패널은 w1:p9부터
 vreset() { rm -f "$HSTATE"; : >"$HLOG"; }
 fh() { HLOG=/dev/null HFAIL='' "$WORK/hstub/herdr" "$@"; }
@@ -1427,7 +1427,7 @@ vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null
 check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -q \"^pane move $x \" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
 : >"$HLOG"; view "$x" t2 w-2 2>/dev/null
 check "기준 패널과 같은 역할이면 또 만들지 않음" "! grep -q '^pane split' '$HLOG'"
-vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1", tree: "w1:p8", focus: "w1:p8"} | .label["w1:p8"] = "hc:user-owned"' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
+vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1:w1:p9", tree: "w1:p8", focus: "w1:p8"} | .label["w1:p8"] = "hc:user-owned"' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
 check "이름만 같은 사용자 탭의 패널은 가져오지 않음" "[ $rc -eq 0 ] && [ \"\$(jq -r '.tabs[\"w1:t7\"].tree' '$HSTATE')\" = w1:p8 ] && [ \"\$(grid)\" = '2 2 1' ]"
 vreset; open_views 4; f="$(vpane w-2)"; jq --arg f "$f" '.tabs["w1:t1"].focus = $f' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; : >"$HLOG"; view w1:p1 t5 w-5 2>/dev/null
 check "사용자가 포커스한 보기 패널은 옮기지 않아 포커스가 그대로다" "[ \"\$(grid)\" = '2 2 1' ] && grep -q '^pane move' '$HLOG' && ! grep -q \"^pane move $f \" '$HLOG' && [ \"\$(jq -r '.tabs[\"w1:t1\"].focus' '$HSTATE')\" = '$f' ]"
@@ -1444,6 +1444,10 @@ s="$(fh pane list | jq -r '.result.panes[] | select(.tab_id != "w1:t1" and .tab_
 check "임시 탭에 남은 역할의 패널을 또 만들지 않음" "[ $rc -eq 1 ] && ! grep -q '^pane split' '$HLOG'"
 view w1:p1 t5 w-5 2>/dev/null; rc=$?
 check "다음 호출이 임시 탭의 패널을 되돌려 바둑판으로 맞춤" "[ $rc -eq 0 ] && [ \"\$(tmp_tabs)\" = 0 ] && [ \"\$(grid)\" = '2 2 1' ]"
+vreset; open_views 4; HFAIL='^pane move .*--tab' XDG_CACHE_HOME="$WORK/c1" view w1:p1 t5 w-5 2>/dev/null; before="$(fh pane list | jq -c '[.result.panes[] | .pane_id] | sort')"; XDG_CACHE_HOME="$WORK/c2" view w1:p1 t5 w-5 2>/dev/null; rc=$?
+check "캐시 위치가 다른 호출도 임시 탭의 패널을 되돌리고 중복을 만들지 않음" "[ $rc -eq 0 ] && [ \"\$(tmp_tabs)\" = 0 ] && [ \"\$(fh pane list | jq -c '[.result.panes[] | .pane_id] | sort')\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
+vreset; open_views 2; for k in 1 2; do fh pane split "$(vpane w-$k)" --direction right >/dev/null; done; for r in w-3 w-4; do x="$(fh pane split "$(vpane w-1)" --direction right | jq -r .result.pane.pane_id)"; fh pane rename "$x" "hc:$r" >/dev/null; done; before="$(others)"; skew="$(grid)"; view w1:p1 t4 w-4 2>/dev/null; rc=$?
+check "다른 패널이 끼어 있어도 그 자리·크기를 지키며 2x2가 되면 놓음" "[ '$skew' = bad ] && [ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && [ \"\$(others)\" = '$before' ]"
 vreset; open_views 1; view w1:p1 tb w-b >/dev/null 2>&1 & va=$!; view w1:p1 tc w-c >/dev/null 2>&1 & vb=$!; wait $va $vb
 check "동시에 열어도 차례로 놓여 바둑판" "[ \"\$(grid)\" = '2 1' ]"
 vreset; view w5:p5 t9 worker-1 2>/dev/null; rc=$?
@@ -1486,8 +1490,7 @@ skew="$(grid)"; : >"$HLOG"; all; rc=$?
 check "--all: 빠진 패널이 없어도 어긋난 배치를 다시 놓음" "[ '$skew' = bad ] && [ $rc -eq 0 ] && [ \"\$(grid)\" = '2 1' ] && ! grep -q '^pane split' '$HLOG'"
 : >"$HLOG"; all
 check "--all: 이미 바둑판이면 아무것도 옮기지 않음" "! grep -qE '^pane (move|split)' '$HLOG'"
-XDG_CACHE_HOME="$XDG_CACHE_HOME_OLD"; [ -n "$XDG_CACHE_HOME" ] || unset XDG_CACHE_HOME
-unset HLOG HSTATE XDG_CACHE_HOME_OLD
+HOME="$HOME_OLD"; unset HLOG HSTATE HOME_OLD
 
 echo "== 문서"
 W_REF="$P/.agents/skills/running-herdr-autopilot/references/worker.md"; O_REF2="$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md"
