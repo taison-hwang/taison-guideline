@@ -1355,8 +1355,9 @@ elif c == ["pane", "move"]:
         sys.exit(1)
     if "--new-tab" in a:
         drop(p)
-        s["tabs"][new("t")] = {"label": opt("--label"), "tree": p, "focus": p}
-        done({"move_result": {"changed": True}})
+        t = new("t")
+        s["tabs"][t] = {"label": opt("--label"), "tree": p, "focus": p}
+        done({"move_result": {"changed": True, "created_tab": {"tab_id": t}}})
     else:
         t, at = opt("--tab"), opt("--target-pane")
         if t == src or t not in s["tabs"] or tab_of(at) != t:
@@ -1448,6 +1449,28 @@ vreset; open_views 4; HFAIL='^pane move .*--tab' XDG_CACHE_HOME="$WORK/c1" view 
 check "캐시 위치가 다른 호출도 임시 탭의 패널을 되돌리고 중복을 만들지 않음" "[ $rc -eq 0 ] && [ \"\$(tmp_tabs)\" = 0 ] && [ \"\$(fh pane list | jq -c '[.result.panes[] | .pane_id] | sort')\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
 vreset; open_views 2; for k in 1 2; do fh pane split "$(vpane w-$k)" --direction right >/dev/null; done; for r in w-3 w-4; do x="$(fh pane split "$(vpane w-1)" --direction right | jq -r .result.pane.pane_id)"; fh pane rename "$x" "hc:$r" >/dev/null; done; before="$(others)"; skew="$(grid)"; view w1:p1 t4 w-4 2>/dev/null; rc=$?
 check "다른 패널이 끼어 있어도 그 자리·크기를 지키며 2x2가 되면 놓음" "[ '$skew' = bad ] && [ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && [ \"\$(others)\" = '$before' ]"
+# 패널 하나가 임시 탭에 남은 상태를 만들고 그 ID를 left에 둔다
+strand() { vreset; open_views 4; HFAIL='^pane move .*--tab' view w1:p1 t5 w-5 2>/dev/null; left="$(fh pane list | jq -r '.result.panes[] | select(.tab_id != "w1:t1" and .tab_id != "w1:t2") | .pane_id')"; }
+away() { fh pane list | jq -c '[.result.panes[] | select(.tab_id != "w1:t1")]'; }
+strand; rm -f "$HOME"/.cache/herdr/view/*.out; before="$(away)"; : >"$HLOG"; view w1:p1 t6 w-6 2>/dev/null
+check "이동 기록이 지워졌으면 다른 탭의 패널을 건드리지 않음" "[ -n '$left' ] && [ \"\$(away)\" = '$before' ] && ! grep -qE '^pane (move|close) $left ' '$HLOG'"
+strand; l="$(fh tab list | jq -r '.result.tabs[] | select(.label | startswith("hc-grid:")) | .label')"; fh pane move "$left" --new-tab --label "$l" >/dev/null; before="$(away)"; : >"$HLOG"; view w1:p1 t6 w-6 2>/dev/null; view w1:p1 t7 w-7 2>/dev/null
+check "기록된 패널을 사용자가 다른 탭(이름이 같아도)으로 옮겼으면 건드리지 않음" "[ -n '$left' ] && [ \"\$(away)\" = '$before' ] && ! grep -qE '^pane (move|close) $left ' '$HLOG'"
+strand; fh pane close "$left" >/dev/null; before="$(away)"; view w1:p1 t6 w-6 2>/dev/null; rc=$?
+check "기록된 패널이 이미 닫혔으면 넘어가고 바둑판으로 맞춤" "[ $rc -eq 0 ] && [ \"\$(away)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
+strand; x="$(fh pane split "$left" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:user >/dev/null; view w1:p1 t5 w-5 2>/dev/null
+check "임시 탭에 사용자가 연 패널은 남기고 기록된 패널만 되돌림" "[ \"\$(fh pane list | jq -r --arg x '$x' '.result.panes[] | select(.pane_id == \$x) | .tab_id')\" != w1:t1 ] && [ \"\$(grid)\" = '2 2 1' ]"
+vreset; open_views 4; HFAIL='--new-tab' view w1:p1 t5 w-5 2>/dev/null; cat "$HOME"/.cache/herdr/view/*.out >"$WORK/out.left" 2>/dev/null
+check "빼기가 실패해 제자리에 있는 패널은 기록에 남기지 않음" "[ ! -s '$WORK/out.left' ]"
+# 임시 탭 ID를 적기 전에 끊긴 기록("패널"만)은 탭 이름과 패널이 모두 맞아야 한다
+for c in "hc-grid:w1:t1:w1:p8 w1:p9 w1:t7" "mine w1:p8 w1:t7" "hc-grid:w1:t1:w1:p8 w1:p8 w1:t1"; do
+  read -r l r want <<<"$c"
+  vreset; open_views 4; jq --arg l "$l" '.tabs["w1:t7"] = {label: $l, tree: "w1:p8", focus: "w1:p8"} | .label["w1:p8"] = "hc:w-8"' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; echo "$r" >"$HOME/.cache/herdr/view/w1-t1.out"; view w1:p1 t5 w-5 2>/dev/null
+  check "끊긴 기록 $r, 탭 이름 $l: 패널은 $want" "[ \"\$(fh pane list | jq -r '.result.panes[] | select(.pane_id == \"w1:p8\") | .tab_id')\" = '$want' ]"
+done
+vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction right --ratio 0.3333 | jq -r .result.pane.pane_id)"; y="$(fh pane split "$x" --direction right | jq -r .result.pane.pane_id)"; fh pane rename "$y" hc:w-2 >/dev/null
+for r in w-3 w-4; do y="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$y" "hc:$r" >/dev/null; done; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
+check "다른 패널이 가운데를 가로질러도 행·칸 크기가 맞으면 놓음" "[ \"\$(others)\" = '$before' ] && [ \"\$(fh pane layout --pane w1:p1 | jq -c --arg x '$x' '[.result.layout.panes[] | select(.pane_id != \"w1:p1\" and .pane_id != \$x) | .rect | [.y, .height]] | group_by(.) | map(length)')\" = '[2,2]' ]"
 vreset; open_views 1; view w1:p1 tb w-b >/dev/null 2>&1 & va=$!; view w1:p1 tc w-c >/dev/null 2>&1 & vb=$!; wait $va $vb
 check "동시에 열어도 차례로 놓여 바둑판" "[ \"\$(grid)\" = '2 1' ]"
 vreset; view w5:p5 t9 worker-1 2>/dev/null; rc=$?
