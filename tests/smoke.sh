@@ -1290,6 +1290,15 @@ def rects(t, r):
         return {**rects(t[2], (x, y, k, h)), **rects(t[3], (x + k, y, w - k, h))}
     k = int(h * t[1] + 0.5)
     return {**rects(t[2], (x, y, w, k)), **rects(t[3], (x, y + k, w, h - k))}
+def splits(t, r):
+    if isinstance(t, str):
+        return []
+    x, y, w, h = r
+    k = int((w if t[0] == "right" else h) * t[1] + 0.5)
+    one, two = ((x, y, k, h), (x + k, y, w - k, h)) if t[0] == "right" else ((x, y, w, k), (x, y + k, w, h - k))
+    return [r] + splits(t[2], one) + splits(t[3], two)
+def rect(r):
+    return dict(zip(("x", "y", "width", "height"), r))
 def insert(t, at, p, d, ratio):
     if t == at:
         return [d, ratio, at, p]
@@ -1328,8 +1337,8 @@ elif c == ["tab", "list"]:
 elif c == ["pane", "layout"]:
     v = s["tabs"][tab_of(opt("--pane"))]
     done({"layout": {"focused_pane_id": v["focus"], "panes": [
-        {"pane_id": p, "focused": p == v["focus"], "rect": dict(zip(("x", "y", "width", "height"), r))}
-        for p, r in rects(v["tree"], AREA).items()]}})
+        {"pane_id": p, "focused": p == v["focus"], "rect": rect(r)}
+        for p, r in rects(v["tree"], AREA).items()], "splits": [{"rect": rect(r)} for r in splits(v["tree"], AREA)]}})
 elif c == ["pane", "split"]:
     t, p = tab_of(a[2]), new("p")
     s["tabs"][t]["tree"] = insert(s["tabs"][t]["tree"], a[2], p, opt("--direction"), float(opt("--ratio") or 0.5))
@@ -1407,8 +1416,19 @@ for k in 1 2 3 4; do
   vreset; open_views 4; fh pane close "$(vpane w-$k)" >/dev/null; view w1:p1 t5 w-5 2>/dev/null
   check "2x2에서 ${k}번째를 닫고 새로 열면 다시 2x2" "[ \"\$(grid)\" = '2 2' ]"
 done
-vreset; open_views 4; fh pane split w1:p1 --direction down >/dev/null; fh pane split "$(vpane w-2)" --direction down >/dev/null; before="$(outside)"; : >"$HLOG"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "라벨이 없는 패널은 옮기지도 닫지도 않음" "[ $rc -eq 0 ] && [ \"\$(outside)\" = '$before' ] && ! grep -q '^pane close' '$HLOG' && [ \"\$(grid)\" = '2 2 1' ]"
+others() { fh pane layout --pane w1:p1 | jq -c --argjson v "$(fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .pane_id]')" '[.result.layout.panes[] | select(.pane_id as $i | $v | index($i) | not)]'; }
+vreset; open_views 4; fh pane split w1:p1 --direction down >/dev/null; before="$(outside)$(others)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
+check "보기 패널 밖의 라벨 없는 패널은 자리·크기까지 그대로" "[ $rc -eq 0 ] && [ \"\$(outside)\$(others)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
+vreset; open_views 4; fh pane split "$(vpane w-2)" --direction down >/dev/null; before="$(outside)$(others)"; : >"$HLOG"; out="$(view w1:p1 t5 w-5 2>&1)"; rc=$?
+check "보기 패널 사이에 낀 라벨 없는 패널이 있으면 열기만 하고 옮기지 않아 그 패널의 자리·크기가 그대로" "[ $rc -eq 0 ] && [ -n \"\$(vpane w-5)\" ] && [ \"\$(outside)\$(others)\" = '$before' ] && ! grep -qE '^pane (move|close)' '$HLOG' && printf '%s' \"\$out\" | grep -q '옮기지 않는다'"
+vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-2 >/dev/null; fh pane split "$(vpane w-1)" --direction right >/dev/null; fh pane split "$x" --direction right >/dev/null; x="$(fh pane split "$x" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-3 >/dev/null; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
+check "겉으로 사각형을 이뤄도 나누기가 다른 패널과 섞여 있으면 옮기지 않음" "[ \"\$(others)\" = '$before' ]"
+vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null; view "$x" t8 w-8 2>/dev/null
+check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -q \"^pane move $x \" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
+: >"$HLOG"; view "$x" t2 w-2 2>/dev/null
+check "기준 패널과 같은 역할이면 또 만들지 않음" "! grep -q '^pane split' '$HLOG'"
+vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1", tree: "w1:p8", focus: "w1:p8"} | .label["w1:p8"] = "hc:user-owned"' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
+check "이름만 같은 사용자 탭의 패널은 가져오지 않음" "[ $rc -eq 0 ] && [ \"\$(jq -r '.tabs[\"w1:t7\"].tree' '$HSTATE')\" = w1:p8 ] && [ \"\$(grid)\" = '2 2 1' ]"
 vreset; open_views 4; f="$(vpane w-2)"; jq --arg f "$f" '.tabs["w1:t1"].focus = $f' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; : >"$HLOG"; view w1:p1 t5 w-5 2>/dev/null
 check "사용자가 포커스한 보기 패널은 옮기지 않아 포커스가 그대로다" "[ \"\$(grid)\" = '2 2 1' ] && grep -q '^pane move' '$HLOG' && ! grep -q \"^pane move $f \" '$HLOG' && [ \"\$(jq -r '.tabs[\"w1:t1\"].focus' '$HSTATE')\" = '$f' ]"
 vreset; open_views 4; HFAIL='^pane move .*--new-tab' view w1:p1 t5 w-5 2>/dev/null; rc=$?
