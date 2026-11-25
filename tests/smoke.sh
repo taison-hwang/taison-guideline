@@ -1371,7 +1371,7 @@ EOF
 chmod +x "$WORK/hstub/herdr"
 export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" HOME_OLD="$HOME" HOME="$WORK/view-home"
 # 기준 w1:p1(탭 w1:t1), 다른 탭 w1:t2에 남의 hc:worker-9. 새 패널은 w1:p9부터
-vreset() { rm -f "$HSTATE"; : >"$HLOG"; }
+vreset() { rm -f "$HSTATE" "$HOME"/.cache/herdr/view/*.out; : >"$HLOG"; }
 fh() { HLOG=/dev/null HFAIL='' "$WORK/hstub/herdr" "$@"; }
 view() { PATH="$WORK/hstub:$PATH" "$V" "$@"; }
 open_views() { local i; for i in $(seq 1 "$1"); do view w1:p1 "t$i" "w-$i" >/dev/null 2>&1 || return 1; done; }
@@ -1427,7 +1427,7 @@ vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null
 check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -q \"^pane move $x \" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
 : >"$HLOG"; view "$x" t2 w-2 2>/dev/null
 check "기준 패널과 같은 역할이면 또 만들지 않음" "! grep -q '^pane split' '$HLOG'"
-vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1:w1:p9", tree: "w1:p8", focus: "w1:p8"} | .label["w1:p8"] = "hc:user-owned"' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
+vreset; open_views 4; jq '.tabs["w1:t7"] = {label: "hc-grid:w1:t1:w1:p8", tree: "w1:p8", focus: "w1:p8"} | .label["w1:p8"] = "hc:user-owned"' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
 check "이름만 같은 사용자 탭의 패널은 가져오지 않음" "[ $rc -eq 0 ] && [ \"\$(jq -r '.tabs[\"w1:t7\"].tree' '$HSTATE')\" = w1:p8 ] && [ \"\$(grid)\" = '2 2 1' ]"
 vreset; open_views 4; f="$(vpane w-2)"; jq --arg f "$f" '.tabs["w1:t1"].focus = $f' "$HSTATE" >"$HSTATE.t" && mv "$HSTATE.t" "$HSTATE"; : >"$HLOG"; view w1:p1 t5 w-5 2>/dev/null
 check "사용자가 포커스한 보기 패널은 옮기지 않아 포커스가 그대로다" "[ \"\$(grid)\" = '2 2 1' ] && grep -q '^pane move' '$HLOG' && ! grep -q \"^pane move $f \" '$HLOG' && [ \"\$(jq -r '.tabs[\"w1:t1\"].focus' '$HSTATE')\" = '$f' ]"

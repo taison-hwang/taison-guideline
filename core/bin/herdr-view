@@ -160,14 +160,17 @@ grid() { python3 -c "$GRID_PY" "$@"; }
 moved() { jq -e '.result.move_result.changed == true' >/dev/null 2>&1; }
 # ids <탭>: 그 탭의 보기 패널 ID(JSON 배열). 기준 패널은 라벨과 상관없이 뺀다
 ids() { jq -c --arg t "$1" --arg p "$PREFIX" --arg a "$ANCHOR" '[.result.panes[] | select(.tab_id == $t and .pane_id != $a and ((.label // "") | startswith($p))) | .pane_id]'; }
-# 임시 탭의 이름에 기준 탭과 뺀 패널을 담는다. 이름과 안의 패널이 맞는 탭만 여기서 뺀 것으로 보고 되돌린다.
+# 임시 탭의 이름에 기준 탭과 뺀 패널을 담고, 빼기 전에 OUT 파일에 패널을 적는다. 사용자가 같은 이름의 탭을 만들 수 있으므로
+# 이름이 맞고 OUT에도 적힌 패널만 되돌린다.
+out_del() { { grep -vxF -- "$1" "$OUT" || true; } >"$OUT.new" && mv "$OUT.new" "$OUT"; }
 temp() { echo "hc-grid:$TAB:$1"; }
 # 임시 탭에 남은 패널 ID(JSON 배열)
 stranded() {
   local tabs list
+  [[ -s "$OUT" ]] || { echo '[]'; return 0; }
   tabs="$(herdr tab list)" && list="$(herdr pane list)" || return 1
-  jq -c --arg t "hc-grid:$TAB:" --arg p "$PREFIX" --argjson tabs "$tabs" '[$tabs.result.tabs[]? | {key: .tab_id, value: .label}] as $l
-    | [.result.panes[] | select(((.label // "") | startswith($p)) and (. as $q | $l | any(.key == $q.tab_id and .value == $t + $q.pane_id))) | .pane_id]' <<<"$list"
+  jq -c --arg t "hc-grid:$TAB:" --arg p "$PREFIX" --rawfile out "$OUT" --argjson tabs "$tabs" '($out | split("\n")) as $o | [$tabs.result.tabs[]? | {key: .tab_id, value: .label}] as $l
+    | [.result.panes[] | select((.pane_id as $i | $o | index($i)) and ((.label // "") | startswith($p)) and (. as $q | $l | any(.key == $q.tab_id and .value == $t + $q.pane_id))) | .pane_id]' <<<"$list"
 }
 
 # restore <패널>: 기준 탭의 아무 보기 패널 옆(없으면 기준 패널 옆)으로 되돌린다.
@@ -179,9 +182,10 @@ restore() {
 
 # 같은 탭 안의 pane move는 아무것도 바꾸지 않으므로(same_tab) 임시 탭으로 뺐다가 되돌린다. 빈 임시 탭은 herdr가 닫는다.
 place() { # <패널> <대상> <방향> <비율>
+  echo "$1" >>"$OUT"
   herdr pane move "$1" --new-tab --workspace "$WORKSPACE" --label "$(temp "$1")" --no-focus | moved || return 1
-  herdr pane move "$1" --tab "$TAB" --split "$3" --target-pane "$2" --ratio "$4" --no-focus | moved && return 0
-  restore "$1" || say "$1 을 되돌리지 못했다. 임시 탭($(temp "$1"))에 있고 다음 호출이 되돌린다"
+  herdr pane move "$1" --tab "$TAB" --split "$3" --target-pane "$2" --ratio "$4" --no-focus | moved && { out_del "$1"; return 0; }
+  if restore "$1"; then out_del "$1"; else say "$1 을 되돌리지 못했다. 임시 탭($(temp "$1"))에 있고 다음 호출이 되돌린다"; fi
   return 1
 }
 
@@ -191,6 +195,7 @@ recover() {
   for p in $(jq -r '.[]' <<<"$left"); do
     restore "$p" || { say "임시 탭의 $p 를 되돌리지 못했다"; rc=1; }
   done
+  [[ $rc -ne 0 ]] || rm -f "$OUT"
   return $rc
 }
 
@@ -237,9 +242,10 @@ prepare() {
   panes="$(herdr pane list)" || { say "herdr에 연결하지 못했다"; exit 1; }
   read -r TAB WORKSPACE <<<"$(jq -r --arg a "$ANCHOR" '.result.panes[] | select(.pane_id == $a) | "\(.tab_id) \(.workspace_id)"' <<<"$panes")" || true
   [[ -n "$TAB" ]] || { say "기준 패널 $ANCHOR 가 없다(닫혔을 수 있다). 건너뛴다"; exit 1; }
-  # 같은 탭을 다루는 호출끼리 같은 잠금을 쓰도록 XDG_CACHE_HOME에 따라 바꾸지 않는다.
+  # 같은 탭을 다루는 호출끼리 같은 잠금과 기록을 쓰도록 XDG_CACHE_HOME에 따라 바꾸지 않는다.
   lock="$HOME/.cache/herdr/view/${TAB//[^A-Za-z0-9]/-}"
   mkdir -p "$(dirname "$lock")"
+  OUT="$lock.out"
   herdr_lock "$lock"
   trap "herdr_unlock '$lock'" EXIT
 }
