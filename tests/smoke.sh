@@ -871,11 +871,13 @@ notimeout="$(mask_path "$WORK/mask-timeout" timeout)"
 echo PASS >"$V/verdict.next"; echo nt1 >nt1.txt; vcommit nt1
 out="$(PATH="$notimeout" "$VF" --criteria "$V/crit.txt" V-45 2>&1)"; rc=$?
 check "timeout이 없어도 codex 검증을 띄워 PASS" "[ $rc -eq 0 ] && ! on_path '$notimeout' timeout && on_path '$notimeout' git && ! printf '%s' \"\$out\" | grep -q 'unbound variable' && tail -n 1 '$V/agent.log' | grep -q '^exec ' && [ \"\$('$VF' --status V-45 | cut -d' ' -f1)\" = PASS ]"
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
+notimeout_codex="$(mask_path "$WORK/mask-timeout-codex" timeout codex)" # 대체 경로: codex도 없다(claude는 남는다)
+fbl="$(grep '^HERDR_VERIFIER_FALLBACK_TOOL=' "$P/.agents/harness.env")"
+set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/' "$P/.agents/harness.env"
 echo nt2 >nt2.txt; vcommit nt2
-out="$(PATH="$notimeout" "$VF" --criteria "$V/crit.txt" V-47 2>&1)"; rc=$?
-check "timeout이 없어도 claude 검증을 띄워 PASS" "[ $rc -eq 0 ] && ! printf '%s' \"\$out\" | grep -q 'unbound variable' && tail -n 1 '$V/agent.log' | grep -q '^-p ' && [ \"\$('$VF' --status V-47 | cut -d' ' -f1)\" = PASS ]"
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/' "$P/.agents/harness.env"
+out="$(PATH="$notimeout_codex" "$VF" --criteria "$V/crit.txt" V-47 2>&1)"; rc=$?
+set_env "s/^HERDR_VERIFIER_FALLBACK_TOOL=.*/$fbl/" "$P/.agents/harness.env"
+check "timeout이 없어도 codex 대신 claude(fable·medium)로 검증해 PASS" "[ $rc -eq 0 ] && ! printf '%s' \"\$out\" | grep -q 'unbound variable' && tail -n 1 '$V/agent.log' | grep -q -- '^-p .*--model fable --effort medium' && awk -F'\t' '\$4==\"V-47\" && \$8==\"PASS\" && \$10==\"claude\"' '$D/verdicts.tsv' | grep -q ."
 # timeout이 없어도 실행 상한을 넘긴 검증은 감시 루프가 묶음째 끊어 시간 초과(ERROR)로 남긴다
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=3/' "$P/.agents/harness.env"; printf 'HERDR_VERIFY_POLL=1\n' >>"$P/.agents/harness.env"
 echo RUNLONG >"$V/verdict.next"; echo nt3 >nt3.txt; vcommit nt3; t0=$(date +%s)
@@ -913,6 +915,10 @@ check "대체 effort를 설정하면 그 값(high)을 따름" "tail -n 1 '$V/age
 set_env 's/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
 rec="$(awk -F'\t' '$4 == "V-10" { r = $9 } END { print r }' "$D/verdicts.tsv")"
 check "codex가 판정 없이 끝나면 대체 도구로 다시 돌려 판정" "[ $rc -eq 0 ] && tail -n 1 '$V/agent.log' | grep -q -- '^-p .*--model fable' && [ \"\$(awk -F'\t' '\$4==\"V-10\"' '$D/verdicts.tsv' | cut -f8,10 | tr '\t' ' ')\" = 'PASS claude' ] && grep -q 'codex: not logged in' '$rec'"
+nocl="$(mask_path "$WORK/mask-claude" claude)"
+echo k2b >k2b.txt; vcommit k2b
+out="$(PATH="$nocl" "$VF" --criteria "$V/crit.txt" V-49 2>&1)"; rc=$?
+check "codex가 판정 없이 끝났는데 대체 도구 명령이 없으면 보류(ERROR·오류 횟수에 세지 않음)" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '\\[판정\\] V-49 검증 보류' && printf '%s' \"\$out\" | grep -q '대체 도구 claude 명령도 찾지 못' && printf '%s' \"\$out\" | grep -q '사용자 몫' && ! awk -F'\t' '\$4==\"V-49\"' '$D/verdicts.tsv' | grep -q ."
 rm "$V/bin/codex"
 nocodex="$(mask_path "$WORK/mask-codex" codex)" # 실제 codex도 가린다(같은 폴더의 timeout 등 다른 도구는 남는다)
 echo PASS >"$V/verdict.next"; echo l >l.txt; vcommit l
@@ -924,6 +930,16 @@ nofb="$(mask_path "$WORK/mask-codex-claude" codex claude)"
 echo n1 >n1.txt; vcommit n1; n0="$(wc -l <"$V/agent.log")"
 out="$(PATH="$nofb" "$VF" --criteria "$V/crit.txt" V-46 2>&1)"; rc=$?
 check "대체 도구 명령도 없으면 띄우지 않고 [판정] 검증 보류(없는 도구와 사용자 결정 안내), ERROR·횟수에 세지 않음" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '\\[판정\\] V-46 검증 보류' && printf '%s' \"\$out\" | grep -q '대체 도구 claude 명령도 찾지 못' && printf '%s' \"\$out\" | grep -q '사용자 몫' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && ! awk -F'\t' '\$4==\"V-46\"' '$D/verdicts.tsv' | grep -q ."
+mkdir -p "$WORK/noexec" "$WORK/other"; : >"$WORK/noexec/claude"; chmod 644 "$WORK/noexec/claude" # 실행 권한 없는 claude
+echo n2 >n2.txt; vcommit n2
+out="$(PATH="$WORK/noexec:$nofb" "$VF" --criteria "$V/crit.txt" V-50 2>&1)"; rc=$?
+check "실행 권한이 없는 대체 도구는 없는 것으로 보고 보류" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '\\[판정\\] V-50 검증 보류' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && ! awk -F'\t' '\$4==\"V-50\"' '$D/verdicts.tsv' | grep -q ."
+printf '#!/bin/sh\nprintf "판정: PASS\\n" >"$HERDR_VERIFY_RECORD"\n' >"$WORK/other/review-agent"; chmod +x "$WORK/other/review-agent"
+set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=review-agent/' "$P/.agents/harness.env"
+echo n3 >n3.txt; vcommit n3
+out="$(PATH="$WORK/other:$nofb" "$VF" --criteria "$V/crit.txt" V-51 2>&1)"; rc=$?
+check "실행기가 띄우지 못하는 대체 도구(claude 밖)는 보류하고 지원 도구를 안내" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '\\[판정\\] V-51 검증 보류' && printf '%s' \"\$out\" | grep -q '지원하는 대체 도구는 claude' && ! awk -F'\t' '\$4==\"V-51\"' '$D/verdicts.tsv' | grep -q ."
+set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/' "$P/.agents/harness.env"
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"
 echo m >m2.txt; vcommit m2
 out="$(PATH="$nocodex" "$VF" --criteria "$V/crit.txt" V-12 2>&1)"; rc=$?
