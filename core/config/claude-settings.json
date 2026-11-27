@@ -13,6 +13,12 @@
         "hooks": [
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/role-guard.py", "timeout": 10 }
         ]
+      },
+      {
+        "matcher": "Agent|Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/verify-agent.py pre", "timeout": 10 }
+        ]
       }
     ],
     "PostToolUse": [
@@ -41,6 +47,13 @@
       {
         "hooks": [
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/worker-turn.sh stop", "timeout": 20 }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/verify-agent.py stop", "timeout": 60 }
         ]
       }
     ],
