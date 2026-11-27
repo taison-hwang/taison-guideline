@@ -1051,6 +1051,11 @@ out="$("$R" "[완료] V-63 x" 2>&1)"; rc=$?; outb="$("$R" --bg "[완료] V-63 x"
 check "[관문] ISSUES 판정 뒤에는 판정·기록을 안내하고 [완료]를 보내지 않음(전경·--bg)" "[ '$rc $rcb' = '1 1' ] && printf '%s' \"\$out\" | grep -q '독립 검증 ISSUES' && printf '%s' \"\$outb\" | grep -q '독립 검증 ISSUES' && ! grep -q '\\[완료\\] V-63' '$WORK/hc.log'"
 : >"$WORK/hc.log"; HERDR_VERIFY_DETACHED=1 HERDR_VERIFY_NOTIFY=1 "$VF" --sha "$v63" V-63 >/dev/null 2>&1; rc=$?
 check "[S-K] 뒤 실행(--bg 자식)이 잠금을 쥔 뒤 이미 기록된 판정을 만나면 그 판정을 이 세션에 알림" "[ $rc -eq 1 ] && grep -q \"send t13 \\[판정\\] V-63 ISSUES ${v63:0:12}\" '$WORK/hc.log'"
+# 기록 경로에 공백이 있어도 알림의 경로가 --status의 기록 경로 전체와 같다(검증 지적 2026-11-27 추가 검증 1회째)
+r63="$(awk -F'\t' '$4 == "V-63" { l = $0 } END { print l }' "$D/verdicts.tsv")"; sp="$WORK/rec dir/V-63 기록.md"; mkdir -p "$WORK/rec dir"; : >"$sp"
+awk -F'\t' -v OFS='\t' -v p="$sp" '{ $9 = p; $10 = "codex" } 1' <<<"$r63" >>"$D/verdicts.tsv"
+: >"$WORK/hc.log"; HERDR_VERIFY_DETACHED=1 HERDR_VERIFY_NOTIFY=1 "$VF" --sha "$v63" V-63 >/dev/null 2>&1; rc=$?
+check "[S-K] 기록 경로에 공백이 있어도 알림의 기록 경로가 --status의 경로 전체와 같음" "[ $rc -eq 1 ] && [ \"\$('$VF' --status V-63)\" = 'ISSUES $v63 $sp' ] && grep -qF 'ISSUES ${v63:0:12} $sp — ' '$WORK/hc.log'"
 # 경량 배정도 판정이 없으면 경량 검사보다 먼저 거절한다(경량 검사·전체 검사·검증 어느 것도 시작하지 않는다)
 git -C "$VG" worktree add -q "$V/v80" -b v80 main; cd "$V/v80"
 printf '{"prompt":"<hc from=\\"t1\\">[배정] V-80 등급: 경량 — 문구\\n수용 기준: x\\nworktree: %s\\n독립 검증: x"}' "$V/v80" | "$TURN" start
