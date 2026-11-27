@@ -1060,7 +1060,7 @@ echo ag6 >ag6.txt; vcommit ag6; out="$(PATH="$V/failbin:$PATH" "$VF" --criteria 
 check "codex가 판정 없이 끝나 대체 claude로 넘어가도 내장 Agent 요청(codex 기록은 남김)" "[ $rc -eq 8 ] && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && grep -q 'codex: not logged in' \"\$(jq -r .prior '$D/agent-verify/$id65.json')\""
 pre_json "herdr-verify $id65" herdr-verifier toolu_65 >/dev/null; nf="$(wc -l <"$V/failbin.log")"
 out="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-65 2>&1)"; rc=$?
-check "그 요청이 도는 중에 다시 부르면 codex를 다시 띄우지 않고 같은 요청을 알림(worktree를 덮지 않음)" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF 'herdr-verify $id65' && [ \"\$(wc -l <'$V/failbin.log')\" -eq $nf ] && [ \"\$(cat \"\$(jq -r .wt '$D/agent-verify/$id65.json')/.herdr-owner\")\" = 'agent:$id65' ]"
+check "그 요청이 도는 중에 다시 부르면 codex를 다시 띄우지 않고 같은 요청을 알림(worktree를 덮지 않음)" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $id65 은 이미 돌고 있다' && [ \"\$(wc -l <'$V/failbin.log')\" -eq $nf ] && [ \"\$(cat \"\$(jq -r .wt '$D/agent-verify/$id65.json')/.herdr-owner\")\" = 'agent:$id65' ]"
 # 쓸 수 없으면(에이전트 정의 없음, hook 꺼짐) -p로 돌아가지 않고 보류
 set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
 nreq="$(ls "$D"/agent-verify/*.json | wc -l | tr -d ' ')"
@@ -1114,6 +1114,23 @@ open(p, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 check "앞 판의 증거 형식(공백 든 경로 포함)도 조회되고, 다른 작업으로는 맞지 않음" "grep -q '^herdr-agent-evidence: request=' '$r60' && '$VF' --status --sha '$ag1' V-60 | grep -q '^PASS ' && ! python3 '$AH' check '$r60' PASS V-69 \"\$(jq -r .patch '$rq')\""
 mv "$r60.json-bak" "$r60"
+# 첫 요청을 보내는 사이(보내기는 실패) 앞에서 실행한 호출의 안내로 같은 요청을 시작했으면 닫지 않고 판정을 기다린다
+mkdir -p "$V/racehc"; cat >"$V/racehc/hc" <<RACE
+#!/usr/bin/env bash
+id="\$(printf '%s' "\$*" | grep -oE 'herdr-verify hv\.[A-Za-z0-9._-]+' | head -n 1 | cut -d' ' -f2)"
+jq -nc --arg p "herdr-verify \$id" '{tool_name:"Agent",tool_use_id:"toolu_75",session_id:"s",transcript_path:"/x",tool_input:{prompt:\$p,subagent_type:"herdr-verifier"}}' | python3 "$AH" pre >/dev/null
+echo "\$id" >"$V/race.id"; exit 1
+RACE
+chmod +x "$V/racehc/hc"; echo ag15 >ag15.txt; vcommit ag15; rm -f "$V/race.id" "$V/v75.rc"
+( PATH="$V/racehc:$PATH" HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" V-75 >"$V/v75.out" 2>&1; echo $? >"$V/v75.rc" ) &
+wait_for . "$V/race.id"; id75="$(cat "$V/race.id")"; sleep 2
+check "보내기에 실패했어도 그사이 시작한 요청은 닫지 않고 기다림(ERROR 없음, worktree 그대로)" "[ ! -e '$V/v75.rc' ] && [ \"\$(jq -r .status '$D/agent-verify/$id75.json')\" = running ] && [ -d \"\$(jq -r .wt '$D/agent-verify/$id75.json')\" ]"
+fake_agent "$id75" toolu_75 $'지적 있음\n판정: ISSUES'; wait_for . "$V/v75.rc"
+check "그 요청의 판정으로 끝나고 verdicts.tsv에 ERROR가 없음" "[ \"\$(cat '$V/v75.rc')\" = 1 ] && [ \"\$(awk -F'\t' '\$4==\"V-75\" { print \$8 }' '$D/verdicts.tsv' | tr '\n' ' ')\" = 'ISSUES ' ]"
+# 이미 돌고 있는 요청을 앞에서 다시 부르면 Agent를 다시 부르라고 안내하지 않는다
+echo ag16 >ag16.txt; vcommit ag16; id76="$("$VF" --criteria "$V/crit.txt" V-76 2>&1 | req_id)"; pre_json "herdr-verify $id76" herdr-verifier toolu_76 >/dev/null
+out="$("$VF" --criteria "$V/crit.txt" V-76 2>&1)"; rc=$?
+check "돌고 있는 요청을 앞에서 다시 부르면 다시 부르라고 하지 않고 --status를 안내" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -q 'Agent를 다시 부르지 않는다' && ! printf '%s' \"\$out\" | grep -q 'subagent_type'"
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"; export HERDR_TOOL=codex
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
 cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME CODEX_HOME HERDR_TOOL

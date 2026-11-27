@@ -12,7 +12,7 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
         (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 판정 줄이 없거나 받은 프롬프트가 준비된 것과 다르면 ERROR.
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치> <만료 초>   같은 역할·작업의 열린 요청을 정리하고, 같은 패치면 그 ID를 낸다.
-  expire <요청 파일> <이유>   기다리다 끝난 요청을 닫는다. 시작한 요청이면 ERROR 줄을 남긴다.
+  expire <요청 파일> <이유> [pending]   기다리다 끝난 요청을 닫는다. 시작한 요청이면 ERROR 줄을 남긴다(pending: 시작 전만).
 
 한계: 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다(문서: README 독립 검증).
 """
@@ -322,9 +322,10 @@ def pending(folder, role, task, patch, max_age):
         print(keep)
 
 
-def expire(path, why):
+def expire(path, why, only=""):
+    """only="pending"이면 아직 시작하지 않은 요청만 닫는다(그사이 시작한 요청은 그대로 두고 아무것도 찍지 않는다)."""
     r = load(path)
-    if not r or r.get("status") not in ("pending", "running"):
+    if not r or r.get("status") not in ("pending", "running") or (only and r.get("status") != only):
         return
     started = r.get("status") == "running"
     r.update(status="expired", finished=time.time(), why=why)
@@ -357,8 +358,8 @@ def main():
     if cmd == "pending" and len(sys.argv) == 7:
         pending(*sys.argv[2:])
         return 0
-    if cmd == "expire" and len(sys.argv) == 4:
-        expire(sys.argv[2], sys.argv[3])
+    if cmd == "expire" and len(sys.argv) in (4, 5):
+        expire(*sys.argv[2:])
         return 0
     print(__doc__, file=sys.stderr)
     return 2

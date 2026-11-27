@@ -255,6 +255,10 @@ agent_stage() { # 요청 ID [new]. 앞에서 실행했으면 부를 방법을 �
   local id="$1" fresh="${2:-}" f="$areq/$1.json" how st deadline
   how="Agent 도구로 subagent_type \"herdr-verifier\", prompt \"herdr-verify $id\" 한 줄로 부른다(덧붙이지 않는다. hook이 준비된 검증 프롬프트와 모델 $(jq -r .model "$f")·effort $(jq -r .effort "$f")로 바꿔 넣는다)"
   if [[ -z "${HERDR_VERIFY_NOTIFY:-}${HERDR_VERIFY_AGENT_WAIT:-}" ]]; then
+    if [[ "$(jq -r .status "$f")" == running ]]; then # 이미 부른 요청: 다시 부르라고 안내하지 않는다(hook이 거부한다)
+      echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id 은 이미 돌고 있다. Agent를 다시 부르지 않는다. 끝나면 herdr-verify --status $task 로 판정을 본다."
+      exit 8
+    fi
     echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id"
     echo "$how. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status $task 로 보거나 herdr-report로 보낸다."
     exit 8
@@ -268,9 +272,13 @@ agent_stage() { # 요청 ID [new]. 앞에서 실행했으면 부를 방법을 �
     exit 7
   elif ! hc send "$HC_TERMINAL_ID" "[판정] $task 검증 요청 ${sha:0:12} — $how. 판정이 기록되면 하네스가 이어서 처리한다(관문이면 PASS일 때 [완료]를 보낸다)." >/dev/null 2>&1; then
     # 이 실행이 만든 요청만 닫는다(시작 전이라 ERROR 없음). 앞서 만든 요청은 그대로 두어 안내받은 대로 부를 수 있게 한다
-    [[ -n "$fresh" ]] && python3 "$AGENT_HOOK" expire "$f" "작성 세션에 검증 요청을 보내지 못했다(hc send 실패)" >/dev/null
+    # 보내는 사이 다른 호출(앞에서 실행한 herdr-verify의 안내)로 시작했으면 닫지 않고 판정을 기다린다
+    if [[ -n "$fresh" && "$(python3 "$AGENT_HOOK" expire "$f" "작성 세션에 검증 요청을 보내지 못했다(hc send 실패)" pending)" != EXPIRED ]]; then
+      echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id — 요청을 보내지 못했지만 그사이 시작했다. 판정을 기다린다"
+    else
     notify "[판정] $task 검증 보류 ${sha:0:12} — 작성 세션($HC_TERMINAL_ID)에 내장 Agent 검증 요청을 보내지 못했다(hc send 실패, 횟수·오류에 세지 않음). herdr-verify $task 를 직접 돌려 안내대로 Agent를 부르거나, 반복되면 [차단]으로 올린다."
     exit 7
+    fi
   else
     echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id · 작성 세션에 요청을 보내고 판정을 기다린다"
   fi
