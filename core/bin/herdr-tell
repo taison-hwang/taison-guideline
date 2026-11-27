@@ -2,17 +2,33 @@
 # Commander가 Orchestrator(또는 다른 역할)에 메시지를 보낸다. 보낸 시각을 하네스가 붙인다.
 #   herdr-tell "<메시지>"                Orchestrator에 보낸다
 #   herdr-tell --to <역할> "<메시지>"    그 역할의 세션에 보낸다
+#   herdr-tell --project <연동 프로젝트> --to commander "<메시지>"
 # 시각은 하네스가 보내는 순간의 시계로 붙인다. 메시지 안에 시각을 추측해 적지 않는다(ohmystock 2026-11-12: 결정 시각을
 # 추측해 "03:1x"로 적었지만 실제 전달은 10:14였다). 실행기 밖에서 연 세션에서도 쓸 수 있다(프로젝트는 이 파일 위치로 정한다).
 set -uo pipefail
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 to=orchestrator
-if [[ "${1:-}" == --to ]]; then [[ $# -ge 2 ]] || exit 2; to="$2"; shift 2; fi
+destination=""
+while [[ "${1:-}" == --to || "${1:-}" == --project ]]; do
+  [[ $# -ge 2 && -n "$2" ]] || { echo '옵션 값이 없다' >&2; exit 2; }
+  case "$1" in --to) to="$2" ;; --project) destination="$2" ;; esac
+  shift 2
+done
 [[ $# -eq 1 && -n "$1" ]] || { sed -n '2,4p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
-project="${HERDR_PROJECT:-}"
-if [[ -z "$project" ]]; then
+source_project="${HERDR_PROJECT:-}"
+if [[ -z "$source_project" ]]; then
   common="$(git -C "$BIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || { echo "프로젝트를 정하지 못했다" >&2; exit 2; }
-  project="$(basename "$(dirname "$common")")"
+  source_project="$(basename "$(dirname "$common")")"
+fi
+project="${destination:-$source_project}"
+if [[ "$project" != "$source_project" ]]; then
+  [[ "$project" =~ ^[A-Za-z0-9._-]+$ ]] || { echo '연동 프로젝트 이름이 올바르지 않다' >&2; exit 2; }
+  [[ "${HERDR_ROLE:-}" == commander && "$to" == commander ]] || { echo '연동 프로젝트 연락은 Commander → Commander만 허용한다' >&2; exit 2; }
+  HERDR_LINKED_PROJECTS=""
+  [[ -f "$BIN/../harness.env" ]] && . "$BIN/../harness.env" >/dev/null 2>&1
+  allowed=0
+  for linked in $HERDR_LINKED_PROJECTS; do [[ "$linked" == "$project" ]] && allowed=1; done
+  [[ $allowed -eq 1 ]] || { echo "$project 는 HERDR_LINKED_PROJECTS에 선언되지 않았다" >&2; exit 2; }
 fi
 latest() { # 역할 → 그 역할의 살아 있는 세션 중 가장 최근에 띄운 것. hc ls는 시각을 주지 않아 hc get으로 본다
   local a m best="" bm=-1
@@ -25,5 +41,7 @@ latest() { # 역할 → 그 역할의 살아 있는 세션 중 가장 최근에 
 target="$(latest "$to")"
 [[ -n "$target" ]] || { echo "${project}의 $to 세션을 찾지 못했다. Orchestrator면 herdr-session으로 띄운다." >&2; exit 1; }
 from="${HERDR_ROLE:-commander}"
-hc send "$target" "$1 ($from $(date '+%Y-%m-%d %H:%M') 보냄)" >/dev/null || { echo "$target 에 보내지 못했다" >&2; exit 1; }
+message="$1"
+[[ "$project" == "$source_project" ]] || message="[연동 $source_project → $project] $message"
+hc send "$target" "$message ($from $(date '+%Y-%m-%d %H:%M') 보냄)" >/dev/null || { echo "$target 에 보내지 못했다" >&2; exit 1; }
 echo "보냄: $to($target)"

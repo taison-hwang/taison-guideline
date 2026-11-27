@@ -111,9 +111,10 @@ send() { # 메시지. 보고 대상에게 보내고 보고 기록을 남긴다
     [[ "$message" =~ 검사\ PASS\ ([0-9a-f]+) ]] && sha="${BASH_REMATCH[1]}"
     [[ "$tag" == 병합완료 && -z "$sha" && "$message" =~ ^\[병합완료\]\ [^\ ]+\ ([0-9a-f]{7,40}) ]] && sha="${BASH_REMATCH[1]}"
     [[ "$message" =~ 독립\ 검증\ (PASS) ]] && result="${BASH_REMATCH[1]}"
-    [[ -s "$dir/reports.tsv" ]] || printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n' >"$dir/reports.tsv"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date +%Y-%m-%dT%H:%M:%S%z)" "$HERDR_ROLE" \
-      "$(cat "$dir/.$HERDR_ROLE.session" 2>/dev/null)" "$tag" "$task" "$sha" "$result" | tr -d '\r' >>"$dir/reports.tsv"
+    [[ -s "$dir/reports.tsv" ]] || printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\tmessage\n' >"$dir/reports.tsv"
+    summary="${message//$'\t'/ }"; summary="${summary//$'\n'/ }"; summary="${summary//$'\r'/ }"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date +%Y-%m-%dT%H:%M:%S%z)" "$HERDR_ROLE" \
+      "$(cat "$dir/.$HERDR_ROLE.session" 2>/dev/null)" "$tag" "$task" "$sha" "$result" "${summary:0:300}" >>"$dir/reports.tsv"
   } 2>/dev/null || true
   echo "보냄: $sent_to"
 }
@@ -333,6 +334,10 @@ if [[ $gated -eq 1 ]]; then
   common="$(git rev-parse --path-format=absolute --git-common-dir)"
   linked=0
   [[ "$(git rev-parse --path-format=absolute --git-dir)" != "$common" ]] && linked=1
+  if [[ $linked -eq 0 && "$message" == "[완료]"* && -z "$(git status --porcelain)" ]]; then
+    echo '메인 체크아웃의 커밋 없는 [완료]는 HEAD 전체 검사를 시작할 수 있다. 조사·확인만 한 작업은 [진행]으로 결과와 다음 조치를 보고한다.' >&2
+    exit 2
+  fi
   if [[ "$message" == "[병합완료]"* ]]; then
     # 병합한 SHA가 메인 체크아웃의 HEAD에 들어갔는지 보고, 그 SHA의 검사 기록을 붙인다
     rest="${message#\[병합완료\] }"; rest="${rest#* }"; given="${rest%% *}"

@@ -14,6 +14,7 @@
 #   3. Orchestrator의 [CLEAR 요청]이 Commander에 닿지 않았거나 HERDR_CLEAR_TIMEOUT초 동안 처리되지 않았으면,
 #      Orchestrator가 쉴 때 대신 정리(herdr-clear orchestrator)하고 "재개"를 보낸다.
 #   4. --poll on이면 사용자 입력이 없는 동안 Commander에 [상태 조회]를 주기적으로 보낸다(check_poll 위 설명).
+#   5. 워커의 종료 보고나 세션 종료를 Orchestrator가 Commander에 전하지 않으면 유예 뒤 한 번 알린다.
 # hc holder와 다른 cgroup에서 돌아야 holder가 OOM으로 죽어도 남는다. systemd가 없으면 setsid로 띄운다(holder와 같이 죽을 수 있다).
 # 프로젝트에 살아 있는 세션도, 할 일도 없이 HERDR_WATCH_IDLE_EXIT초가 지나면 스스로 끝난다.
 # 기록: <handoff>/watch.log
@@ -31,6 +32,7 @@ env_watch="${HERDR_WATCH:-}" # 환경 변수가 있으면 harness.env보다 앞�
 load_env() {
   HERDR_WATCH=1 HERDR_WATCH_INTERVAL=60 HERDR_WATCH_MAX_RESTARTS=3 HERDR_WATCH_RENOTIFY=1800 HERDR_CLEAR_TIMEOUT=1800
   HERDR_WATCH_IDLE_EXIT=21600 HERDR_POLL_IDLE=300 HERDR_POLL_EVERY=300 HERDR_POLL_STALL=1800
+  HERDR_ENDREPORT_GRACE=300
   # shellcheck disable=SC1091
   [[ -f "$BIN/../harness.env" ]] && . "$BIN/../harness.env" >/dev/null 2>&1
   [[ -n "$env_watch" ]] && HERDR_WATCH="$env_watch"
@@ -288,6 +290,7 @@ once() {
   check_orchestrator
   check_commander
   check_clear
+  HERDR_PROJECT="$PROJECT" HERDR_ENDREPORT_GRACE="$HERDR_ENDREPORT_GRACE" "$BIN/herdr-end-report" || log "종료 보고 누락 감시 실패"
   check_poll
 }
 

@@ -38,7 +38,12 @@ case "${1:-}" in
         "$(cat "$dir/.$HERDR_ROLE.session" 2>/dev/null)" "$tag" "$task" "$grade" "$verify" >>"$tsv"
       if [[ "$tag" == 배정 ]]; then
         mkdir -p "$dir/assign/$HERDR_ROLE"
-        printf '%s\n' "$full" >"$dir/assign/$HERDR_ROLE/$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_').txt"
+        assignment="$dir/assign/$HERDR_ROLE/$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_').txt"
+        if [[ -s "$assignment" ]]; then
+          printf '\n\n--- 보완 배정 (%s) ---\n%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$full" >>"$assignment"
+        else
+          printf '%s\n' "$full" >"$assignment"
+        fi
       fi
     fi
     ;;

@@ -200,6 +200,9 @@ chmod +x "$WORK/stub2/hc"
 export HERDR_ROLE=worker-1 HERDR_PROJECT=demo
 oldpath="$PATH"; export PATH="$WORK/stub2:$PATH"
 R="$P/.agents/bin/herdr-report"; TURN="$P/.agents/hooks/worker-turn.sh"; D="$HOME/.claude/herdr/handoff/demo"
+printf '%s\n' '{"prompt":"[배정] P4-01 원래 수용 기준"}' | "$TURN" start
+printf '%s\n' '{"prompt":"[배정] P4-01 보완 기준"}' | "$TURN" start
+check "보완 배정은 검증 원문을 보존" "grep -q '원래 수용 기준' '$D/assign/worker-1/P4-01.txt' && grep -q '보완 기준' '$D/assign/worker-1/P4-01.txt' && grep -q '보완 배정' '$D/assign/worker-1/P4-01.txt'"
 rm -f "$D/.worker-1.reported" "$D/.worker-1.turn-start"
 check "턴 기록 없으면 막지 않음" "[ -z \"\$(echo '{}' | '$TURN' stop)\" ]"
 echo '{}' | "$TURN" start
@@ -212,8 +215,7 @@ echo '{}' | "$TURN" start
 check "다음 턴에는 다시 막음" "echo '{}' | '$TURN' stop | jq -e .decision >/dev/null"
 G="$WORK/repo"; git init -q -b main "$G"; git -C "$G" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 cd "$G"
-"$R" "[완료] A-01 요약" >/dev/null
-check "보고가 Orchestrator로 감" "grep -q 'send t9 \\[완료\\] A-01' '$WORK/hc.log'"
+check "커밋 없는 메인 [완료]는 거부" "! '$R' '[완료] A-01 요약' >/dev/null 2>&1 && ! grep -q 'send t9 \\[완료\\] A-01' '$WORK/hc.log'"
 rm -f "$D/.worker-1.compacts"; echo 123456 >"$D/.worker-1.ctx"; "$R" "[진행] x" >/dev/null
 check "보고에 맥락 크기 자동 첨부" "grep -q 'ctx 123k · compact 0' '$WORK/hc.log'"
 check "보고하면 막지 않음" "[ -z \"\$(echo '{}' | '$TURN' stop)\" ]"
@@ -264,7 +266,8 @@ check "herdr-clear는 /clear를 한 글자씩 치고 재개를 보내며 CLEAR �
 echo "== 검사 관문"
 C="$P/.agents/bin/herdr-check"; E="$P/.agents/hooks/check-edit.sh"
 commit_all() { git -C "$G" add -A && git -C "$G" -c user.email=t@t -c user.name=t commit -q -m "$1"; }
-: >"$WORK/hc.log"; "$R" "[완료] A-02 x" >/dev/null 2>&1
+: >"$WORK/hc.log"; git -C "$G" worktree add -q "$WORK/repo-empty" -b empty; cd "$WORK/repo-empty"
+"$R" "[완료] A-02 x" >/dev/null 2>&1; cd "$G"; git -C "$G" worktree remove "$WORK/repo-empty"
 check "검사 명령이 없으면 막지 않고 미설정 표시" "grep -q 'send t9 \[완료\] A-02 x · 검사 미설정' '$WORK/hc.log'"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="echo run >>count.log; test ! -e fail.flag"/' "$P/.agents/harness.env"
 echo count.log >"$G/.gitignore"; commit_all ignore
@@ -837,7 +840,11 @@ if [ -r /proc/self/task ]; then
   set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=12/; s/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=1/' "$P/.agents/harness.env"
   echo QKILL >"$V/verdict.next"; echo k5 >k5.txt; vcommit k5; hold 6
   PATH="$V/bin:$WORK/stub2:$WORK/notimeout" "$VF" --criteria "$V/crit.txt" V-44 >/dev/null 2>&1; rc=$?; wait
-  check "독립 검증: 대기 상한으로 끊긴 검증은 대기열 기록이 열린 채 끝나도 ERROR(대기 상한), --status NONE" "[ $rc -eq 6 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=1초를 넘었다' \"\$(vrec V-44)\" && [ \"\$('$VF' --status V-44)\" = NONE ]"
+  if [ "$rc" -eq 6 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=1초를 넘었다' "$(vrec V-44)" && [ "$("$VF" --status V-44)" = NONE ]; then
+    ok
+  else
+    no "독립 검증: 대기 상한으로 끊긴 검증은 대기열 기록이 열린 채 끝나도 ERROR(대기 상한), --status NONE"
+  fi
   set_env 's/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=7200/' "$P/.agents/harness.env"
 fi
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/; s/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=7.7/' "$P/.agents/harness.env"

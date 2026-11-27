@@ -73,7 +73,7 @@ Orchestrator는 같은 `project`의 Commander가 있어야 띄울 수 있다(실
 .agents/bin/herdr-session --here commander
 ```
 
-워커의 주소는 라벨로 찾는다. 같은 `project` 라벨의 세션끼리만 메시지를 보낸다. 터미널을 다시 띄우면 주소가 바뀌므로 보낼 때마다 새로 찾는다.
+워커의 주소는 라벨로 찾는다. 같은 `project` 라벨의 세션끼리만 메시지를 보낸다. 예외는 `harness.env`의 `HERDR_LINKED_PROJECTS`에 선언한 연동 프로젝트다. Commander만 `herdr-tell --project <라벨> --to commander "<업무 메시지>"`로 상대 Commander에게 연락한다. Orchestrator·워커는 다른 프로젝트에 보내지 않고, 상대 저장소·설정에는 쓰지 않는다. 터미널을 다시 띄우면 주소가 바뀌므로 보낼 때마다 새로 찾는다.
 
 ```bash
 hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals[0].address // empty'
