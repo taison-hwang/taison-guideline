@@ -1057,6 +1057,16 @@ check "Orchestrator는 워커 수에 넣지 않음" "PATH='$WORK/stub:$PATH' '$S
 
 echo "== 감시자"
 WD="$WORK/wstub.d"; mkdir -p "$WORK/wstub" "$WD"; WLOG="$WORK/hcw.log"; export WD WLOG
+WNL="$WORK/watch-notifications.log"; export WNL
+cat >"$WORK/wstub/herdr" <<'EOF'
+#!/usr/bin/env bash
+echo "herdr $*" >>"$WNL"
+EOF
+cat >"$WORK/wstub/notify-send" <<'EOF'
+#!/usr/bin/env bash
+echo "notify-send $*" >>"$WNL"
+EOF
+chmod +x "$WORK/wstub/herdr" "$WORK/wstub/notify-send"
 cat >"$WORK/wstub/hc" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$WLOG"
@@ -1081,11 +1091,13 @@ printf '{"terminals":[{"address":"t49","state":"finished","reason":"holder_lost"
 printf '{"terminals":[{"address":"t50","state":"finished","reason":"holder_lost","finished_ms":%s,"labels":{"role":"orchestrator"}},{"address":"t51","state":"finished","reason":"holder_lost","finished_ms":%s,"labels":{"role":"worker-1"}}]}\n' "$ms" "$ms" >"$WD/all"
 echo '{"argv":["env","HERDR_TOOL=claude","claude"]}' >"$WD/get.json"
 WT="$P/.agents/bin/herdr-watch"; rm -rf "$D/watch" "$D/watch.log" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; : >"$WLOG"; rm -f "$D/notify.log"
+: >"$WNL"
 wo() { PATH="$WORK/wstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --once; }
 date +%s >"$D/.orchestrator.clear-request" # 죽은 Orchestrator가 남긴 정리 요청
 wo
 check "재기동하면 이전 Orchestrator의 [CLEAR 요청]을 지움(재기동 메시지를 정리하지 않게)" "[ ! -f '$D/.orchestrator.clear-request' ]"
 check "holder_lost로 끝난 Orchestrator를 이전 도구로 재개와 함께 다시 띄움" "grep -q '^run --bg --json --outlive-parent --label role=orchestrator .*claude.*재개 — 이전 Orchestrator(t50)가 holder_lost로 끝나' '$WLOG' && grep -q 'worker-1(t51)' '$WLOG' && grep -q 'Orchestrator 자동 재기동' '$D/notify.log'"
+check "감시자 시험은 사용자 알림 명령을 실행하지 않음" "[ ! -s '$WNL' ] && awk -F'\t' '\$3 ~ /Orchestrator 자동 재기동/ { exit (\$2 != \"없음\") }' '$D/notify.log'"
 check "감시자가 다시 띄운 세션은 감시자를 또 띄우지 않음(환경 HERDR_WATCH=0이 harness.env보다 앞섬)" "[ ! -e '$D/watch/pid' ]"
 : >"$WLOG"; wo
 check "같은 종료는 한 번만 처리" "! grep -q '^run' '$WLOG'"
@@ -1128,6 +1140,7 @@ check "--ensure: 같은 코드로 돌면 그대로 둠" "ens | grep -q '이미 �
 echo 0 >"$D/watch/loop.version"; ens >/dev/null
 check "--ensure: sync로 코드가 바뀌었으면 감시자를 새로 띄움" "! kill -0 $p1 2>/dev/null && [ \"\$(cat '$D/watch/pid')\" != $p1 ] && grep -q '코드가 바뀌어 감시자를 다시 띄운다' '$D/watch.log'"
 XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --stop >/dev/null; kill $ep 2>/dev/null
+check "감시자 전체 시험에서 사용자 알림 명령 없음" "! grep -qE 'notification show|^notify-send ' '$WNL'"
 rm -rf "$D/watch" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; unset WD WLOG
 if command -v systemd-run >/dev/null && [ -S "${XDG_RUNTIME_DIR:-/x}/bus" ] && systemctl --user show-environment >/dev/null 2>&1; then
   check "herdr-scope: 자기 scope에서 메모리 상한을 걸고 끝 코드를 넘김" "out=\$(HERDR_SCOPE=1 '$P/.agents/bin/herdr-scope' smoke 64M -- bash -c 'cat /proc/self/cgroup; exit 7'); [ \$? -eq 7 ] && printf '%s' \"\$out\" | grep -q 'herdr-smoke-.*\\.scope'"
