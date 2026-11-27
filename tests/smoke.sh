@@ -1614,6 +1614,10 @@ for k in 1 3; do
   vreset; open_views 2; addview "$(vpane w-1)" right w-3; unmark w-$k; ur="$(rect "$(vpane w-$k)")"; : >"$HLOG"; alln 4 2>/dev/null; rc=$?
   check "[6] 위 행의 w-${k}가 표지 없을 때 3→4는 아래 행을 나눠 2x2, 그 패널의 자리·크기 그대로" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && [ \"\$(rect \"\$(vpane w-$k)\")\" = '$ur' ] && ! grep -q '^kill' '$HLOG'"
 done
+# 3-2) 왼쪽 열 전체가 표지 보기, 오른쪽 위아래가 표지 없는 보기: 3→4는 왼쪽만 아래로 한 번 나눠 2x2(검증 2회째 지적)
+vreset; open_views 1; addview "$(vpane w-1)" right w-2; addview "$(vpane w-2)" down w-3; unmark w-2; unmark w-3
+r2="$(rect "$(vpane w-2)")$(rect "$(vpane w-3)")"; : >"$HLOG"; alln 4 2>/dev/null; rc=$?
+check "[6] 왼쪽 열 표지 보기 + 오른쪽 위아래 표지 없는 보기에서 3→4는 왼쪽만 한 번 나눠 2x2, 오른쪽 둘의 자리·크기 그대로" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && [ \"\$(rect \"\$(vpane w-2)\")\$(rect \"\$(vpane w-3)\")\" = '$r2' ] && [ \"\$(grep -c '^pane split' '$HLOG')\" = 1 ] && grep -q \"^pane split \$(vpane w-1) --direction down\" '$HLOG' && ! grep -q '^kill' '$HLOG'"
 # 4) 표지 없는 보기 하나뿐일 때 1→2는 그 패널을 나눠야 하므로 열지 않는다(기준·그 패널 그대로)
 vreset; open_views 1; unmark w-1; : >"$HLOG"; b4="$(whole)"; alln 2 >"$WORK/view.out" 2>&1; rc=$?
 check "[6] 표지 없는 보기 하나뿐이면 1→2에서 그 패널도 기준도 나누지 않고 알림" "skipped $rc '$b4'"
