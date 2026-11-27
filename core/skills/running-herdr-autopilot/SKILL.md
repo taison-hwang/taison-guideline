@@ -45,7 +45,7 @@ description: herdr 자율주행 운영 규칙(Codex·Claude 공통). Commander·
 | 구현에 대한 독립 리뷰: `[배정]`이 요구하거나, 계약·스키마·보안·삭제 경로·되돌리기 어려운 동작을 바꿨을 때 | 작성자의 맥락에 묶이지 않은 판단이 필요하다 |
 | 독립 검증: 코드·테스트를 바꿨거나(경량 포함) `[배정]`에 `독립 검증:` 항목이 있을 때. `herdr-report`가 `[완료]` 관문에서 띄우거나 `herdr-verify`로 직접 띄운다 | 쓴 세션이 자기 변경의 병합을 정하지 않는다. 검증만 하는 세션을 따로 두면 대기열과 중계가 생긴다 |
 
-- 독립 검증 서브에이전트는 `.agents/harness.env`의 `HERDR_VERIFIER_*`(비면 워커 설정) 도구·모델·effort로 뜨는 헤드리스 세션(`codex exec`·`claude -p`)이다. 도구 안의 서브에이전트 기능(Claude의 Agent 등)으로 대신하지 않는다. 그 기능은 설정한 도구·모델을 쓰지 못하고 작성자의 맥락을 넘기기 쉽다.
+- 독립 검증 서브에이전트는 `.agents/harness.env`의 `HERDR_VERIFIER_*`(비면 워커 설정) 도구·모델·effort로 뜨는 헤드리스 세션(`codex exec`·`claude -p`)이다. 예외: 워커가 Claude Code이고 검증 도구가 claude(직접 또는 대체)면 Claude Code 내장 Agent `herdr-verifier`로 검증한다(사용자 결정 2026-11-27). 그때도 `herdr-verify`가 알린 대로 `prompt "herdr-verify <요청 ID>"` 한 줄로만 부르고, 프롬프트·모델·effort는 hook이 넣는다. 이 조합을 뺀 경우에는 도구 안의 서브에이전트 기능(Claude의 Agent 등)으로 대신하지 않는다. 그 기능은 설정한 도구·모델을 쓰지 못하고 작성자의 맥락을 넘기기 쉽다.
 
 - 구현, 테스트 작성, 리팩터링, 문서 작성은 서브에이전트에 맡기지 않는다. 프로젝트 지침이 더 강한 리뷰를 정하면 그것을 따른다.
 - 위치를 이미 아는 파일 읽기처럼 도구 호출 몇 번으로 끝나는 검색은 직접 한다.
@@ -108,7 +108,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | --- | --- | --- |
 | `[배정]` | Orchestrator → 워커 | 작업 ID, 등급(`등급: 경량`, 적지 않으면 일반), 목표, 범위·담당 파일, 의존성, 수용 기준(행동과 확인 방법), 검증 명령, worktree 경로. 코드·테스트를 바꾸면 `독립 검증: <확인 항목, 위험이 큰 것부터>` |
 | `[병합]` | Orchestrator → 워커 | 대상 작업 ID와 병합 순서. 독립 검증을 받았으면 판정 SHA |
-| `[판정]` | 하네스 → 그 워커 자신 | 독립 검증 서브에이전트의 `PASS`·`ISSUES`·`BLOCKED`, SHA, 기록 경로. `[완료]`가 가지 않았을 때와 `herdr-verify --bg`가 끝났을 때 온다 |
+| `[판정]` | 하네스 → 그 워커 자신 | 독립 검증 서브에이전트의 `PASS`·`ISSUES`·`BLOCKED`, SHA, 기록 경로. `[완료]`가 가지 않았을 때와 `herdr-verify --bg`가 끝났을 때 온다. 워커 Claude Code + 검증 claude면 `[판정] <작업 ID> 검증 요청 <SHA>`(내장 Agent를 부를 방법)도 온다 |
 | `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업이면 `독립 검증 PASS <SHA> <기록>`을 붙인다 |
 | `[병합완료]` | 워커 → Orchestrator | 작업 ID, 기본 브랜치에 들어간 SHA. `herdr-report`가 그 SHA가 들어갔는지와 검사 PASS 기록을 확인해 붙인다 |
 | `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건 |
