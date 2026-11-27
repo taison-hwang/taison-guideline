@@ -6,7 +6,7 @@
 #                                                기록이 없으면 그 SHA를 뒤에서 검사해 PASS면 보낸다
 # 보고 대상: 워커 → Orchestrator, Orchestrator → Commander. 찾지 못하면 실패로 끝낸다.
 # Orchestrator의 보고는 Commander가 없거나 보낼 수 없으면 <handoff>/pending-decisions.md에 남기고 사용자에게 알린다
-# (herdr-notify). Commander가 있어도 HERDR_NOTIFY_TAGS(기본 "차단 완료")의 말머리는 사용자에게도 알린다. 사용자가 화면 앞에
+# (herdr-notify). Commander가 있어도 [승인요청]과 HERDR_NOTIFY_TAGS(기본 "승인요청 차단 완료")의 말머리는 사용자에게도 알린다. 사용자가 화면 앞에
 # 없으면 Commander 화면의 질문도 보지 못하기 때문이다. Orchestrator의 [CLEAR 요청]은 감시자(herdr-watch)가 볼 표시를 남긴다.
 # 맥락 크기와 compact 횟수는 hook이 남긴 값을 자동으로 붙인다. Orchestrator가 세션 장부에 옮겨 적는다.
 # 워커의 [완료]는 보내기 전에 관문을 거친다: 커밋 안 된 변경이 없고 검사(herdr-check)가 지금 HEAD에서
@@ -36,7 +36,7 @@ case "${1:-}" in
   --bg) mode=bg; shift ;;
   --bg-run) mode=run; bg_sha="${2:-}"; shift 2 ;;
 esac
-[[ $# -eq 1 && -n "$1" ]] || { echo '사용법: herdr-report [--bg] "[완료|병합완료|진행|답변|차단|CLEAR 요청] <내용>"' >&2; exit 2; }
+[[ $# -eq 1 && -n "$1" ]] || { echo '사용법: herdr-report [--bg] "[완료|병합완료|진행|답변|승인요청|차단|CLEAR 요청] <내용>"' >&2; exit 2; }
 : "${HERDR_ROLE:?HERDR_ROLE이 없다. herdr-session으로 띄운 세션에서 쓴다}"
 : "${HERDR_PROJECT:?HERDR_PROJECT가 없다. herdr-session으로 띄운 세션에서 쓴다}"
 
@@ -60,7 +60,7 @@ message="$1"
 dir="$HOME/.claude/herdr/handoff/$HERDR_PROJECT"
 mkdir -p "$dir"
 check="$BIN/herdr-check"
-HERDR_LIGHT_MAX_LINES=150 HERDR_LIGHT_DENY_PATHS="" HERDR_NOTIFY_TAGS="차단 완료" HERDR_VERIFY_CODE=1
+HERDR_LIGHT_MAX_LINES=150 HERDR_LIGHT_DENY_PATHS="" HERDR_NOTIFY_TAGS="승인요청 차단 완료" HERDR_VERIFY_CODE=1
 eval "$( [[ -f "$BIN/../harness.env" ]] && . "$BIN/../harness.env" >/dev/null 2>&1; declare -p HERDR_LIGHT_MAX_LINES HERDR_LIGHT_DENY_PATHS HERDR_NOTIFY_TAGS HERDR_VERIFY_CODE 2>/dev/null)"
 
 send() { # 메시지. 보고 대상에게 보내고 보고 기록을 남긴다
@@ -86,8 +86,8 @@ send() { # 메시지. 보고 대상에게 보내고 보고 기록을 남긴다
   [[ "$message" == "["*"]"* ]] || tag=""
   if [[ -n "$target" ]] && hc send "$target" "$message ($meta)" >/dev/null; then
     sent_to="$want($target)"
-    if [[ "$want" == commander && -n "$tag" && " $HERDR_NOTIFY_TAGS " == *" $tag "* ]]; then
-      "$BIN/herdr-notify" "$tag" "${message:0:300}" >/dev/null 2>&1 || true
+    if [[ "$want" == commander && -n "$tag" && ( "$tag" == 승인요청 || " $HERDR_NOTIFY_TAGS " == *" $tag "* ) ]]; then
+      "$BIN/herdr-notify" "[$tag]" "${message:0:300}" >/dev/null 2>&1 || true
     fi
   elif [[ "$want" == commander ]]; then
     # Commander가 없다. 결정 요청이 화면 안에서 사라지지 않게 파일에 남기고 사용자에게 알린다(ohmystock 2026-11-11, 27시간 정지)

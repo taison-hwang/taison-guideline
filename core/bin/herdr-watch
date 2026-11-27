@@ -104,7 +104,7 @@ check_orchestrator() {
 }
 
 check_commander() {
-  local now last n mark addr
+  local now last n mark addr approvals title latest
   now=$(date +%s)
   if [[ "$(live_count commander)" -gt 0 ]]; then return 0; fi
   last="$(terminals commander all | jq -c 'last // empty')"
@@ -118,11 +118,18 @@ check_commander() {
   fi
   [[ -s "$dir/pending-decisions.md" ]] || return 0
   n="$(grep -c '^- ' "$dir/pending-decisions.md" 2>/dev/null)"
+  approvals="$(grep -cF '[승인요청]' "$dir/pending-decisions.md" 2>/dev/null || true)"
+  title="결정 요청 ${n}건 대기(Commander 없음)"
+  latest="$(tail -n 1 "$dir/pending-decisions.md")"
+  if [[ "${approvals:-0}" -gt 0 ]]; then
+    title="[승인요청] ${approvals}건 대기(Commander 없음)"
+    latest="$(grep -F '[승인요청]' "$dir/pending-decisions.md" | tail -n 1)"
+  fi
   mark="$(cat "$state/notified" 2>/dev/null || echo 0)"
   if [[ $(stat -c %Y "$dir/pending-decisions.md" 2>/dev/null || stat -f %m "$dir/pending-decisions.md") -gt "$mark" || $((now - mark)) -ge "$HERDR_WATCH_RENOTIFY" ]]; then
     echo "$now" >"$state/notified"
     log "Commander 없음, 전하지 못한 보고 ${n}건 — 사용자에게 알림"
-    "$BIN/herdr-notify" "결정 요청 ${n}건 대기(Commander 없음)" "$(tail -n 1 "$dir/pending-decisions.md") — herdr 패널에서 .agents/bin/herdr-session --here commander 로 Commander를 띄우면 전달된다. 파일: $dir/pending-decisions.md" >/dev/null
+    "$BIN/herdr-notify" "$title" "$latest — herdr 패널에서 .agents/bin/herdr-session --here commander 로 Commander를 띄우면 전달된다. 파일: $dir/pending-decisions.md" >/dev/null
   fi
 }
 

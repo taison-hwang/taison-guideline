@@ -1,6 +1,6 @@
 ---
 name: running-herdr-autopilot
-description: herdr 자율주행 운영 규칙(Codex·Claude 공통). Commander·Orchestrator·워커 역할 분담, 작업별 호출 명령(세션·보기 패널·메시지·검사·검증), 세션 라벨·찾기·띄우기, 배정·보고 메시지, 사용자 승인 기준, 서브에이전트 사용 범위를 정한다. 터미널에 role 라벨(또는 HERDR_ROLE)이 있을 때, [배정]·[완료]·[차단]·재개 메시지를 받았을 때, 세션·보기 패널을 다루거나 herdr·hc 명령을 부르거나 서브에이전트를 쓰기 직전에 사용한다. role이 없는 단일 세션에서는 쓰지 않는다.
+description: herdr 자율주행 운영 규칙(Codex·Claude 공통). Commander·Orchestrator·워커 역할 분담, 작업별 호출 명령(세션·보기 패널·메시지·검사·검증), 세션 라벨·찾기·띄우기, 배정·보고 메시지, 사용자 승인 기준, 서브에이전트 사용 범위를 정한다. 터미널에 role 라벨(또는 HERDR_ROLE)이 있을 때, [배정]·[완료]·[승인요청]·[차단]·재개 메시지를 받았을 때, 세션·보기 패널을 다루거나 herdr·hc 명령을 부르거나 서브에이전트를 쓰기 직전에 사용한다. role이 없는 단일 세션에서는 쓰지 않는다.
 ---
 
 # herdr 자율주행
@@ -33,7 +33,7 @@ description: herdr 자율주행 운영 규칙(Codex·Claude 공통). Commander·
 
 실행해 보면 답이 나오는 갈림길(동작, 성능, 호환성)은 묻지 않고 작은 프로토타입으로 정한다.
 
-멈출 때는 필요한 결정, 선택지, 추천안, 영향을 함께 보낸다. 사용자 결정은 그 결정이 필요한 단계만 막는다. 기다리는 동안 그 결정과 무관한 작업과, 걸린 작업 중 어느 선택지에서나 쓸 수 있는 부분은 계속한다(`references/orchestrator.md`의 "대기 관리").
+사용자 승인을 기다릴 때는 `[승인요청]`으로 필요한 결정, 선택지, 추천안, 영향과 대기 중인 단계만 보낸다. `[차단]`은 도구 오류·검사 실패·복구 불가처럼 실제로 진행할 수 없는 상태에 쓴다. 사용자 결정은 그 결정이 필요한 단계만 막는다. 기다리는 동안 그 결정과 무관한 작업과, 걸린 작업 중 어느 선택지에서나 쓸 수 있는 부분은 계속한다(`references/orchestrator.md`의 "대기 관리").
 
 ## 서브에이전트
 
@@ -113,7 +113,8 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[병합완료]` | 워커 → Orchestrator | 작업 ID, 기본 브랜치에 들어간 SHA. `herdr-report`가 그 SHA가 들어갔는지와 검사 PASS 기록을 확인해 붙인다 |
 | `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건 |
 | `[답변]` | 워커 → Orchestrator | Orchestrator가 물은 것에 대한 답. 작업 상태를 바꾸지 않는다 |
-| `[차단]` | 워커 → Orchestrator, Orchestrator → Commander | 막힌 이유, 필요한 결정, 선택지, 추천안 |
+| `[승인요청]` | 워커 → Orchestrator, Orchestrator → Commander | 승인할 행동과 영향, 선택지, 추천안, 답을 기다리는 단계. 기다리는 동안 가능한 일은 계속한다 |
+| `[차단]` | 워커 → Orchestrator, Orchestrator → Commander | 실제 진행 불가 원인, 시도한 복구, 필요한 조치 |
 | `[미보고]` | hook → Orchestrator | 워커가 보고 없이 턴을 끝냈다 |
 | `[CLEAR 요청]` | 워커 → Orchestrator, Orchestrator → Commander | 워커: 작업 중 복구가 안 되는 예외 상황. Orchestrator: 소프트 신호에 따른 자기 정리 요청 |
 | `재개` | 정리한 쪽 → 정리된 세션 | 작업 상태 파일을 읽고 이어 간다 |

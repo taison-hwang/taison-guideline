@@ -264,7 +264,7 @@ hc kill t3                                                         # 세션 끝�
 
 | 장치 | 하는 일 | 설정 |
 | --- | --- | --- |
-| 알림(`herdr-notify`) | Orchestrator의 `[차단]`·`[완료]`와, Commander가 없을 때의 모든 보고를 herdr 화면 알림·데스크톱 알림·`HERDR_NOTIFY_CMD`(휴대폰 푸시 등)로 보낸다 | `HERDR_NOTIFY`, `HERDR_NOTIFY_CMD`, `HERDR_NOTIFY_TAGS` |
+| 알림(`herdr-notify`) | Orchestrator의 `[승인요청]`·`[차단]`·`[완료]`와, Commander가 없을 때의 모든 보고를 herdr 화면 알림·데스크톱 알림·`HERDR_NOTIFY_CMD`(휴대폰 푸시 등)로 보낸다. 승인 대기에는 `[승인요청]`, 실제 진행 불가에는 `[차단]`을 쓴다 | `HERDR_NOTIFY`, `HERDR_NOTIFY_CMD`, `HERDR_NOTIFY_TAGS` |
 | 전하지 못한 보고 | Commander가 없으면 `herdr-report`가 보고를 `~/.claude/herdr/handoff/<프로젝트>/pending-decisions.md`에 남긴다. Commander가 다시 뜨면 시작하자마자 그 파일을 사용자에게 전한다 | |
 | 감시자(`herdr-watch`) | hc 밖의 systemd 사용자 서비스다. Orchestrator가 `holder_lost`·SIGKILL로 끝나면 `재개`와 함께 다시 띄우고, Commander가 없으면 다시 알리고, 처리되지 않은 `[CLEAR 요청]`을 대신 실행한다. 워커의 종료 보고·세션 종료가 Commander에 전달되지 않으면 유예 뒤 `[종료 보고 누락]`을 한 번 보낸다. 세션도 할 일도 없이 6시간이 지나면 끝난다. sync로 코드가 바뀌면 다음 `--ensure`(세션 실행, `--poll on`) 때 새로 뜬다 | `HERDR_WATCH*`, `HERDR_CLEAR_TIMEOUT`, `HERDR_ENDREPORT_GRACE` |
 | 상태 주기 조회(`herdr-watch --poll`) | Commander가 자율주행 목표를 넘기고 켠다. 사용자 입력이 `HERDR_POLL_IDLE`초 없으면 `HERDR_POLL_EVERY`초마다 Commander에 `[상태 조회]`와 바뀐 것(상태판, 결정 요청, 새 보고, 세션 상태)을 보낸다. 사용자 입력 시각은 `commander-input.sh` hook이 남기고, hook 설정 전에 뜬 세션을 위해 보내기 직전 Commander 대화 기록(Claude·Codex)에서 같은 규칙으로 한 번 더 읽는다. hc send로 온 보고·전달(`<hc from>`, herdr-report·herdr-tell 꼬리)과 조회 자신은 세지 않는다. Commander가 일하는 중이면 미루고, 바뀐 것이 없으면 `HERDR_POLL_STALL`초가 지날 때까지 보내지 않는다. 쉼·결정 대기로는 끝나지 않고, Commander가 최종 `[완료]`를 확인한 뒤 `--poll done "<근거>"`로 끝낸다 | `HERDR_POLL_IDLE`, `HERDR_POLL_EVERY`, `HERDR_POLL_STALL` |

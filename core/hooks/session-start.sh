@@ -44,7 +44,7 @@ skill="${HERDR_HOME:-.}/.agents/skills/running-herdr-autopilot"
   echo "같은 일을 다루는 전역 스킬(~/.agents/skills/operating-herdr-sessions, 다른 터미널·에이전트 관리 도구의 스킬)은 이 프로젝트에 적용되지 않으므로 목록에 보여도 쓰지 않는다. 표에 없는 herdr·hc 명령은 --help로 인자와 출력 형식을 확인한 뒤 부른다."
   if [ "$HERDR_ROLE" = commander ] && [ -s "$dir/pending-decisions.md" ]; then
     echo "[전하지 못한 보고] Commander가 없는 동안 Orchestrator가 남긴 보고가 $(grep -c '^- ' "$dir/pending-decisions.md") 건 있다($dir/pending-decisions.md)."
-    echo "먼저 그 파일을 읽어 결정 요청을 사용자에게 전하고, 전한 줄은 pending-decisions.done.md 끝으로 옮긴다(감시자가 이 파일이 비어 있지 않으면 계속 알린다)."
+    echo "먼저 그 파일을 읽어 [승인요청]을 사용자에게 전하고, [차단]은 실제 진행 불가로 구분해 알린다. 전한 줄은 pending-decisions.done.md 끝으로 옮긴다(감시자가 이 파일이 비어 있지 않으면 계속 알린다)."
   fi
   if [ "$HERDR_ROLE" = commander ] && [ -f "$dir/watch/poll" ]; then
     echo "[상태 주기 조회 켜짐] 사용자 입력이 없는 동안 감시자가 [상태 조회]를 보낸다(목표: $(head -c 200 "$dir/watch/poll.goal" 2>/dev/null)). 받으면 상태판과 hc ls로 읽고 사용자가 알아야 할 변화만 짧게 알린다. Orchestrator에 상태를 묻지 않는다."

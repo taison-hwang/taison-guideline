@@ -241,9 +241,12 @@ case "\$1" in
 esac
 EOF
 chmod +x "$WORK/cstub/hc"; : >"$WORK/hcc.log"; rm -f "$D/notify.log"
-PATH="$WORK/cstub:$PATH" HERDR_ROLE=orchestrator "$R" "[차단] D-02 승인 필요" >/dev/null 2>&1
+set_env 's/^HERDR_NOTIFY_TAGS=.*/HERDR_NOTIFY_TAGS="차단 완료"/' "$P/.agents/harness.env"
+PATH="$WORK/cstub:$PATH" HERDR_ROLE=orchestrator "$R" "[승인요청] D-02 배포 승인 필요" >/dev/null 2>&1
 PATH="$WORK/cstub:$PATH" HERDR_ROLE=orchestrator "$R" "[진행] D-03 x" >/dev/null 2>&1
-check "Commander가 있어도 [차단]은 사용자에게 알림, [진행]은 알리지 않음" "grep -q '^send t7 \[차단\] D-02' '$WORK/hcc.log' && grep -q '차단' '$D/notify.log' && ! grep -q 'D-03' '$D/notify.log'"
+PATH="$WORK/cstub:$PATH" HERDR_ROLE=orchestrator "$R" "[차단] D-04 검사 실행 불가" >/dev/null 2>&1
+check "옛 알림 설정에도 [승인요청]은 알리고 실제 [차단]과 구분" "grep -q '^send t7 \[승인요청\] D-02' '$WORK/hcc.log' && grep -q '^send t7 \[차단\] D-04' '$WORK/hcc.log' && grep -q '\[demo\] \[승인요청\]' '$D/notify.log' && grep -q '\[demo\] \[차단\]' '$D/notify.log' && ! grep -q 'D-03' '$D/notify.log'"
+set_env 's/^HERDR_NOTIFY_TAGS=.*/HERDR_NOTIFY_TAGS="승인요청 차단 완료"/' "$P/.agents/harness.env"
 : >"$WORK/hcc.log"; PATH="$WORK/cstub:$PATH" env -u HERDR_ROLE "$P/.agents/bin/herdr-tell" "결정 A로 간다" >/dev/null
 check "herdr-tell은 Orchestrator에 보낸 시각을 붙여 보냄" "grep -qE '^send t9 결정 A로 간다 \(commander [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} 보냄\)' '$WORK/hcc.log'"
 mkdir -p "$WORK/clstub"
@@ -538,7 +541,7 @@ echo s4 >s4.txt; fcommit_wt s4
 "$R" --bg "[완료] S-04 x" >/dev/null 2>&1; sleep_until_next_second; echo '{}' | "$P/.agents/hooks/worker-turn.sh" start
 wait_for "S-04 x · 검사 PASS" "$WORK/hc.log"
 check "뒤 검사의 자동 보고는 그사이 시작한 턴의 보고로 세지 않음" "echo '{}' | '$P/.agents/hooks/worker-turn.sh' stop | jq -e '.decision == \"block\"' >/dev/null"
-check "턴 종료 hook은 상태별 말머리를 안내" "echo '{}' | '$P/.agents/hooks/worker-turn.sh' stop | jq -r .reason | grep -q '병합완료.*답변'"
+check "턴 종료 hook은 승인 대기와 실제 차단을 구분해 안내" "echo '{}' | '$P/.agents/hooks/worker-turn.sh' stop | jq -r .reason | grep -q '병합완료.*답변.*승인요청.*차단'"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/' "$P/.agents/harness.env"
 cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME HERDR_HEAVY_DIR HERDR_HEAVY_POLL
 
@@ -1108,10 +1111,10 @@ check "살아 있는 세션은 처리 끝으로 표시하지 않음" "[ ! -e '$D
 now=$(date +%s); printf '%s\n%s\n%s\n' "$now" "$now" "$now" >>"$D/watch/restarts"
 printf '{"terminals":[{"address":"t53","state":"finished","reason":"exited","signal":9,"created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
 check "한 시간 재기동 상한을 넘으면 띄우지 않고 알림" "! grep -q '^run' '$WLOG' && grep -q '자동 재기동 중단' '$D/notify.log'"
-printf -- '- 11-13 10:00 [차단] D-09 결정 필요 (orchestrator)\n' >"$D/pending-decisions.md"; wo
-check "Commander가 없고 전하지 못한 보고가 있으면 사용자에게 알림" "grep -q '결정 요청 1건 대기(Commander 없음)' '$D/notify.log'"
-n="$(grep -c '결정 요청' "$D/notify.log")"; wo
-check "다시 알리기는 HERDR_WATCH_RENOTIFY 간격" "[ \"\$(grep -c '결정 요청' '$D/notify.log')\" = $n ]"
+printf -- '- 11-13 10:00 [승인요청] D-09 배포 승인 필요 (orchestrator)\n' >"$D/pending-decisions.md"; wo
+check "Commander가 없으면 승인 대기를 [승인요청]으로 알림" "grep -q '\[승인요청\] 1건 대기(Commander 없음)' '$D/notify.log'"
+n="$(grep -c '승인요청' "$D/notify.log")"; wo
+check "다시 알리기는 HERDR_WATCH_RENOTIFY 간격" "[ \"\$(grep -c '승인요청' '$D/notify.log')\" = $n ]"
 echo '{"terminals":[{"address":"t61","state":"live","status":"done","created_ms":9}]}' >"$WD/orch.live"; echo '{"status":{"app":"claude-code","state":"done"}}' >"$WD/get.json"
 req=$(($(date +%s) - 4000)); echo "$req" >"$D/.orchestrator.clear-request"; : >"$WLOG"
 # 요청 앞의 clear, 요청 뒤의 compact, 다른 역할의 clear는 처리로 세지 않는다
