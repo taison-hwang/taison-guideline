@@ -115,6 +115,9 @@ reuse_verdict() { # 같은 패치의 판정이 있으면 다시 검증하지 않
   local prev; prev="$(verdict_of)"
   [[ "$prev" != NONE && -z "$focus" ]] || return 0
   echo "이 패치는 이미 판정을 받았다: $prev. 다시 판정받으려면 --focus로 근거를 넘긴다." >&2
+  # 뒤에서 돌면(--bg) 이 세션에 [판정]이 오기로 했다: 잠금을 기다리는 사이 판정이 기록됐어도 그 판정을 알린다
+  [[ -n "${HERDR_VERIFY_NOTIFY:-}" && -n "${HC_TERMINAL_ID:-}" ]] &&
+    hc send "$HC_TERMINAL_ID" "[판정] $task ${prev%% *} ${sha:0:12} ${prev##* } — 이 패치는 이미 판정을 받았다(다시 검증하지 않았다)." >/dev/null
   case "$prev" in PASS\ *) exit 0 ;; ISSUES\ *) exit 1 ;; *) exit 4 ;; esac
 }
 [[ $mode == probe ]] || reuse_verdict
