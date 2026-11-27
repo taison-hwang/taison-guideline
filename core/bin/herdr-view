@@ -8,7 +8,8 @@
 # 종료 신호(SIGTERM)를 보낸다. 그 프로세스는 셸을 대신해 돌므로 끝나면 패널이 스스로 닫힌다. 신호 직전에 그 PID가 여전히
 # 표지 붙은 hc attach인지 ps로 다시 보고, 아니면 보내지 않는다(재확인과 신호 사이 수 밀리초에 PID가 재사용되는 틈은 남는다. 추론).
 # 기준 탭에 이름이 hc:<role>인데 표지 붙은 hc attach가 아닌 패널(사용자가 직접 붙인 패널, 표지 없는 옛 보기 패널, 이름만 남은 셸,
-# PATH의 hc가 껍데기라 표지가 사라진 경우)이 하나라도 있으면 닫기가 필요한 재배치는 하지 않는다(어느 패널도 닫지 않고 알린다).
+# PATH의 hc가 껍데기라 표지가 사라진 경우)은 보기 칸으로 세되 닫지도 나누지도 않는다. 그런 패널이 하나라도 있는데 닫기나
+# 그 패널 나누기가 필요하면 재배치하지 않는다(어느 패널도 닫거나 열지 않고 알린다). 그런 패널만 있어도 기준을 나누지 않는다.
 # 보기 패널은 hc attach 화면일 뿐이라 닫아도 세션은 계속 돈다. 중간에 끊기면 빠진 패널만 생기고 --all이 다시 연다.
 # 나누기와 붙이기 사이에 끊겨 빈 셸이 남지 않게, 새 패널의 zsh·bash는 시작 파일에서 바로 hc attach로 바뀐다
 # (ZDOTDIR과 HOME을 전용 폴더로 주고, 시작 파일이 HOME을 되돌린다). 다른 셸에는 hc attach를 입력하므로 그 사이에 끊기면 빈 셸이 남는다.
@@ -26,13 +27,16 @@ BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PREFIX="hc:"
 say() { echo "보기 패널: $*" >&2; }
 
-# GRID_PY <보기 패널 ID JSON> <새로 열 수> <비지 않으면 닫지 않음>: 표준 입력의 pane layout에서 할 일을 한 줄씩 낸다.
+# GRID_PY <보기 패널 ID JSON> <새로 열 수> <비지 않으면 닫지 않음> [고정 패널 ID JSON]: 표준 입력의 pane layout에서 할 일을 한 줄씩 낸다.
+#   고정 패널(표지 없는 hc: 패널)은 보기 칸으로 세되 닫지도 나누지도 않는다.
 #   close <패널>                     hc attach 프로세스를 끝내 닫고 다시 연다(새로 열 목록의 앞에 이 순서로 들어간다)
 #   split <패널|+k> <방향> <비율>    나눠 연다(+k는 이번에 k번째로 연 패널, 비율은 나눈 첫 칸의 몫)
 #   mixed                            바둑판으로 놓을 방법이 없다
 GRID_PY="$(cat <<'PY'
 import json, math, sys
 ids, extra, keep = set(json.loads(sys.argv[1])), int(sys.argv[2]), sys.argv[3] != ""
+fixed = set(json.loads(sys.argv[4])) if len(sys.argv) > 4 else set()
+ids |= fixed
 layout = json.load(sys.stdin)["result"]["layout"]
 
 
@@ -160,6 +164,8 @@ def grow():
         short = next((r for r, n in zip(rows, want) if len(r) < n), None)
         x, y, w, h = cell = short[-1] if short else rows[-1][-1]
         target = next(v for v in at if at[v] == cell)
+        if target in fixed:
+            return None, None
         out.append(f"split {target} {'right' if short else 'down'} 0.5")
         if short:
             (x, a), (x2, b) = cut(x, w, 2)
@@ -174,19 +180,20 @@ if views:
     grown, plan = grow()
     all_regs = regions()
     for tight in (True, False):
-        if is_grid(grown, tight):
+        if grown is not None and is_grid(grown, tight):
             break
         chosen = search(tight)
         if chosen is not None:
             closing, steps = rebuild(chosen)
-            if not (closing and keep):
+            touches = any(st.split()[1] in fixed for st in steps)
+            if not ((closing and keep) or touches):
                 plan = steps
                 break
             print("mixed")
             break
     else:
         print("mixed")
-    print("\n".join(plan))
+    print("\n".join(plan or []))
 PY
 )"
 grid() { python3 -c "$GRID_PY" "$@"; }
@@ -299,7 +306,7 @@ close_view() {
 
 # 기준 탭의 배치에서 할 일을 정한다. $1 새로 열 수, $2 1이면 닫지 않는다. VIEWS에 확인된 보기 패널, PLAN에 할 일을 둔다.
 plan() {
-  local panes layout p json="[]" got
+  local panes layout p json="[]" fixed="[]" got
   VIEWS="" DOUBT=""
   panes="$(herdr pane list)" || return 1
   for p in $(labelled "$panes"); do
@@ -310,7 +317,8 @@ plan() {
   layout="$(herdr pane layout --pane "$ANCHOR")" || return 1
   EXPECT="$(tab_panes "$layout")"
   for p in $VIEWS; do json="$(jq -c --arg p "$p" '. + [$p]' <<<"$json")"; done
-  PLAN="$(python3 -c "$GRID_PY" "$json" "$1" "${DOUBT:+1}${2:+1}" <<<"$layout")"
+  for p in $DOUBT; do fixed="$(jq -c --arg p "$p" '. + [$p]' <<<"$fixed")"; done
+  PLAN="$(python3 -c "$GRID_PY" "$json" "$1" "${DOUBT:+1}${2:+1}" "$fixed" <<<"$layout")"
 }
 
 # arrange: QUEUE("주소 role"의 배열)에 있는 세션을 열면서 바둑판으로 놓는다.
@@ -319,14 +327,15 @@ arrange() {
   local i=0 rc=0 item fallback=""
   OPENED=""
   plan "${#QUEUE[@]}" "" || { say "배치를 읽지 못했다"; return 1; }
-  if [[ -z "$VIEWS" && ${#QUEUE[@]} -gt 0 ]]; then
+  # 첫 보기만 기준 오른쪽에 연다. 표지 없는 hc: 패널이 있으면 그것도 보기 칸으로 세어 첫 보기로 보지 않는다
+  if [[ -z "$VIEWS" && -z "$DOUBT" && ${#QUEUE[@]} -gt 0 ]]; then
     open_at "$ANCHOR" right "" ${QUEUE[0]} || { [[ $? -eq 2 ]] || return 1; rc=1; }
     QUEUE=("${QUEUE[@]:1}")
     plan "${#QUEUE[@]}" "" || { say "배치를 읽지 못했다"; return 1; }
   fi
   if grep -qx mixed <<<"$PLAN"; then
     if [[ -n "$DOUBT" ]]; then
-      # 표지 없는 hc: 패널이 있으면 닫기가 필요한 재배치를 하지 않는다. 그 자리의 패널이 바뀌지 않게 새 패널도 열지 않는다
+      # 표지 없는 hc: 패널이 있으면 닫기나 그 패널 나누기가 필요한 재배치를 하지 않는다. 그 자리의 패널이 바뀌지 않게 새 패널도 열지 않는다
       say "이 실행기가 열지 않은 hc: 패널($DOUBT — 직접 붙인 hc attach, 표지 없는 옛 보기 패널, 이름만 남은 셸)이 있어 어느 패널도 닫거나 열지 않고 다시 놓지 않는다${QUEUE[0]:+(열지 못한 세션 ${#QUEUE[@]}개)}. 그 패널들을 닫고 herdr-view --all로 다시 열면 바둑판으로 놓인다"
       return $rc
     else
@@ -357,7 +366,13 @@ arrange() {
   # 중간에 멈췄으면 남은 세션은 바둑판이 아니어도 열어 둔다. 다음 호출이 다시 놓는다.
   for ((; i < ${#QUEUE[@]}; i++)); do
     plan 1 1 || { say "배치를 읽지 못했다"; return 1; }
-    [[ -n "$VIEWS" ]] && read -r -a line <<<"$(grep '^split' <<<"$PLAN")" || line=(split "$ANCHOR" right "")
+    line=()
+    read -r -a line <<<"$(grep -m1 '^split' <<<"$PLAN")" || true
+    if [[ -z "${line[1]:-}" ]]; then
+      # 나눌 보기 칸이 없다: 보기도 표지 없는 hc: 패널도 없을 때만 기준 오른쪽에 연다
+      [[ -z "$VIEWS$DOUBT" ]] || { say "나눌 수 있는 보기 패널이 없어 남은 세션 $((${#QUEUE[@]} - i))개는 열지 않는다. herdr-view --all로 다시 연다"; break; }
+      line=(split "$ANCHOR" right "")
+    fi
     open_at "${line[1]}" "${line[2]}" "${line[3]:-}" ${QUEUE[$i]} || { [[ $? -eq 2 ]] || return 1; rc=1; }
   done
   return $rc

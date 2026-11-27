@@ -1598,6 +1598,25 @@ done
 # 닫기가 필요 없는 전환(3→4)은 표지 없는 패널이 있어도 지금처럼 연다
 vreset; open_views 2; addview "$(vpane w-2)" right w-3; set_run "$(vpane w-3)" '["hc","attach","t3"]'; alln 4 2>/dev/null; rc=$?
 check "[6] 닫기가 필요 없는 전환(3→4)은 표지 없는 패널이 있어도 열어 바둑판" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && ! grep -q '^kill' '$HLOG'"
+# 표지 없는 hc: 패널도 보기 칸으로 센다(닫지도 나누지도 않는다). 검증 1회째 지적 1~3
+unmark() { set_run "$(vpane "$1")" "[\"hc\",\"attach\",\"t${1#w-}\"]"; }
+skipped() { [ "$1" -eq 0 ] && ! grep -qE '^(kill|pane split)' "$HLOG" && [ "$(whole)" = "$2" ] && grep -q '어느 패널도 닫거나 열지 않고' "$WORK/view.out"; }
+# 1) 표지 없는 보기 넷(2x2)뿐일 때 다섯째: 첫 보기처럼 기준을 나누지 않는다(기준 폭 그대로)
+vreset; open_views 4; for k in 1 2 3 4; do unmark w-$k; done; : >"$HLOG"; b4="$(whole)"; alln 5 >"$WORK/view.out" 2>&1; rc=$?
+check "[6] 표지 없는 보기 넷(2x2)뿐이면 4→5에서 기준을 나누지 않고 어느 패널도 바꾸지 않음(기준 폭 그대로)" "skipped $rc '$b4'"
+# 2) 정상 2x2(표지 셋 + 표지 없는 하나, 어느 칸이든)에서 4→5를 하지 않는다
+for k in 1 2 3 4; do
+  vreset; open_views 4; unmark w-$k; : >"$HLOG"; b4="$(whole)"; alln 5 >"$WORK/view.out" 2>&1; rc=$?
+  check "[6] 정상 2x2에서 w-${k}만 표지 없으면 4→5를 하지 않고 어느 패널도 바꾸지 않음" "skipped $rc '$b4'"
+done
+# 3) 위 행에 표지·표지 없는 보기, 아래 행에 전폭 보기: 3→4는 아래를 나눠 2x2, 표지 없는 패널의 자리·크기 그대로
+for k in 1 3; do
+  vreset; open_views 2; addview "$(vpane w-1)" right w-3; unmark w-$k; ur="$(rect "$(vpane w-$k)")"; : >"$HLOG"; alln 4 2>/dev/null; rc=$?
+  check "[6] 위 행의 w-${k}가 표지 없을 때 3→4는 아래 행을 나눠 2x2, 그 패널의 자리·크기 그대로" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && [ \"\$(rect \"\$(vpane w-$k)\")\" = '$ur' ] && ! grep -q '^kill' '$HLOG'"
+done
+# 4) 표지 없는 보기 하나뿐일 때 1→2는 그 패널을 나눠야 하므로 열지 않는다(기준·그 패널 그대로)
+vreset; open_views 1; unmark w-1; : >"$HLOG"; b4="$(whole)"; alln 2 >"$WORK/view.out" 2>&1; rc=$?
+check "[6] 표지 없는 보기 하나뿐이면 1→2에서 그 패널도 기준도 나누지 않고 알림" "skipped $rc '$b4'"
 # 배치를 정한 뒤 닫기 직전에 사용자가 끼어든다
 for step in list layout process-info; do for n in 1 2 3; do
   # (나) 실행기가 연 패널에서 빠져나오면 패널이 스스로 닫힌다. 실행기는 다른 프로세스에 신호를 보내지 않는다
