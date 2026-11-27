@@ -100,7 +100,7 @@ HERDR_VERIFIER_MODEL=gpt-6.2-astra
 HERDR_VERIFIER_EFFORT=high
 HERDR_VERIFIER_FALLBACK_TOOL=claude # codex를 쓰지 못할 때(한도, 미설치, 판정 없이 곧바로 끝남)
 HERDR_VERIFIER_FALLBACK_MODEL=fable
-HERDR_VERIFIER_FALLBACK_EFFORT=high
+HERDR_VERIFIER_FALLBACK_EFFORT=medium
 HERDR_VERIFY_TIMEOUT=3600           # 검증 한 번의 실행 시간 제한(초). herdr-queue 대기열에서 기다린 시간은 세지 않는다. 넘기면 ERROR
 HERDR_VERIFY_WAIT_MAX=7200          # 그 검증이 대기열에서 기다린 시간의 상한(초). 넘기면 ERROR
 HERDR_VERIFY_MAX_ROUNDS=3           # [배정]마다 같은 작업을 검증할 수 있는 횟수
@@ -119,8 +119,9 @@ HERDR_MAX_WORKERS=3                 # 워커 수 상한
 - 세션 역할은 `COMMANDER`, `ORCHESTRATOR`, `WORKER`다. 검증 세션(`verifier-*`)은 띄우지 않는다(실행기가 거부한다). `VERIFIER` 설정은 워커가 띄우는 독립 검증 서브에이전트가 쓴다. `HERDR_VERIFIER_TOOL`이 비어 있으면 워커 설정(effort는 high)을 쓴다.
 - 검증 서브에이전트는 작성자의 맥락에 묶이지 않게 워커와 다른 도구, 상위 모델과 high effort로 두기를 권한다.
 - `*_MODEL`·`*_EFFORT`는 실제 도구가 `*_TOOL`과 같을 때만 쓴다. 다른 도구를 인자로 주면 그 도구의 기본 표를 쓴다(codex 모델 이름이 claude에 넘어가지 않게).
-- 검증 도구가 codex인데 쓰지 못하면 `HERDR_VERIFIER_FALLBACK_*`로 바꾼다: 한도가 `HERDR_VERIFIER_LIMIT_PCT` 이상일 때, codex 명령이 없을 때, codex가 판정 없이 곧바로 끝났을 때(로그인·모델 거절 등, 시간 초과는 제외). 마지막 경우는 같은 검증을 대체 도구로 한 번 더 돌리고 codex의 실패는 기록에만 남긴다.
-- 기본 표: codex는 Commander `gpt-6.1-sol`/high, Orchestrator `gpt-6.1-terra`/medium, 워커 `gpt-6.1-sol`/high, 검증 `gpt-6.2-astra`/high. claude는 Commander `sonnet`/medium, Orchestrator `fable`/high, 워커 `opus`/medium, 검증 `fable`/high.
+- 검증 도구가 codex인데 쓰지 못하면 `HERDR_VERIFIER_FALLBACK_*`로 바꿔, 그 도구의 최상위 모델·medium 헤드리스 세션(claude는 `claude -p … --model fable --effort medium`)으로 검증한다. 모델·effort를 비우면 claude는 `fable`, effort는 `medium`이고, 값을 적으면 그 값을 쓴다. 대체 도구는 `claude`만 띄운다. 대체 도구를 비우거나 `codex`로 두면 바꾸지 않는다: codex가 없거나 한도면 띄우지 않고 `[판정] … 검증 보류`로 알리고(횟수·ERROR에 세지 않음), codex가 판정 없이 끝나면 ERROR로 센다. `claude` 밖의 도구를 적었거나 `claude` 명령이 설치돼 있지 않으면 띄우지 않고 `[판정] … 검증 보류`로 알린다(codex가 판정 없이 끝난 뒤에도 같다. 횟수·ERROR에 세지 않음). 쓰지 못하는 경우: 한도가 `HERDR_VERIFIER_LIMIT_PCT` 이상일 때, codex 명령이 없을 때, codex가 판정 없이 곧바로 끝났을 때(로그인·모델 거절 등, 시간 초과는 제외). 마지막 경우는 같은 검증을 대체 도구로 한 번 더 돌리고 codex의 실패는 기록에만 남긴다.
+- 독립 검증은 `timeout` 명령이 없는 기계(macOS 기본 bash 3.2)에서도 돈다. 실행·대기 상한은 `herdr-verify`의 감시 루프가 재어 검증 세션을 묶음째 끊고, `timeout`이 있으면 바깥 안전판으로 함께 쓴다.
+- 기본 표: codex는 Commander `gpt-6.1-sol`/high, Orchestrator `gpt-6.1-terra`/medium, 워커 `gpt-6.1-sol`/high, 검증 `gpt-6.2-astra`/high. claude는 Commander `sonnet`/medium, Orchestrator `fable`/high, 워커 `opus`/medium, 검증 `fable`/high. codex를 쓰지 못할 때의 대체 검증은 claude `fable`/medium.
 - 이미 떠 있는 세션에는 적용되지 않는다. 바꾼 뒤 새로 띄우는 세션부터 쓴다.
 - 어떤 명령이 나가는지는 `.agents/bin/herdr-session --dry-run worker-1`처럼 확인한다.
 
@@ -268,7 +269,7 @@ hc kill t3                                                         # 세션 끝�
 | 상태 주기 조회(`herdr-watch --poll`) | Commander가 자율주행 목표를 넘기고 켠다. 사용자 입력이 `HERDR_POLL_IDLE`초 없으면 `HERDR_POLL_EVERY`초마다 Commander에 `[상태 조회]`와 바뀐 것(상태판, 결정 요청, 새 보고, 세션 상태)을 보낸다. 사용자 입력 시각은 `commander-input.sh` hook이 남기고, hook 설정 전에 뜬 세션을 위해 보내기 직전 Commander 대화 기록(Claude·Codex)에서 같은 규칙으로 한 번 더 읽는다. hc send로 온 보고·전달(`<hc from>`, herdr-report·herdr-tell 꼬리)과 조회 자신은 세지 않는다. Commander가 일하는 중이면 미루고, 바뀐 것이 없으면 `HERDR_POLL_STALL`초가 지날 때까지 보내지 않는다. 쉼·결정 대기로는 끝나지 않고, Commander가 최종 `[완료]`를 확인한 뒤 `--poll done "<근거>"`로 끝낸다 | `HERDR_POLL_IDLE`, `HERDR_POLL_EVERY`, `HERDR_POLL_STALL` |
 | 세션별 cgroup(`herdr-scope`) | 세션·무거운 검사·검증 서브에이전트가 각자 systemd scope에서 돈다. 메모리가 모자라면 가장 큰 것 하나만 끝나고 hc holder와 나머지는 남는다 | `HERDR_SESSION_MEM_MAX`, `HERDR_HEAVY_MEM_MAX` |
 | 시작 가드·디스크 가드 | 무거운 검사는 가용 메모리·부하가 기준을 넘을 때까지 기다린다. 디스크 여유가 모자라면 하네스 캐시를 지우고(`herdr-clean`), 그래도 모자라면 검사를 보류한다 | `HERDR_HEAVY_MIN_MEM_GB`, `HERDR_HEAVY_MAX_LOAD`, `HERDR_MIN_DISK_GB` |
-| 검증 도구 한도 | codex 명령이 없거나, 쓴 비율이 기준 이상이거나, 판정 없이 곧바로 끝나면(로그인·모델 거절 등, 시간 초과는 제외) 대체 도구로 검증한다. 대체 도구가 없으면 횟수를 쓰지 않고 알린다 | `HERDR_VERIFIER_LIMIT_PCT`, `HERDR_VERIFIER_FALLBACK_*` |
+| 검증 도구 한도 | codex 명령이 없거나, 쓴 비율이 기준 이상이거나, 판정 없이 곧바로 끝나면(로그인·모델 거절 등, 시간 초과는 제외) 대체 도구(기본 claude fable/medium)로 검증한다. 대체 도구를 쓸 수 없으면(claude 밖의 도구, 미설치) 횟수를 쓰지 않고 알린다. 대체 도구를 비우거나 codex로 두면 codex가 없거나 한도일 때만 그렇게 알리고, 판정 없이 끝나면 ERROR로 센다 | `HERDR_VERIFIER_LIMIT_PCT`, `HERDR_VERIFIER_FALLBACK_*` |
 
 ```bash
 .agents/bin/herdr-watch --status   # 감시자 상태와 최근 기록(~/.claude/herdr/handoff/<프로젝트>/watch.log)

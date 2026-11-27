@@ -11,14 +11,18 @@
 # 판정은 패치(git patch-id)에 묶인다. rebase로 SHA만 바뀌고 패치가 같으면 그 판정을 그대로 쓴다.
 # 기록: <handoff>/verify/<작업>-<SHA12>-<n>.md, verdicts.tsv. 끝 코드: 0 PASS, 1 ISSUES, 4 BLOCKED, 5 검증 횟수 초과, 2 사용법·준비 실패,
 #   6 ERROR(검증 도구가 판정 줄 없이 끝남: 도구 거절·즉시 종료·시간 초과. 하네스·도구 원인이라 횟수에 세지 않는다),
-#   7 띄우지 않음(도구 한도 부족에 대체 도구 없음, 또는 ERROR가 HERDR_VERIFY_MAX_ERRORS번 쌓임)
-# codex를 쓰지 못하면 HERDR_VERIFIER_FALLBACK_TOOL·MODEL·EFFORT로 바꾼다. 대체 도구가 없으면 띄우지 않고 끝 코드 7로 알린다.
+#   7 띄우지 않음(codex를 쓰지 못하는데 대체 도구가 없거나 쓸 수 없음, 또는 ERROR가 HERDR_VERIFY_MAX_ERRORS번 쌓임)
+# codex를 쓰지 못하면 HERDR_VERIFIER_FALLBACK_TOOL·MODEL·EFFORT로 바꾼다(기본 claude의 최상위 모델 fable, effort medium,
+#   헤드리스 claude -p). 값을 적으면 그 값을 쓴다. 대체 도구는 claude만 띄운다.
+#   대체 도구를 비우거나 codex로 두면 바꾸지 않는다: codex가 없거나 한도면 띄우지 않고 끝 코드 7, codex가 판정 없이 끝나면 ERROR(6)로 센다.
+#   claude 밖의 도구를 적었거나 claude 실행 파일이 PATH에 없으면 codex가 판정 없이 끝난 경우까지 끝 코드 7로 보류한다(ERROR로 세지 않음).
 #   한도: rollout의 rate_limits로 쓴 비율을 보고 HERDR_VERIFIER_LIMIT_PCT 이상이면 바꾼다.
 #   설치: codex 명령이 없으면 바꾼다.
 #   실행: codex가 판정 줄 없이 끝나면(로그인·모델 거절 등) 같은 검증을 대체 도구로 한 번 더 돌린다. 시간 초과는 제외한다.
 # 검증 세션은 자기 systemd scope에서 돈다(herdr-scope, 메모리 상한 HERDR_HEAVY_MEM_MAX).
 # 시간 제한: HERDR_VERIFY_TIMEOUT은 실행 시간이다. 검증 세션이 herdr-queue로 넣은 명령이 대기열·시작 가드에서 기다린 시간
 #   (겹치면 한 번)은 세지 않는다. 기다린 시간이 HERDR_VERIFY_WAIT_MAX를 넘어도 끊는다. 둘 다 끝 코드 124로 보고 ERROR로 적는다.
+#   timeout 명령은 있으면 바깥 안전판으로 쓰고, 없어도(macOS 기본) 감시 루프가 상한을 재어 묶음째 끊는다.
 set -uo pipefail
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() { sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
@@ -137,16 +141,30 @@ if used:
     print(int(pct), time.strftime("%m-%d %H:%M", time.localtime(at)) if at else "?")
 ' 2>/dev/null
 }
-use_fallback() { # codex를 쓰지 못할 때 대체 도구로 바꾼다. 대체 도구가 없으면 1
-  [[ -n "$HERDR_VERIFIER_FALLBACK_TOOL" && "$HERDR_VERIFIER_FALLBACK_TOOL" != codex ]] || return 1
-  echo "$1 — 대체 도구 ${HERDR_VERIFIER_FALLBACK_TOOL}로 검증한다" >&2
-  tool="$HERDR_VERIFIER_FALLBACK_TOOL" model="$HERDR_VERIFIER_FALLBACK_MODEL" effort="${HERDR_VERIFIER_FALLBACK_EFFORT:-high}"
+fallback_why="" fallback_unusable=""
+use_fallback() { # codex를 쓰지 못할 때 대체 도구로 바꾼다. 바꾸지 못하면 1과 fallback_why(보류 안내에 붙일 이유).
+  # 대체 도구를 정했는데 쓸 수 없으면(지원 밖, 실행 파일 없음) fallback_unusable=1
+  local fb="$HERDR_VERIFIER_FALLBACK_TOOL" path
+  if [[ -z "$fb" || "$fb" == codex ]]; then
+    fallback_why="harness.env의 HERDR_VERIFIER_FALLBACK_TOOL로 대체 도구를 정하면 바로 쓸 수 있다"; return 1
+  fi
+  fallback_unusable=1
+  if [[ "$fb" != claude ]]; then # run_agent가 띄울 줄 아는 대체 도구는 claude뿐이다
+    fallback_why="대체 도구 ${fb}는 띄울 수 없다(지원하는 대체 도구는 claude). HERDR_VERIFIER_FALLBACK_TOOL을 claude로 바꾸면 쓸 수 있다"; return 1
+  fi
+  path="$(type -P "$fb" 2>/dev/null)"
+  if [[ -z "$path" || ! -x "$path" ]]; then
+    fallback_why="대체 도구 ${fb} 명령도 찾지 못했다(PATH에 실행 파일 없음). ${fb}를 설치하면 쓸 수 있다"; return 1
+  fi
+  fallback_unusable=""
+  echo "$1 — 대체 도구 ${fb}로 검증한다" >&2
+  tool="$fb" model="$HERDR_VERIFIER_FALLBACK_MODEL" effort="${HERDR_VERIFIER_FALLBACK_EFFORT:-medium}"
   [[ "$tool" == claude ]] && model="${model:-fable}"
   return 0
 }
 if [[ "$tool" == codex ]] && ! command -v codex >/dev/null; then
   use_fallback "codex 명령을 찾지 못했다" || {
-    notify "[판정] $task 검증 보류 ${sha:0:12} — codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). harness.env의 HERDR_VERIFIER_FALLBACK_TOOL로 대체 도구를 정하면 바로 쓸 수 있다. 그 결정은 사용자 몫이므로 herdr-report \"[차단] $task 검증 도구 없음 …\"로 올린다."
+    notify "[판정] $task 검증 보류 ${sha:0:12} — codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). ${fallback_why}. 그 결정은 사용자 몫이므로 herdr-report \"[차단] $task 검증 도구 없음 …\"로 올린다."
     exit 7
   }
 fi
@@ -154,7 +172,7 @@ if [[ "$tool" == codex ]]; then
   read -r used resets <<<"$(codex_used_pct)"
   if [[ -n "${used:-}" && "$used" -ge "$HERDR_VERIFIER_LIMIT_PCT" ]]; then
     use_fallback "codex 한도 ${used}%(재설정 $resets) ≥ ${HERDR_VERIFIER_LIMIT_PCT}%" || {
-      notify "[판정] $task 검증 보류 ${sha:0:12} — codex 한도 ${used}%(재설정 $resets)라 검증을 띄우지 않았다(횟수에 세지 않음). harness.env의 HERDR_VERIFIER_FALLBACK_TOOL로 대체 도구를 정하면 바로 쓸 수 있다. 그 결정은 사용자 몫이므로 herdr-report \"[차단] $task 검증 도구 한도 …\"로 올린다."
+      notify "[판정] $task 검증 보류 ${sha:0:12} — codex 한도 ${used}%(재설정 $resets)라 검증을 띄우지 않았다(횟수에 세지 않음). ${fallback_why}. 그 결정은 사용자 몫이므로 herdr-report \"[차단] $task 검증 도구 한도 …\"로 올린다."
       exit 7
     }
   fi
@@ -318,7 +336,7 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
     set -m # 검증 세션을 자기 프로세스 묶음(PGID = 그 PID)에서 띄운다. timeout이 없어도 아래에서 묶음째 거둔다
     "$BIN/herdr-scope" "$HERDR_PROJECT-$HERDR_ROLE-verify" "$HERDR_HEAVY_MEM_MAX" -- \
       env "${UNSETS[@]}" ENABLE_CLAUDEAI_MCP_SERVERS=false HERDR_VERIFY_RECORD="$out_file" HERDR_QUEUE_WAIT_DIR="$waitdir" \
-      "${TIMEOUT[@]}" "${AGENT[@]}" <"$wt/.herdr-prompt.md" >"$wt/.herdr-stdout" 2>"$wt/.herdr-stderr" &
+      ${TIMEOUT[@]+"${TIMEOUT[@]}"} "${AGENT[@]}" <"$wt/.herdr-prompt.md" >"$wt/.herdr-stdout" 2>"$wt/.herdr-stderr" &
     c=$!; echo "$c" >"$waitdir/.child"
     trap 'kill -TERM "$c" 2>/dev/null' TERM INT
     while :; do wait "$c"; r=$?; kill -0 "$c" 2>/dev/null || break; done # TERM으로 깬 wait는 다시 기다린다
@@ -377,11 +395,17 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
 run_agent
 # codex가 판정 없이 곧바로 끝났으면(로그인·모델 거절 등) 쓰지 못한 것으로 보고 대체 도구로 한 번 더 돌린다.
 # 시간 초과(124)는 도구를 못 쓴 것이 아니므로 바꾸지 않는다. codex 실패는 기록에 남기되 verdicts.tsv의 ERROR로 세지 않는다
-if [[ "$result" == ERROR && "$tool" == codex && "$rc" != 124 ]] && use_fallback "codex가 판정 없이 끝났다(끝 코드 $rc)"; then
-  failed="$(cat "$record")"
-  git -C "$wt" reset -q --hard "$sha" 2>/dev/null; git -C "$wt" clean -qfdx 2>/dev/null
-  run_agent
-  { cat "$record"; echo; echo "--- 앞서 codex가 판정 없이 끝나 ${tool}로 다시 돌렸다. codex 기록:"; printf '%s\n' "$failed"; } >"$record.tmp" && mv "$record.tmp" "$record"
+if [[ "$result" == ERROR && "$tool" == codex && "$rc" != 124 ]]; then
+  if use_fallback "codex가 판정 없이 끝났다(끝 코드 $rc)"; then
+    failed="$(cat "$record")"
+    git -C "$wt" reset -q --hard "$sha" 2>/dev/null; git -C "$wt" clean -qfdx 2>/dev/null
+    run_agent
+    { cat "$record"; echo; echo "--- 앞서 codex가 판정 없이 끝나 ${tool}로 다시 돌렸다. codex 기록:"; printf '%s\n' "$failed"; } >"$record.tmp" && mv "$record.tmp" "$record"
+  elif [[ -n "$fallback_unusable" ]]; then
+    # 대체 도구를 정했는데 쓸 수 없다: 도구를 띄우기 전 보류와 같이 ERROR·오류 횟수에 세지 않는다(codex 기록은 남긴다)
+    notify "[판정] $task 검증 보류 ${sha:0:12} — codex가 판정 없이 끝났다(끝 코드 $rc, 기록 $record). ${fallback_why}. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] $task 검증 도구 없음 …\"로 올린다."
+    exit 7
+  fi
 fi
 [[ -s "$tsv" ]] || printf 'epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n' >"$tsv"
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date +%Y-%m-%dT%H:%M:%S%z)" "$HERDR_ROLE" "$task" \
