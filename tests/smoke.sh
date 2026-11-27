@@ -1045,7 +1045,8 @@ check "ISSUES면 [완료]를 보내지 않고 작성 세션에 [판정] ISSUES" 
 # 대체로 넘어간 claude도 내장 Agent로(대체 모델·effort, 비면 fable·medium)
 cd "$V/v1"; n0="$(wc -l <"$V/agent.log")"
 set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/; s/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/; s/^HERDR_VERIFIER_FALLBACK_MODEL=.*/HERDR_VERIFIER_FALLBACK_MODEL=/; s/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
-echo ag5 >ag5.txt; vcommit ag5; out="$(PATH="$nocodex" "$VF" --criteria "$V/crit.txt" V-64 2>&1)"; rc=$?; id64="$(printf '%s' "$out" | req_id)"
+nocodex_a="$(mask_path "$WORK/mask-codex-agent" codex)" # 지금 PATH의 가짜 codex까지 가린다(앞 절의 가린 PATH는 그때의 PATH 기준)
+echo ag5 >ag5.txt; vcommit ag5; out="$(PATH="$nocodex_a" "$VF" --criteria "$V/crit.txt" V-64 2>&1)"; rc=$?; id64="$(printf '%s' "$out" | req_id)"
 check "codex 명령이 없어 대체 claude로 넘어가도 -p 대신 내장 Agent(fable·medium)" "[ $rc -eq 8 ] && [ \"\$(jq -r '.model + \" \" + .effort' '$D/agent-verify/$id64.json')\" = 'fable medium' ] && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
 mkdir -p "$V/failbin"; printf '#!/usr/bin/env bash\necho "codex: not logged in" >&2\nexit 1\n' >"$V/failbin/codex"; chmod +x "$V/failbin/codex"
 echo ag6 >ag6.txt; vcommit ag6; out="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-65 2>&1)"; rc=$?; id65="$(printf '%s' "$out" | req_id)"
