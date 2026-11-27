@@ -189,13 +189,14 @@ def split_at(at, v, d, k):
 
 
 def around():
-    """앞에서 고른 칸이 고정 패널이면, 고정 패널이 아닌 칸을 반으로 나누는 모든 순서에서 바둑판이 되는 것을 찾는다(새 패널 3개까지)"""
+    """앞에서 고른 칸이 고정 패널이면, 고정 패널이 아닌 칸을 반으로 나누는 모든 순서에서 빈틈없는 바둑판이 되는 것을 찾는다(새 패널 3개까지)"""
     if extra > 3 or len(views) > 12:
         return None, None
 
     def dfs(at, k, out):
         if k == extra:
-            return (list(at.values()), out) if is_grid(list(at.values()), False) else None
+            # 칸이 빈틈없이 붙은 바둑판만 받는다(다른 패널이 사이에 끼면 받지 않는다)
+            return (list(at.values()), out) if is_grid(list(at.values()), True) else None
         for v in list(at):
             if v in fixed:
                 continue
