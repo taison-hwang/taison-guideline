@@ -11,10 +11,11 @@
 # 판정은 패치(git patch-id)에 묶인다. rebase로 SHA만 바뀌고 패치가 같으면 그 판정을 그대로 쓴다.
 # 기록: <handoff>/verify/<작업>-<SHA12>-<n>.md, verdicts.tsv. 끝 코드: 0 PASS, 1 ISSUES, 4 BLOCKED, 5 검증 횟수 초과, 2 사용법·준비 실패,
 #   6 ERROR(검증 도구가 판정 줄 없이 끝남: 도구 거절·즉시 종료·시간 초과. 하네스·도구 원인이라 횟수에 세지 않는다),
-#   7 띄우지 않음(codex를 쓰지 못하는데 대체 도구가 없거나 설치돼 있지 않음, 또는 ERROR가 HERDR_VERIFY_MAX_ERRORS번 쌓임)
+#   7 띄우지 않음(codex를 쓰지 못하는데 대체 도구가 없거나 쓸 수 없음, 또는 ERROR가 HERDR_VERIFY_MAX_ERRORS번 쌓임)
 # codex를 쓰지 못하면 HERDR_VERIFIER_FALLBACK_TOOL·MODEL·EFFORT로 바꾼다(기본 claude의 최상위 모델 fable, effort medium,
-#   헤드리스 claude -p). 값을 적으면 그 값을 쓴다. 대체 도구는 claude만 띄운다. 대체 도구가 비었으면 띄우지 않고 끝 코드 7로
-#   알린다. 정했는데 쓸 수 없으면(claude 밖, PATH에 실행 파일 없음) codex가 판정 없이 끝난 경우까지 끝 코드 7로 보류한다(ERROR로 세지 않음).
+#   헤드리스 claude -p). 값을 적으면 그 값을 쓴다. 대체 도구는 claude만 띄운다.
+#   대체 도구를 비우거나 codex로 두면 바꾸지 않는다: codex가 없거나 한도면 띄우지 않고 끝 코드 7, codex가 판정 없이 끝나면 ERROR(6)로 센다.
+#   claude 밖의 도구를 적었거나 claude 실행 파일이 PATH에 없으면 codex가 판정 없이 끝난 경우까지 끝 코드 7로 보류한다(ERROR로 세지 않음).
 #   한도: rollout의 rate_limits로 쓴 비율을 보고 HERDR_VERIFIER_LIMIT_PCT 이상이면 바꾼다.
 #   설치: codex 명령이 없으면 바꾼다.
 #   실행: codex가 판정 줄 없이 끝나면(로그인·모델 거절 등) 같은 검증을 대체 도구로 한 번 더 돌린다. 시간 초과는 제외한다.
