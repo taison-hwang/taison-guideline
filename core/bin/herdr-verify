@@ -25,7 +25,7 @@
 #   에이전트 정의나 hook이 없거나 꺼져 있으면 -p로 돌아가지 않고 끝 코드 7.
 #   claude-agent 줄은 증거(요청·서브에이전트 기록·프롬프트 해시)가 맞을 때만 판정으로 본다.
 # codex를 쓰지 못하면 HERDR_VERIFIER_FALLBACK_TOOL·MODEL·EFFORT로 바꾼다(기본 claude의 최상위 모델 fable, effort medium,
-#   헤드리스 claude -p). 값을 적으면 그 값을 쓴다. 대체 도구는 claude만 띄운다.
+#   헤드리스 claude -p. 워커가 Claude Code면 대체여도 위 내장 Agent 요청으로 간다). 값을 적으면 그 값을 쓴다. 대체 도구는 claude만 띄운다.
 #   대체 도구를 비우거나 codex로 두면 바꾸지 않는다: codex가 없거나 한도면 띄우지 않고 끝 코드 7, codex가 판정 없이 끝나면 ERROR(6)로 센다.
 #   claude 밖의 도구를 적었거나 claude 실행 파일이 PATH에 없으면 codex가 판정 없이 끝난 경우까지 끝 코드 7로 보류한다(ERROR로 세지 않음).
 #   한도: rollout의 rate_limits로 쓴 비율을 보고 HERDR_VERIFIER_LIMIT_PCT 이상이면 바꾼다.
