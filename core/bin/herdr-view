@@ -231,9 +231,10 @@ open_at() {
     [[ $? -eq 1 ]] || break
     sleep 0.1
   done
-  # 시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 입력해 붙인다.
+  # 시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 입력해 붙인다. HOME은 작은따옴표로 감싸고 안의 작은따옴표는 '\''로 바꾼다(sh에서도 읽힘)
+  local sq="'"
   if herdr pane process-info --pane "$NEW" 2>/dev/null | jq -e '.result.process_info.foreground_processes | length == 1 and (.[0].argv[0] | test("(^|[-/])(bash|sh|dash|ksh|fish)$"))' >/dev/null 2>&1 \
-    && herdr pane run "$NEW" "export HOME='$HOME'; hc attach $4; exit" >/dev/null; then
+    && herdr pane run "$NEW" "export HOME='${HOME//$sq/$sq\\$sq$sq}'; hc attach $4; exit" >/dev/null; then
     say "$NEW ($PREFIX$5 → $4)"
     return 0
   fi
@@ -390,7 +391,7 @@ prepare() {
   lock="$HOME/.cache/herdr/view/${TAB//[^A-Za-z0-9]/-}"
   mkdir -p "$(dirname "$lock")"
   herdr_lock "$lock"
-  trap "herdr_unlock '$lock'" EXIT
+  trap "herdr_unlock $(printf %q "$lock")" EXIT # HOME에 작은따옴표·공백이 있어도 깨지지 않게
   ZDIR="$(dirname "$lock")/zsh"
   mkdir -p "$ZDIR"
   for f in .zshenv .bash_profile .bashrc; do

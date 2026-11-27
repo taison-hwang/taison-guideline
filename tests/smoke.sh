@@ -1630,6 +1630,11 @@ stack; HFAIL='^pane process-info' alln 4 2>/dev/null; rc=$?
 check "보기인지 물어보지 못하면 새로 열지 않고 실패를 알림" "[ $rc -ne 0 ] && ! grep -qE '^(pane split|kill)' '$HLOG'"
 vreset; HSHELL=sh view w1:p1 t7 w-7 2>/dev/null; rc=$?
 check "시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 hc attach를 입력해 붙인다" "[ $rc -eq 0 ] && grep -qF \"pane run w1:p9 export HOME='$HOME'; hc attach t7; exit\" '$HLOG'"
+# [10] 작은따옴표·공백이 든 HOME: 입력한 줄을 sh가 읽으면 HOME이 그대로 되돌려진다
+mkdir -p "$WORK/it's a home"; vreset; HOME="$WORK/it's a home" HSHELL=sh view w1:p1 t7 w-7 2>/dev/null; rc=$?
+typed="$(sed -n 's/^pane run w1:p9 //p' "$HLOG")"; mkdir -p "$WORK/hcq"; printf '#!/bin/sh\necho "$HOME|$*"\n' >"$WORK/hcq/hc"; chmod +x "$WORK/hcq/hc"
+out="$(PATH="$WORK/hcq:$PATH" sh -c "${typed%; exit}" 2>&1)"
+check "[10] 작은따옴표·공백이 든 HOME도 입력한 줄이 깨지지 않고 그 HOME으로 hc attach" "[ $rc -eq 0 ] && [ -n \"\$typed\" ] && [ \"\$out\" = \"$WORK/it's a home|attach t7\" ]"
 for sh in bash bash-rc; do
   vreset; HSHELL=$sh view w1:p1 t7 w-7 2>/dev/null; rc=$?
   check "$sh: 나누는 순간 hc attach로 바뀌고 입력하지 않음" "[ $rc -eq 0 ] && ! grep -q '^pane run' '$HLOG' && [ \"\$(jq -r '.run[\"w1:p9\"] | join(\" \")' '$HSTATE')\" = 'herdr-view:w-7/hc attach t7' ]"
