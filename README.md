@@ -37,6 +37,10 @@ bin/harness init <프로젝트 경로>    # 처음 설치
 bin/harness sync <프로젝트 경로>    # 이미 설치한 프로젝트 갱신
 ```
 
+이미 개발 중인 프로젝트에 `init`해도 있는 파일은 덮어쓰지 않는다. `AGENTS.md`는 내용을 그대로 두고, 하네스 규칙은 `<!-- harness:begin -->`·`<!-- harness:end -->` 두 줄 사이에만 넣는다. 두 줄이 없으면 파일 끝에 붙이니, 다른 곳에 두려면 옮긴다. `sync`는 이 사이만 고친다. `CLAUDE.md`도 그대로 둔다. Claude Code는 `AGENTS.md`를 직접 읽지 않으므로, `CLAUDE.md`에 `@AGENTS.md` 줄이 없으면 하네스가 알려 준다. 그 줄을 넣는다.
+
+하네스 전부터 있던 지침 파일(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, 하위 폴더의 지침 등)이 있으면, `init`이 그 목록과 통합 절차를 `docs/status/adopt-instructions.md`에 남긴다. `package.json`·`Makefile`에서 찾은 검사 명령 후보도 함께 적는다. Commander는 사용자의 첫 요청과 함께 이 통합을 Orchestrator에 넘긴다. 겹치는 말은 지우고, 명령·목적·규약은 하네스의 자리로 옮긴다. 하네스 규칙과 부딪히는 줄은 사용자가 정한다. 통합 전에는 진행 방식은 하네스 규칙을, 도메인·코드 규약은 프로젝트 지침을 따른다.
+
 설치한 뒤 다음을 채운다.
 
 - `intent.md`와 `AGENTS.md`의 "프로젝트 규칙"

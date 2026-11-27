@@ -164,6 +164,19 @@ Q="$WORK/existing"; mkdir -p "$Q/.agents/skills/writing-project-docs"; echo mine
 check "같은 이름 스킬이면 init 중단" "! '$ROOT/bin/harness' init '$Q' >/dev/null 2>&1"
 check "그 스킬을 덮어쓰지 않음" "grep -qx mine '$Q/.agents/skills/writing-project-docs/SKILL.md'"
 check "미설치 폴더 sync 거부" "! '$ROOT/bin/harness' sync '$Q' >/dev/null 2>&1"
+A="$WORK/has-agents"; mkdir -p "$A"; printf '# 기존 규칙\n- 우리 규칙' >"$A/AGENTS.md"; printf '# 기존 Claude 규칙\n' >"$A/CLAUDE.md"
+mkdir -p "$A/sub" "$A/node_modules/x"; echo r >"$A/sub/CLAUDE.md"; echo n >"$A/node_modules/x/AGENTS.md"; echo '{"scripts":{"test":"t","dev":"d"}}' >"$A/package.json"
+out="$("$ROOT/bin/harness" init "$A" 2>&1)"; core_first="$(grep -m1 . "$ROOT/core/AGENTS.core.md")"; AD="$A/docs/status/adopt-instructions.md"
+check "기존 지침: 통합 절차 파일에 하네스 전부터 있던 지침만 적음(node_modules 제외)" "grep -qx -- '- \`AGENTS.md\`' '$AD' && grep -qx -- '- \`CLAUDE.md\`' '$AD' && grep -qx -- '- \`sub/CLAUDE.md\`' '$AD' && ! grep -q node_modules '$AD'"
+check "기존 지침: 검사 명령 후보를 알리고 파일에도 적음" "printf '%s' \"\$out\" | grep -q '검사 명령 후보: npm run test' && grep -qx 'npm run test' '$AD'"
+check "새 프로젝트에는 통합 절차 파일이 없음" "[ ! -e '$P/docs/status/adopt-instructions.md' ]"
+check "표시 없는 기존 AGENTS.md: init이 끝까지 설치" "[ -f '$A/.agents/harness.version' ]"
+check "표시 없는 기존 AGENTS.md: 기존 내용을 두고 끝에 하네스 규칙을 넣음" "grep -qx -- '- 우리 규칙' '$A/AGENTS.md' && grep -qxF \"\$core_first\" '$A/AGENTS.md'"
+check "기존 CLAUDE.md는 그대로 두고 AGENTS.md를 안 불러오면 알림" "grep -qx '# 기존 Claude 규칙' '$A/CLAUDE.md' && printf '%s' \"\$out\" | grep -q 'CLAUDE.md가 AGENTS.md를 불러오지 않는다'"
+echo '@AGENTS.md' >>"$A/CLAUDE.md"; out="$("$ROOT/bin/harness" sync "$A" 2>&1)"
+check "CLAUDE.md가 AGENTS.md를 불러오면 알리지 않고, sync해도 규칙 자리는 하나" "! printf '%s' \"\$out\" | grep -q 'CLAUDE.md가' && [ \"\$(grep -c 'harness:begin' '$A/AGENTS.md')\" = 1 ]"
+B="$WORK/half-marker"; mkdir -p "$B"; printf '<!-- harness:begin -->\n' >"$B/AGENTS.md"
+check "AGENTS.md에 표시가 한 줄만 있으면 스킬을 복사하기 전에 init 중단" "! '$ROOT/bin/harness' init '$B' >/dev/null 2>&1 && [ ! -e '$B/.agents/skills' ]"
 
 echo "== 소프트 신호"
 export HOME="$WORK/home"; mkdir -p "$HOME"
@@ -1173,7 +1186,7 @@ q4b="$D/agent-verify/$i4b.json"; pre_json "herdr-verify $i4b" herdr-verifier too
 echo s4c >s4.txt; vcommit s4c; out="$("$VF" --criteria "$V/crit.txt" S-04 2>&1)"; rc=$?; out_busy="$out"
 check "[S-F] 다른 패치가 실행 중이면 닫지 않고 보류(rc 7, 새 요청·줄 없음, 진행 파일 그대로)" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '돌고 있어' && [ \"\$(jq -r .status '$q4b')\" = running ] && [ -e \"\$(jq -r .wt '$q4b')/progress.txt\" ] && [ -z \"\$(rows S-04)\" ] && [ \"\$(grep -l '\"task\": \"S-04\"' '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = 2 ]"
 fake_agent "$i4b" toolu_s4b $'지적\n판정: ISSUES'
-check "[S-F] 그 에이전트가 끝나면 그 패치의 판정이 남고, 보류 안내의 명령으로 그 판정을 봄" "[ \"\$(rows S-04)\" = 'ISSUES ' ] && c=\"\$(printf '%s' \"\$out_busy\" | grep -oE 'herdr-verify --status --sha [0-9a-f]+ S-04')\" && [ \"\$(\$c | cut -d' ' -f1)\" = ISSUES ]"
+check "[S-F] 그 에이전트가 끝나면 그 패치의 판정이 남고, 보류 안내의 명령으로 그 판정을 봄" "[ \"\$(rows S-04)\" = 'ISSUES ' ] && c=\"\$(printf '%s' \"\$out_busy\" | grep -oE 'herdr-verify --status --sha [0-9a-f]+ S-04')\" && [ \"\$(PATH=\"$P/.agents/bin:\$PATH\" \$c | cut -d' ' -f1)\" = ISSUES ]"
 # S-J: herdr-clean
 echo s8 >s8.txt; vcommit s8; i8="$("$VF" --criteria "$V/crit.txt" S-08 2>&1 | req_id)"; q8="$D/agent-verify/$i8.json"
 pre_json "herdr-verify $i8" herdr-verifier toolu_s8 >/dev/null; "$P/.agents/bin/herdr-clean" >/dev/null 2>&1
