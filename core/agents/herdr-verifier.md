@@ -1,6 +1,6 @@
 ---
 name: herdr-verifier
-description: herdr 독립 검증 전용. herdr-verify가 보낸 "[판정] <작업> 검증 요청"에 적힌 대로 prompt "herdr-verify <요청 ID>" 한 줄로만 부른다. 다른 일에 쓰지 않는다.
+description: herdr 독립 검증 전용. herdr-verify가 끝 코드 8로 안내한 대로 prompt "herdr-verify <요청 ID>" 한 줄로만 부른다. 다른 일에 쓰지 않는다.
 model: fable
 effort: medium
 disallowedTools: Agent

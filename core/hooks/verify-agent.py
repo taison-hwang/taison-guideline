@@ -13,44 +13,40 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
         같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다.
-  expire <요청 파일> <이유> [pending]   기다리던 쪽이 수명 끝에 요청을 닫는다(pending: 시작 전만). 낸 값: EXPIRED·ERROR·없음(안 닫음).
-  hold <요청 파일>   보내기 실패·주소 없음: 잠금 안에서 지금 상태를 낸다(바꾸지 않는다).
   reclaim <요청 파일> [dry]   herdr-clean: 검증 worktree를 지워도 되면 FREE, 쓰는 중이면 KEEP.
 
 요청 상태 표 — 상태와 그것을 바꾸는 사건은 여기 한 곳에 적는다(README·정책 문서는 이 표를 가리킨다).
+검증은 작성 세션이 전경에서 herdr-verify를 부르는 것으로만 시작한다(--bg도 같다). 스크립트는 세션에 검증 요청을 보내지 않고,
+요청의 시작·종료를 기다리며 뒤에 남지 않는다(그래서 보내기·재알림·뒤에서 기다리기에 딸린 사건이 없다).
 상태: pending(만들고 부르기 전) · running(검증 에이전트 시작) · done · expired · superseded. 뒤의 셋은 끝 상태로 다시 바뀌지 않는다.
 수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX). 수명은 사용 기한이다: 지나도 저절로 바뀌지 않고,
-그 요청을 다음에 다루는 사건(S-B·S-E·S-I·S-J)이 닫는다(기다리는 실행이 없으면 다시 부름·Agent 호출·herdr-clean). "닫기"는 pending이면 줄 없이 expired, running이면
-ERROR 기록·verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 지운다(.herdr-owner가 그 요청일 때만).
+그 요청을 다음에 다루는 사건(S-B·S-D·S-E·S-J)이 닫는다. "닫기"는 pending이면 줄 없이 expired, running이면 ERROR 기록·
+verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 지운다(.herdr-owner가 그 요청일 때만).
 모든 사건은 요청 폴더의 잠금(agent-verify/.lock, flock) 안에서 상태를 다시 읽고 판단해 바꾼다. 잠금을 풀고 나서 앞서 본 상태로
 닫거나 지우지 않는다. 시험 이름(tests/smoke.sh)의 [S-x]가 칸이다.
 
   사건(누가)                                   pending                          running                          끝 상태
-  S-A 만들기(herdr-verify, 작업 잠금 안,         -                                -                                (없음→pending)
+  S-A herdr-verify 새 요청(작업 잠금 안,         -                                -                                (없음→pending)
       그 작업의 열린 요청이 없을 때)
   S-B 맞는 Agent 호출(pre)                      수명 안: running, 바꿔 넣기       거부(이미 시작: 기다린다)          거부
                                                수명 밖: 닫기, 거부(다시 실행)
   S-C 다른 프롬프트·모르는 ID·서브에이전트 안(pre)  거부, 그대로                      거부, 그대로                      거부
   S-D 에이전트 종료(stop, tool_use_id 일치)      -                                done: 판정 줄(수명 밖·판정 줄 없음·  무시
                                                                                  프롬프트 다름은 ERROR 줄)
-  S-E 다시 부름·같은 패치·같은 원문(pending)               수명 안: 그대로 OPEN              수명 안: 그대로 OPEN              (새로 만든다: S-A)
-                                               수명 밖: 닫기                     수명 밖: 닫기(ERROR, 수명 상한)
-  S-F 다시 부름·다른 패치 또는 바뀐 [배정] 원문               superseded(줄 없음)               그대로 BUSY → 보류 rc 7(줄 없음,   (S-A)
-                                                                                 그 판정은 --status --sha <앞 SHA>)
-  S-G 앞에서 알림(herdr-verify, 바꾸지 않음)       Agent 부를 방법, rc 8             --status 안내, rc 8               그 판정을 알림(부르라고 않음)
-  S-H 뒤에서 알림(보낼지는 상태 하나로)          보낸다                            보내지 않고 판정을 기다린다        보내지 않고 그 판정으로 끝냄
-      보내기 실패/주소 없음(hold)                그대로(닫지 않음), 보류 rc 7      그대로, 판정을 기다린다           그 판정으로 끝냄
-                                               (다시 부르면 같은 요청. 줄 없음)
-  S-I 뒤에서 기다리다 수명 끝(expire)             닫기(줄 없음), rc 7               닫기(ERROR, 수명 상한), rc 6      그 판정으로 끝냄(시작 전에 닫혔으면
-                                                                                                                  그 이유로 보류 rc 7)
+  S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G             (새로 만든다: S-A)
+      (pending)                                수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
+  S-F herdr-verify 호출·패치나 [배정] 원문이       superseded(줄 없음) → S-A         그대로, 보류 rc 7(줄 없음.          (S-A)
+      바뀜(pending)                                                              그 판정은 --status --sha <앞 SHA>)
+  S-G herdr-verify 안내(바꾸지 않음, --bg 같음)    Agent 부를 방법, rc 8             --status 안내, rc 8               그 판정을 알림(부르라고 않음)
+  S-K herdr-verify --status(읽기만)             NONE                             NONE                             done의 판정(증거가 맞을 때만)
   S-J herdr-clean(reclaim)                     수명 안: KEEP. 밖: 닫기, FREE      수명 안: KEEP. 밖: 닫기, FREE     FREE
       (--dry-run이면 바꾸지 않고 수명 밖은 FREE)
 
-불변식: 시작한 요청은 그 에이전트의 종료(S-D)나 수명 상한(S-B·S-E·S-I·S-J의 '수명 밖')으로만 끝나고, 그때 verdicts.tsv에 판정 또는
-ERROR 줄이 꼭 하나 남는다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 안내(S-G·S-H)는 그때의
-상태로 고른다. 다만 안내를 고른 뒤 다른 호출이 그 요청을 시작하거나 끝내면(같은 요청의 안내를 앞 실행과 뒤 실행 두 곳에서 받아
-한쪽이 먼저 부른 경우 등), 안내대로 한 호출은 S-B로 거부되고 그 이유가 "이미 시작했다, 판정을 기다린다"·"끝났다, --status"다
-(판정은 하나만 남는다).
+불변식: 시작한 요청은 그 에이전트의 종료(S-D)나 수명 상한(S-E·S-J의 '수명 밖', S-D의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에
+판정 또는 ERROR 줄이 꼭 하나 남는다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
+바뀌면 앞의 시작 전 요청을 다시 쓰지 않는다(S-F). 안내(S-G)는 그때의 상태 하나로 고른다. 다만 안내를 고른 뒤 다른 호출이
+그 요청을 시작하거나 끝내면(전경 herdr-verify 둘이 겹쳐 같은 안내를 받고 한쪽이 먼저 부른 경우), 안내대로 한 다른 호출은 S-B로
+거부되고 그 이유가 "이미 시작했다, 판정을 기다린다"·"끝났다, --status"다(판정은 하나만 남는다).
 
 한계: 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다(문서: README 독립 검증).
 """
@@ -154,7 +150,7 @@ def protected_path(p):
 
 
 PROTECTED_CMD = re.compile(r"verdicts\.tsv|agent-verify|\.herdr-verdict|herdr/verify/|handoff/[^ ]*/verify/|/subagents/")
-CALL_HOOK = re.compile(r"verify-agent\.py\S*\s+(pre|stop|expire|pending)\b")  # 주 세션이 hook을 직접 불러 판정을 만드는 것
+CALL_HOOK = re.compile(r"verify-agent\.py\S*\s+(pre|stop|pending|reclaim)\b")  # 주 세션이 hook을 직접 불러 판정을 만드는 것
 WRITE_CMD = re.compile(r"(?<![0-9&])>(?!\s*/dev/null)(?!&)|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bln\b|\btouch\b|\btruncate\b|\bdd\b|"
                        r"\binstall\b|\bpython[0-9.]*\b|\bperl\b|\bruby\b|\bnode\b|\bjq\b|\bawk\b.*-i")
 
@@ -413,21 +409,6 @@ def pending(folder, role, task, patch, spec=""):
         print(out)
 
 
-def expire(path, why, only=""):
-    """표 S-H·S-I: 잠금 안에서 다시 읽고 닫는다. only="pending"이면 시작 전일 때만(그사이 시작했으면 그대로, 아무것도 찍지 않는다)."""
-    with locked(os.path.dirname(path)):
-        r = load(path)
-        if not r or r.get("status") not in ("pending", "running") or (only and r.get("status") != only):
-            return
-        print(close(path, r, why))
-
-
-def hold(path):
-    """표 S-H(보내기 실패·주소 없음): 잠금 안에서 지금 상태를 읽어 낸다. 바꾸지 않는다(요청은 닫지 않는다)."""
-    with locked(os.path.dirname(path)):
-        print((load(path) or {}).get("status", "missing"))
-
-
 def reclaim(path, dry=""):
     """표 S-J(herdr-clean): 열린 요청이 수명 안이면 KEEP. 아니면(수명 밖은 닫고) FREE."""
     with locked(os.path.dirname(path)):
@@ -452,7 +433,7 @@ def main():
             (pre if cmd == "pre" else stop)(d)
         except SystemExit:
             raise
-        except Exception as e:  # hook 오류로 워커의 다른 도구 호출을 막지 않는다. 검증 요청이면 판정이 오지 않아 관문이 보류·ERROR로 다룬다
+        except Exception as e:  # hook 오류로 워커의 다른 도구 호출을 막지 않는다. 검증 요청이면 판정이 오지 않아 수명 상한에서 ERROR로 닫힌다
             print(f"herdr verify-agent {cmd}: {e}", file=sys.stderr)
         return 0
     if cmd == "check" and len(sys.argv) == 6:
@@ -460,14 +441,8 @@ def main():
     if cmd == "pending" and len(sys.argv) in (6, 7):
         pending(*sys.argv[2:])
         return 0
-    if cmd == "hold" and len(sys.argv) == 3:
-        hold(*sys.argv[2:])
-        return 0
     if cmd == "reclaim" and len(sys.argv) in (3, 4):
         reclaim(*sys.argv[2:])
-        return 0
-    if cmd == "expire" and len(sys.argv) in (4, 5):
-        expire(*sys.argv[2:])
         return 0
     print(__doc__, file=sys.stderr)
     return 2

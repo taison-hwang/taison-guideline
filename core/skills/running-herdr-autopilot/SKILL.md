@@ -108,7 +108,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | --- | --- | --- |
 | `[배정]` | Orchestrator → 워커 | 작업 ID, 등급(`등급: 경량`, 적지 않으면 일반), 목표, 범위·담당 파일, 의존성, 수용 기준(행동과 확인 방법), 검증 명령, worktree 경로. 코드·테스트를 바꾸면 `독립 검증: <확인 항목, 위험이 큰 것부터>` |
 | `[병합]` | Orchestrator → 워커 | 대상 작업 ID와 병합 순서. 독립 검증을 받았으면 판정 SHA |
-| `[판정]` | 하네스 → 그 워커 자신 | 독립 검증 서브에이전트의 `PASS`·`ISSUES`·`BLOCKED`, SHA, 기록 경로. `[완료]`가 가지 않았을 때와 `herdr-verify --bg`가 끝났을 때 온다. 워커 Claude Code + 검증 claude면 `[판정] <작업 ID> 검증 요청 <SHA>`(내장 Agent를 부를 방법)도 온다 |
+| `[판정]` | 하네스 → 그 워커 자신 | 독립 검증 서브에이전트의 `PASS`·`ISSUES`·`BLOCKED`, SHA, 기록 경로. `[완료]`가 가지 않았을 때와 `herdr-verify --bg`가 끝났을 때 온다. 워커 Claude Code + 검증 claude면 검증 요청은 오지 않는다(전경 `herdr-verify`가 부를 방법을 안내한다) |
 | `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업이면 `독립 검증 PASS <SHA> <기록>`을 붙인다 |
 | `[병합완료]` | 워커 → Orchestrator | 작업 ID, 기본 브랜치에 들어간 SHA. `herdr-report`가 그 SHA가 들어갔는지와 검사 PASS 기록을 확인해 붙인다 |
 | `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건 |

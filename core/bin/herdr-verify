@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # 독립 검증 서브에이전트. 워커가 자기 작업의 검증을 맡긴다. 실행기가 PATH에 넣으므로 어느 폴더에서나 쓴다.
 #   herdr-verify <작업 ID>                     지금 HEAD를 검증하고 판정이 나올 때까지 기다린다
-#   herdr-verify --bg <작업 ID>                뒤에서 검증하고, 끝나면 이 세션에 [판정]을 보낸다
+#   herdr-verify --bg <작업 ID>                뒤에서 검증하고, 끝나면 이 세션에 [판정]을 보낸다(내장 Agent 조합은 전경과 같다)
 #   herdr-verify --focus "<메모>" <작업 ID>    지적이 틀렸다고 볼 때 근거 명령과 출력을 넘겨 다시 판정받는다
 #   herdr-verify --status [--sha S] <작업 ID>  그 패치의 판정: "PASS|ISSUES|BLOCKED <SHA> <기록>" 또는 NONE
+#   herdr-verify --probe [--sha S] <작업 ID>   이 설정이면 내장 Agent로 검증하는지: agent 또는 other(아무것도 띄우거나 만들지 않는다)
 #   --sha S: 검증할 커밋(기본 HEAD), --criteria 파일: [배정] 원문이 없을 때 수용 기준
 # 검증 세션을 따로 띄우지 않는다. harness.env의 HERDR_VERIFIER_TOOL·MODEL·EFFORT(비면 워커 설정)로 헤드리스 세션
 # (codex exec | claude -p)을 그 SHA에 고정한 검증 전용 worktree에서 띄운다. 작성자의 worktree, 설명, 맥락은 넘기지 않는다.
@@ -18,8 +19,10 @@
 #   worktree)을 만들고, 워커가 Agent 도구를 subagent_type "herdr-verifier", prompt "herdr-verify <요청 ID>"로 부른다.
 #   PreToolUse hook(.agents/hooks/verify-agent.py)이 prompt·model·effort를 요청 값으로 바꿔 넣고(덧붙이면 거부),
 #   SubagentStop hook이 에이전트의 마지막 메시지로 기록과 verdicts.tsv 줄(도구 칸 claude-agent)을 만든다.
-#   앞에서 실행하면 부를 방법을 찍고 끝 코드 8, 뒤에서(--bg, herdr-report 관문) 돌면 작성 세션에 "[판정] <작업> 검증 요청"을
-#   보내고 판정이 기록될 때까지 기다린다. 에이전트 정의나 hook이 없거나 꺼져 있으면 -p로 돌아가지 않고 끝 코드 7.
+#   검증은 작성 세션이 전경에서 이 명령을 부르는 것으로만 시작한다: 요청을 준비하고 부를 방법을 찍고 끝 코드 8로 바로 끝난다.
+#   --bg도 같다(뒤로 떼지 않는다). 어떤 스크립트도 세션에 검증 요청을 보내거나 판정을 기다리며 뒤에 남지 않는다.
+#   herdr-report의 [완료] 관문은 판정이 없으면 이 명령을 먼저 부르라고 안내하고 거절한다.
+#   에이전트 정의나 hook이 없거나 꺼져 있으면 -p로 돌아가지 않고 끝 코드 7.
 #   claude-agent 줄은 증거(요청·서브에이전트 기록·프롬프트 해시)가 맞을 때만 판정으로 본다.
 # codex를 쓰지 못하면 HERDR_VERIFIER_FALLBACK_TOOL·MODEL·EFFORT로 바꾼다(기본 claude의 최상위 모델 fable, effort medium,
 #   헤드리스 claude -p). 값을 적으면 그 값을 쓴다. 대체 도구는 claude만 띄운다.
@@ -42,6 +45,7 @@ while [[ $# -gt 0 && "$1" == --* ]]; do
   case "$1" in
     --bg) mode=bg ;;
     --status) mode=status ;;
+    --probe) mode=probe ;;
     --sha) [[ $# -ge 2 ]] || usage; sha="$2"; shift ;;
     --focus) [[ $# -ge 2 ]] || usage; focus="$2"; shift ;;
     --criteria) [[ $# -ge 2 ]] || usage; criteria="$2"; shift ;;
@@ -80,6 +84,9 @@ verdict_of() { # 같은 작업·같은 패치의 마지막 판정. ERROR(도구 
 
 if [[ $mode == status ]]; then verdict_of; exit 0; fi
 
+if [[ $mode == bg && "$(HERDR_VERIFY_NOTIFY="" "$BIN/herdr-verify" --probe --sha "$sha" "$task" 2>/dev/null)" == agent ]]; then
+  mode=run # 내장 Agent 조합: 뒤로 떼지 않고 전경과 같이 준비·안내하고 끝난다(스크립트는 Agent를 부를 수 없다)
+fi
 if [[ $mode == bg ]]; then
   args=(--sha "$sha"); [[ -n "$focus" ]] && args+=(--focus "$focus"); [[ -n "$criteria" ]] && args+=(--criteria "$criteria")
   detach=(nohup); command -v setsid >/dev/null && detach=(setsid nohup)
@@ -90,6 +97,7 @@ if [[ $mode == bg ]]; then
 fi
 
 notify() { # 결과 기록. 뒤에서 돌 때는 이 세션에 [판정]을 보낸다
+  [[ $mode == probe ]] && return 0
   echo "$1"
   [[ -n "${HERDR_VERIFY_NOTIFY:-}" && -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "$1" >/dev/null
   return 0
@@ -109,17 +117,17 @@ reuse_verdict() { # 같은 패치의 판정이 있으면 다시 검증하지 않
   echo "이 패치는 이미 판정을 받았다: $prev. 다시 판정받으려면 --focus로 근거를 넘긴다." >&2
   case "$prev" in PASS\ *) exit 0 ;; ISSUES\ *) exit 1 ;; *) exit 4 ;; esac
 }
-reuse_verdict
+[[ $mode == probe ]] || reuse_verdict
 
 # 횟수: 이 작업의 마지막 [배정] 뒤로 센다. 같은 지적을 두고 고치고 다시 받기를 끝없이 돌지 않게 한다
 since="$(awk -F'\t' -v t="$task" '$5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv" 2>/dev/null)"
 rounds="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 != "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
 errors="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 == "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
-if [[ "${rounds:-0}" -ge "$HERDR_VERIFY_MAX_ROUNDS" ]]; then
+if [[ $mode != probe && "${rounds:-0}" -ge "$HERDR_VERIFY_MAX_ROUNDS" ]]; then
   notify "[판정] $task 검증 횟수 초과(${rounds}/${HERDR_VERIFY_MAX_ROUNDS}) ${sha:0:12} — 더 검증하지 않는다. 남은 지적과 반박 근거를 적어 herdr-report \"[차단] $task …\"로 Orchestrator에 올린다."
   exit 5
 fi
-if [[ "${errors:-0}" -ge "$HERDR_VERIFY_MAX_ERRORS" && -z "$focus" ]]; then
+if [[ $mode != probe && "${errors:-0}" -ge "$HERDR_VERIFY_MAX_ERRORS" && -z "$focus" ]]; then
   notify "[판정] $task 검증 도구 오류 반복(${errors}번) ${sha:0:12} — 도구가 판정 없이 끝났다(기록: verdicts.tsv의 ERROR 줄). 원인을 풀었으면 herdr-verify --focus \"<푼 내용>\"로 다시, 아니면 herdr-report \"[차단] $task …\"로 올린다."
   exit 7
 fi
@@ -215,6 +223,7 @@ agent_unready() { # 내장 Agent 검증을 쓸 수 없는 이유. 쓸 수 있으
 }
 use_agent() { # 이 조합이면 agent=1. 쓸 수 없으면 -p로 돌아가지 않고 보류(끝 코드 7, 횟수·오류에 세지 않음)
   [[ "$worker_tool" == claude && "$tool" == claude ]] || return 0
+  [[ $mode == probe ]] && { echo agent; exit 0; } # 쓸 수 있는지는 전경 호출이 알린다(보류 끝 코드 7)
   local why; why="$(agent_unready)"
   if [[ -n "$why" ]]; then
     notify "[판정] $task 검증 보류 ${sha:0:12} — 워커가 Claude Code이고 검증 도구가 claude라 내장 Agent(herdr-verifier)로 검증하는데 쓸 수 없다: ${why}. claude -p로 돌리지 않았다(횟수·오류에 세지 않음, 사용자 결정 2026-11-27). harness sync로 설치하거나 hook을 켠 뒤 다시 보낸다. 풀 수 없으면 herdr-report \"[차단] $task 내장 Agent 검증 불가 …\"로 올린다."
@@ -224,6 +233,7 @@ use_agent() { # 이 조합이면 agent=1. 쓸 수 없으면 -p로 돌아가지 �
   [[ -n "$effort_blank" && "$tool" == claude ]] && effort=medium # 직접 claude로 정하고 effort를 비웠을 때(대체는 이미 medium)
 }
 use_agent
+[[ $mode == probe ]] && { echo other; exit 0; }
 finish() { # 판정 결과 알림과 끝 코드
 case "$result" in
   PASS) notify "[판정] $task PASS ${sha:0:12} $record — herdr-report \"[완료] $task …\"로 보낸다(판정이 자동으로 붙는다)."; exit 0 ;;
@@ -234,6 +244,11 @@ esac
 }
 agent_create() { # [codex 기록]. 요청 파일을 만들고 agent_stage로 넘긴다. 검증 worktree는 SubagentStop hook이 지운다
   local id f
+  if [[ -n "${HERDR_VERIFY_NOTIFY:-}" ]]; then
+    # 뒤에서(codex로 떼어 돈 --bg가 codex 실패로 이 조합에 넘어옴) 돌고 있다: 요청을 만들어 보내지 않는다. 전경에서 다시 부르게 한다
+    notify "[판정] $task 검증 보류 ${sha:0:12} — codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify $task 를 부르고 안내대로 Agent를 부른다.${1:+ codex 기록: $1}"
+    exit 7
+  fi
   id="$(printf 'hv.%s.%s.%s.%s.%s.%s' "$HERDR_ROLE" "$safe" "${sha:0:12}" "$n" "$(date +%s)" "$$" | tr -c 'A-Za-z0-9._-' '_')"
   f="$areq/$id.json"; mkdir -p "$areq"
   printf 'agent:%s\n' "$id" >"$wt/.herdr-owner" # 이 실행이 끝나도 검증 worktree를 지우지 않는다(요청이 끝나면 hook이 지운다)
@@ -251,61 +266,21 @@ json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)' "$f.
     { echo "검증 요청을 만들지 못했다: $f" >&2; exit 2; }
   agent_stage "$id"
 }
-agent_stage() { # 요청 ID. 앞에서 실행했으면 그때 상태로 안내하고 끝 코드 8(끝났으면 그 판정). 뒤에서 돌면 작성 세션에 요청을 보내고 판정을 기다린다.
-  # 상태를 바꾸는 일은 모두 hook(verify-agent.py)이 요청 폴더 잠금 안에서 다시 읽고 한다(상태 표 S-G·S-H·S-I). 여기서 읽는 상태는 안내를 고를 때만 쓴다
-  local id="$1" f="$areq/$1.json" how st deadline held
+agent_stage() { # 요청 ID. 그때 상태 하나로 안내하고 끝낸다(시작 전: 부를 방법·끝 코드 8, 실행 중: --status·끝 코드 8, 끝남: 그 판정).
+  # 상태를 바꾸는 일은 모두 hook(verify-agent.py)이 요청 폴더 잠금 안에서 다시 읽고 한다(상태 표 S-G). 여기서 읽는 상태는 안내를 고를 때만 쓴다
+  local id="$1" f="$areq/$1.json" how st
   how="Agent 도구로 subagent_type \"herdr-verifier\", prompt \"herdr-verify $id\" 한 줄로 부른다(덧붙이지 않는다. hook이 준비된 검증 프롬프트와 모델 $(jq -r .model "$f")·effort $(jq -r .effort "$f")로 바꿔 넣는다)"
-  if [[ -z "${HERDR_VERIFY_NOTIFY:-}${HERDR_VERIFY_AGENT_WAIT:-}" ]]; then
-    st="$(jq -r .status "$f")" # 안내는 이 상태 하나로 고른다
-    case "$st" in
-      pending)
-        echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id"
-        echo "$how. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status $task 로 보거나 herdr-report로 보낸다."
-        exit 8 ;;
-      running) # 이미 부른 요청: 다시 부르라고 안내하지 않는다(hook이 거부한다)
-        echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id 은 이미 돌고 있다. Agent를 다시 부르지 않는다. 끝나면 herdr-verify --status $task 로 판정을 본다."
-        exit 8 ;;
-    esac
-    agent_result "$id" "$st" # 그사이 끝났다: 부르라고 하지 않고 그 결과를 알린다
-  fi
-  release # 기다리는 동안 같은 작업의 herdr-verify가 이 요청을 다시 알릴 수 있게 잠금을 푼다
-  st="$(jq -r .status "$f")" # 보낼지는 이 상태 하나로 고른다
+  st="$(jq -r .status "$f")"
   case "$st" in
-    pending) ;;
-    running) ;;
-    *) agent_result "$id" "$st" ;; # 그사이 끝났다: 부르라고 보내지 않고 그 결과를 알린다
+    pending)
+      echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id"
+      echo "$how. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status $task 로 보거나 herdr-report로 보낸다."
+      exit 8 ;;
+    running) # 이미 부른 요청: 다시 부르라고 안내하지 않는다(hook이 거부한다)
+      echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id 은 이미 돌고 있다. Agent를 다시 부르지 않는다. 끝나면 herdr-verify --status $task 로 판정을 본다."
+      exit 8 ;;
   esac
-  if [[ "$st" == running ]]; then
-    echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id 은 이미 돌고 있다. 판정을 기다린다"
-  elif [[ -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "[판정] $task 검증 요청 ${sha:0:12} — $how. 판정이 기록되면 하네스가 이어서 처리한다(관문이면 PASS일 때 [완료]를 보낸다)." >/dev/null 2>&1; then
-    echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id · 작성 세션에 요청을 보내고 판정을 기다린다"
-  else
-    # 보내지 못했다(주소 없음·hc send 실패). 요청은 닫지 않는다(S-H): 같은 요청을 다른 호출이 보냈거나 앞에서 받아 부를 수 있다.
-    # 시작 전이면 보류(다시 부르면 같은 요청을 안내한다. 부르지 않으면 수명 끝에 줄 없이 닫힌다). 그사이 시작했거나 끝났으면 그 판정을 따른다
-    held="$(python3 "$AGENT_HOOK" hold "$f")"
-    case "$held" in
-      pending)
-        if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
-          notify "[판정] $task 검증 보류 ${sha:0:12} — 내장 Agent 검증 요청을 보낼 작성 세션 주소(HC_TERMINAL_ID)가 없다(횟수·오류에 세지 않음). herdr-session으로 띄운 세션에서 다시 보낸다."
-        else
-          notify "[판정] $task 검증 보류 ${sha:0:12} — 작성 세션($HC_TERMINAL_ID)에 내장 Agent 검증 요청을 보내지 못했다(hc send 실패, 횟수·오류에 세지 않음). herdr-verify $task 를 직접 돌려 안내대로 Agent를 부르거나, 반복되면 [차단]으로 올린다."
-        fi
-        exit 7 ;;
-      running) echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id — 요청을 보내지 못했지만 그사이 시작했다. 판정을 기다린다" ;;
-      *) agent_result "$id" "$held" ;; # 그사이 끝났다(판정·ERROR·바뀜): 그 결과를 알린다
-    esac
-  fi
-  deadline=$(($(jq -r .created "$f") + $(jq -r .max_age "$f")))
-  while :; do
-    st="$(jq -r .status "$f" 2>/dev/null)"
-    case "$st" in done | superseded | expired) break ;; esac
-    if [[ $(date +%s) -ge $deadline ]]; then
-      python3 "$AGENT_HOOK" expire "$f" "실행·대기 상한(${HERDR_VERIFY_TIMEOUT}+${HERDR_VERIFY_WAIT_MAX}초) 안에 판정이 기록되지 않았다" >/dev/null
-      st="$(jq -r .status "$f")"; break
-    fi
-    sleep 1
-  done
-  agent_result "$id" "$st"
+  agent_result "$id" "$st" # 그사이 끝났다: 부르라고 하지 않고 그 결과를 알린다
 }
 agent_result() { # 요청 ID, 끝 상태 → 그 결과를 알리고 끝낸다
   local id="$1" st="$2" f="$areq/$1.json"
@@ -315,7 +290,7 @@ agent_result() { # 요청 ID, 끝 상태 → 그 결과를 알리고 끝낸다
     done) finish ;;
     expired)
       [[ "$result" == ERROR ]] && { why="검증 에이전트를 띄웠지만 판정이 기록되지 않았다"; finish; }
-      notify "[판정] $task 검증 보류 ${sha:0:12} — 요청 $id 이 시작 전에 닫혔다: $(jq -r '.why // "요청 수명이 지났다"' "$f")(횟수·오류에 세지 않음). 다시 보내거나 풀 수 없으면 [차단]으로 올린다."
+      notify "[판정] $task 검증 보류 ${sha:0:12} — 요청 $id 이 시작 전에 닫혔다: $(jq -r '.why // "요청 수명이 지났다"' "$f")(횟수·오류에 세지 않음). herdr-verify $task 를 다시 부른다."
       exit 7 ;;
     *) notify "[판정] $task 검증 보류 ${sha:0:12} — 요청 $id 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)."; exit 7 ;;
   esac
