@@ -1078,6 +1078,42 @@ check "검증 hook에 실행 권한이 없으면 보류(요청을 만들지 않�
 mkdir -p "$V/failhc"; printf '#!/usr/bin/env bash\nexit 1\n' >"$V/failhc/hc"; chmod +x "$V/failhc/hc"; t0=$(date +%s)
 out="$(PATH="$V/failhc:$PATH" HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" V-68 2>&1)"; rc=$?; el=$(($(date +%s) - t0))
 check "작성 세션에 요청을 보내지 못하면 상한까지 기다리지 않고 곧바로 보류" "[ $rc -eq 7 ] && [ $el -lt 20 ] && printf '%s' \"\$out\" | grep -q '보내지 못했다' && ! awk -F'\t' '\$4==\"V-68\"' '$D/verdicts.tsv' | grep -q ."
+# 다시 알릴 때: 돌고 있는 요청은 다시 보내지 않고 기다리며, 보내기에 실패해도 앞서 만든 요청을 닫지 않는다
+echo ag10 >ag10.txt; vcommit ag10; id70="$("$VF" --criteria "$V/crit.txt" V-70 2>&1 | req_id)"; rq70="$D/agent-verify/$id70.json"
+pre_json "herdr-verify $id70" herdr-verifier toolu_70 >/dev/null; echo 진행 >"$(jq -r .wt "$rq70")/progress.txt"
+( PATH="$V/failhc:$PATH" HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" V-70 >"$V/v70.out" 2>&1; echo $? >"$V/v70.rc" ) &
+sleep 3
+check "돌고 있는 요청을 다시 부르면(관문) 요청을 다시 보내지 않고 기다림(보내기 실패여도 요청·진행 파일 그대로)" "[ ! -e '$V/v70.rc' ] && [ \"\$(jq -r .status '$rq70')\" = running ] && [ -e \"\$(jq -r .wt '$rq70')/progress.txt\" ]"
+fake_agent "$id70" toolu_70 $'지적 있음\n판정: ISSUES'; wait_for . "$V/v70.rc"
+check "그 요청의 판정이 기록되면 기다리던 실행이 그 판정으로 끝남" "[ \"\$(cat '$V/v70.rc')\" = 1 ] && [ \"\$('$VF' --status V-70 | cut -d' ' -f1)\" = ISSUES ]"
+echo ag11 >ag11.txt; vcommit ag11; id71="$("$VF" --criteria "$V/crit.txt" V-71 2>&1 | req_id)"; rq71="$D/agent-verify/$id71.json"
+out="$(PATH="$V/failhc:$PATH" HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" V-71 2>&1)"; rc=$?
+check "앞서 만든 요청을 다시 알리다 보내기에 실패하면 보류하되 요청은 닫지 않음" "[ $rc -eq 7 ] && [ \"\$(jq -r .status '$rq71')\" = pending ] && [ -d \"\$(jq -r .wt '$rq71')\" ] && ! awk -F'\t' '\$4==\"V-71\"' '$D/verdicts.tsv' | grep -q ."
+echo ag11b >ag11b.txt; vcommit ag11b; id74="$("$VF" --criteria "$V/crit.txt" V-74 2>&1 | req_id)"; rq74="$D/agent-verify/$id74.json"
+jq '.created = 1' "$rq74" >"$rq74.t" && mv "$rq74.t" "$rq74"; out="$("$P/.agents/bin/herdr-clean" 2>&1)"
+check "수명이 지난(부르지 않은) 요청의 검증 worktree는 herdr-clean이 거둠" "[ \"\$(jq -r .status '$rq74')\" = pending ] && [ ! -d \"\$(jq -r .wt '$rq74')\" ] && ! printf '%s' \"\$out\" | grep -q '쓰는 중이라 둔다(내장 Agent 검증 요청): verify/demo/worker-13-V-74'"
+# codex 실패 뒤 내장 Agent로 넘어간 첫 요청: 메모를 빼고 위치·시간 안내를 내장 Agent용으로 다시 만든다
+set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/' "$P/.agents/harness.env"
+echo ag12 >ag12.txt; vcommit ag12; out="$(PATH="$V/failbin:$PATH" "$VF" --focus '작성자 메모: 안전하다' --criteria "$V/crit.txt" V-72 2>&1)"; rc=$?; id72="$(printf '%s' "$out" | req_id)"
+set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
+check "codex 실패 뒤 넘어간 첫 내장 Agent 요청에도 메모가 없고, 위치·시간 안내는 내장 Agent용" "[ $rc -eq 8 ] && ! jq -r .prompt '$D/agent-verify/$id72.json' | grep -q '작성자 메모' && jq -r .prompt '$D/agent-verify/$id72.json' | grep -q '서브에이전트(herdr-verifier)로 돈다' && jq -r .prompt '$D/agent-verify/$id72.json' | grep -q '만든 때부터 판정까지 합쳐'"
+# 요청 수명을 넘겨 끝난 에이전트의 판정은 채택하지 않는다(ERROR)
+echo ag13 >ag13.txt; vcommit ag13; id73="$("$VF" --criteria "$V/crit.txt" V-73 2>&1 | req_id)"; rq73="$D/agent-verify/$id73.json"
+pre_json "herdr-verify $id73" herdr-verifier toolu_73 >/dev/null; jq '.created = 1' "$rq73" >"$rq73.t" && mv "$rq73.t" "$rq73"
+fake_agent "$id73" toolu_73 '판정: PASS'
+check "요청 수명을 넘겨 끝난 판정은 채택하지 않고 ERROR" "awk -F'\t' '\$4==\"V-73\" && \$8==\"ERROR\"' '$D/verdicts.tsv' | grep -q . && [ \"\$('$VF' --status V-73)\" = NONE ] && grep -q '요청 수명' \"\$(jq -r .record '$rq73')\""
+# 앞 판(1c0edb6)의 증거 형식으로 남은 판정도 조회된다(작업·패치는 요청 원본과 대조)
+r60="$(jq -r .record "$rq")"; cp "$r60" "$r60.json-bak"
+python3 - "$r60" <<'PY'
+import json, sys
+p = sys.argv[1]; lines = open(p, encoding="utf-8").read().splitlines()
+ev = json.loads(lines[-1].split(" ", 1)[1])
+lines[-1] = (f"herdr-agent-evidence: request={ev['request']} agent={ev['agent']} tool_use_id={ev['tool_use_id']} result={ev['result']} "
+             f"prompt_sha256={ev['prompt_sha256']} transcript={ev['transcript']}")
+open(p, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+PY
+check "앞 판의 증거 형식(공백 든 경로 포함)도 조회되고, 다른 작업으로는 맞지 않음" "grep -q '^herdr-agent-evidence: request=' '$r60' && '$VF' --status --sha '$ag1' V-60 | grep -q '^PASS ' && ! python3 '$AH' check '$r60' PASS V-69 \"\$(jq -r .patch '$rq')\""
+mv "$r60.json-bak" "$r60"
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"; export HERDR_TOOL=codex
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
 cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME CODEX_HOME HERDR_TOOL

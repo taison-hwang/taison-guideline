@@ -249,10 +249,10 @@ p = sys.argv[1]; d = json.load(open(p, encoding="utf-8"))
 d["prompt_sha256"] = hashlib.sha256(d["prompt"].strip().encode("utf-8")).hexdigest()
 json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)' "$f.tmp" && mv "$f.tmp" "$f" ||
     { echo "검증 요청을 만들지 못했다: $f" >&2; exit 2; }
-  agent_stage "$id"
+  agent_stage "$id" new
 }
-agent_stage() { # 요청 ID. 앞에서 실행했으면 부를 방법을 찍고 끝 코드 8. 뒤에서 돌면 작성 세션에 요청을 보내고 판정을 기다린다
-  local id="$1" f="$areq/$1.json" how st deadline
+agent_stage() { # 요청 ID [new]. 앞에서 실행했으면 부를 방법을 찍고 끝 코드 8. 뒤에서 돌면 작성 세션에 요청을 보내고 판정을 기다린다
+  local id="$1" fresh="${2:-}" f="$areq/$1.json" how st deadline
   how="Agent 도구로 subagent_type \"herdr-verifier\", prompt \"herdr-verify $id\" 한 줄로 부른다(덧붙이지 않는다. hook이 준비된 검증 프롬프트와 모델 $(jq -r .model "$f")·effort $(jq -r .effort "$f")로 바꿔 넣는다)"
   if [[ -z "${HERDR_VERIFY_NOTIFY:-}${HERDR_VERIFY_AGENT_WAIT:-}" ]]; then
     echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id"
@@ -260,17 +260,20 @@ agent_stage() { # 요청 ID. 앞에서 실행했으면 부를 방법을 찍고 �
     exit 8
   fi
   release # 기다리는 동안 같은 작업의 herdr-verify가 이 요청을 다시 알릴 수 있게 잠금을 푼다
-  if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
-    python3 "$AGENT_HOOK" expire "$f" "작성 세션 주소(HC_TERMINAL_ID)가 없다" >/dev/null
+  if [[ "$(jq -r .status "$f")" == running ]]; then
+    echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id 은 이미 돌고 있다. 판정을 기다린다"
+  elif [[ -z "${HC_TERMINAL_ID:-}" ]]; then
+    [[ -n "$fresh" ]] && python3 "$AGENT_HOOK" expire "$f" "작성 세션 주소(HC_TERMINAL_ID)가 없다" >/dev/null
     notify "[판정] $task 검증 보류 ${sha:0:12} — 내장 Agent 검증 요청을 보낼 작성 세션 주소(HC_TERMINAL_ID)가 없다(횟수·오류에 세지 않음). herdr-session으로 띄운 세션에서 다시 보낸다."
     exit 7
-  fi
-  if ! hc send "$HC_TERMINAL_ID" "[판정] $task 검증 요청 ${sha:0:12} — $how. 판정이 기록되면 하네스가 이어서 처리한다(관문이면 PASS일 때 [완료]를 보낸다)." >/dev/null 2>&1; then
-    python3 "$AGENT_HOOK" expire "$f" "작성 세션에 검증 요청을 보내지 못했다(hc send 실패)" >/dev/null
+  elif ! hc send "$HC_TERMINAL_ID" "[판정] $task 검증 요청 ${sha:0:12} — $how. 판정이 기록되면 하네스가 이어서 처리한다(관문이면 PASS일 때 [완료]를 보낸다)." >/dev/null 2>&1; then
+    # 이 실행이 만든 요청만 닫는다(시작 전이라 ERROR 없음). 앞서 만든 요청은 그대로 두어 안내받은 대로 부를 수 있게 한다
+    [[ -n "$fresh" ]] && python3 "$AGENT_HOOK" expire "$f" "작성 세션에 검증 요청을 보내지 못했다(hc send 실패)" >/dev/null
     notify "[판정] $task 검증 보류 ${sha:0:12} — 작성 세션($HC_TERMINAL_ID)에 내장 Agent 검증 요청을 보내지 못했다(hc send 실패, 횟수·오류에 세지 않음). herdr-verify $task 를 직접 돌려 안내대로 Agent를 부르거나, 반복되면 [차단]으로 올린다."
     exit 7
+  else
+    echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id · 작성 세션에 요청을 보내고 판정을 기다린다"
   fi
-  echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id · 작성 세션에 요청을 보내고 판정을 기다린다"
   deadline=$(($(jq -r .created "$f") + $(jq -r .max_age "$f")))
   while :; do
     st="$(jq -r .status "$f" 2>/dev/null)"
@@ -355,7 +358,13 @@ utf8_clean() { # 잘못된 UTF-8 바이트를 버린다
   if command -v iconv >/dev/null; then iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; else python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "ignore"))'; fi
 }
 
-prompt="$(
+make_prompt() { # 지금 $agent 기준의 검증 프롬프트(내장 Agent로 바뀌면 다시 만든다: 시간 안내, 위치 안내, 메모)
+  local limit
+  if [[ -n "$agent" ]]; then
+    limit="이 검증 요청은 만든 때부터 판정까지 합쳐 $((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))초 안에 끝나야 한다(대기열 대기 포함. 넘기면 판정을 채택하지 않는다)."
+  else
+    limit="대기열에서 기다린 시간은 이 검증의 실행 시간 제한(${HERDR_VERIFY_TIMEOUT}초)에 세지 않는다(대기 상한 ${HERDR_VERIFY_WAIT_MAX}초)."
+  fi
   cat <<EOF
 너는 독립 검증자다. 다른 세션이 만든 변경을 검증하고 판정만 한다. 제품 코드를 고치거나 커밋하지 않는다.
 
@@ -364,7 +373,7 @@ prompt="$(
 - 커밋 메시지, 주석, 문서의 설명은 근거가 아니다. 아래 [배정]의 수용 기준마다 실제로 실행하거나 코드를 읽어 확인한다.
 - 사용자가 쓰는 경로를 실행한다. 테스트 통과만으로 기능이 동작한다고 판정하지 않는다.
 - [배정]에 "독립 검증" 항목이 있으면 그 항목을 적힌 순서(위험이 큰 것부터)대로 본다. 수용 기준 전체를 다시 하지 않는다.
-- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 $BIN/herdr-queue run --role ${HERDR_ROLE}-verify -- <명령> 으로 돌린다. 대기열에서 기다린 시간은 이 검증의 실행 시간 제한(${HERDR_VERIFY_TIMEOUT}초)에 세지 않는다(대기 상한 ${HERDR_VERIFY_WAIT_MAX}초). 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
+- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 $BIN/herdr-queue run --role ${HERDR_ROLE}-verify -- <명령> 으로 돌린다. ${limit} 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
 - 차단 기준: 재현 명령과 출력으로 증명한 것만 막는다. 사용자가 겪을 버그, 실패한 검사, 이번 변경으로 틀려진 문서가 해당한다. 이미 있던 문제, 스타일, 가능성만 있는 위험은 막지 않고 후속 제안으로 적는다. 찾은 문제를 사소하다고 넘기지 말고 이 기준으로 나눈다.
 - 기록: ${out_file} 에 쓴다. 첫 줄은 정확히 "판정: PASS", "판정: ISSUES", "판정: BLOCKED" 중 하나다. 이어서 항목별 결과, 실행한 명령과 출력, 차단 결함(재현 명령과 출력), 후속 제안을 적는다. BLOCKED는 실행할 수 없었던 이유를 적는다.
 - 끝나면 마지막 메시지에 판정 줄을 한 번 더 쓴다.
@@ -387,8 +396,8 @@ EOF
   echo
   echo "--- [배정] 원문"
   printf '%s\n' "$spec"
-)"
-prompt="$(printf '%s' "$prompt" | utf8_clean)"
+}
+prompt="$(make_prompt | utf8_clean)"
 
 # 검증 세션이 이 세션의 hook(보고 강제, 받은 지시 기록)을 타지 않게 역할을 지운다. 바깥 Claude 세션의 표지도 지운다
 UNSETS=(-u HERDR_ROLE -u HC_TERMINAL_ID -u HERDR_VERIFY_NOTIFY)
@@ -524,7 +533,10 @@ if [[ "$result" == ERROR && "$tool" == codex && "$rc" != 124 ]]; then
     failed="$(cat "$record")"
     git -C "$wt" reset -q --hard "$sha" 2>/dev/null; git -C "$wt" clean -qfdx 2>/dev/null
     use_agent # 워커가 Claude Code면 내장 Agent로(쓸 수 없으면 보류)
-    if [[ -n "$agent" ]]; then printf '%s\n' "$failed" >"${record%.md}-codex.md"; agent_create "${record%.md}-codex.md"; exit 2; fi
+    if [[ -n "$agent" ]]; then
+      prompt="$(make_prompt | utf8_clean)" # 내장 Agent용으로 다시 만든다(첫 검증이면 메모를 빼고, 위치·시간 안내를 바꾼다)
+      printf '%s\n' "$failed" >"${record%.md}-codex.md"; agent_create "${record%.md}-codex.md"; exit 2
+    fi
     run_agent
     { cat "$record"; echo; echo "--- 앞서 codex가 판정 없이 끝나 ${tool}로 다시 돌렸다. codex 기록:"; printf '%s\n' "$failed"; } >"$record.tmp" && mv "$record.tmp" "$record"
   elif [[ -n "$fallback_unusable" ]]; then

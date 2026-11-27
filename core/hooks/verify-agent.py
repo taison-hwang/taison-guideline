@@ -226,6 +226,9 @@ def stop(d):
         result, why = None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
     elif not result:
         why = "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
+    elif time.time() > req.get("created", 0) + req.get("max_age", 0):
+        result, why = None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX)을 "
+                             "넘겨 끝나 판정을 채택하지 않았다.")
     model = model or meta.get("model") or req["model"]
     effort = meta.get("effort") or req["effort"]
     secs = time.time() - req.get("started", time.time())
@@ -267,10 +270,15 @@ def check(record, result, task, patch):
         return 1
     if not lines:
         return 1
+    raw = lines[-1][len(EVIDENCE):].strip()
     try:
-        ev = json.loads(lines[-1][len(EVIDENCE):])
-    except ValueError:
-        return 1
+        ev = json.loads(raw)
+    except ValueError:  # 앞 판(1c0edb6)의 "키=값 … transcript=<경로>" 형식. 경로에 공백이 있을 수 있어 transcript는 줄 끝까지
+        head, _, tr = raw.partition(" transcript=")
+        ev = dict(kv.split("=", 1) for kv in head.split() if "=" in kv)
+        ev["transcript"] = tr
+        ev.setdefault("task", task)  # 앞 판에는 작업·패치가 없다. 아래에서 요청 원본과 대조한다
+        ev.setdefault("patch", patch)
     if not isinstance(ev, dict):
         return 1
     rid = str(ev.get("request", ""))
