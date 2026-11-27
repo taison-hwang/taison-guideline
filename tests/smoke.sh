@@ -1619,8 +1619,9 @@ vreset; open_views 1; addview "$(vpane w-1)" right w-2; addview "$(vpane w-2)" d
 r2="$(rect "$(vpane w-2)")$(rect "$(vpane w-3)")"; : >"$HLOG"; alln 4 2>/dev/null; rc=$?
 check "[6] 왼쪽 열 표지 보기 + 오른쪽 위아래 표지 없는 보기에서 3→4는 왼쪽만 한 번 나눠 2x2, 오른쪽 둘의 자리·크기 그대로" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2' ] && [ \"\$(rect \"\$(vpane w-2)\")\$(rect \"\$(vpane w-3)\")\" = '$r2' ] && [ \"\$(grep -c '^pane split' '$HLOG')\" = 1 ] && grep -q \"^pane split \$(vpane w-1) --direction down\" '$HLOG' && ! grep -q '^kill' '$HLOG'"
 # 3-3) 3-2에서 두 열 사이에 일반 셸이 끼면 왼쪽을 나눠도 칸이 떨어지므로 나누지 않고 알림(검증 3회째 지적)
-vreset; open_views 1; fh pane split "$(vpane w-1)" --direction right >/dev/null; sh1="$(fh pane list | jq -r '[.result.panes[] | select(.tab_id == "w1:t1" and (.label // "") == "" and .pane_id != "w1:p1")][0].pane_id')"
-addview "$sh1" right w-2; addview "$(vpane w-2)" down w-3; unmark w-2; unmark w-3; : >"$HLOG"; b4="$(whole)"; alln 4 >"$WORK/view.out" 2>&1; rc=$?
+vreset; open_views 1; fh pane split "$(vpane w-1)" --direction right --ratio 0.3333 >/dev/null; sh1="$(fh pane list | jq -r '[.result.panes[] | select(.tab_id == "w1:t1" and (.label // "") == "" and .pane_id != "w1:p1")][0].pane_id')"
+addview "$sh1" right w-2; addview "$(vpane w-2)" down w-3; unmark w-2; unmark w-3; : >"$HLOG"; b4="$(whole)"
+fh pane layout --pane w1:p1 | jq -c '[.result.layout.panes[] | [.pane_id, .rect.x, .rect.width]]' >"$WORK/gap.layout"; alln 4 >"$WORK/view.out" 2>&1; rc=$?
 check "[6·7] 두 보기 열 사이에 일반 셸이 끼면 3→4에서 나누지 않고 어느 패널도 바꾸지 않고 알림" "skipped $rc '$b4'"
 # 4) 표지 없는 보기 하나뿐일 때 1→2는 그 패널을 나눠야 하므로 열지 않는다(기준·그 패널 그대로)
 vreset; open_views 1; unmark w-1; : >"$HLOG"; b4="$(whole)"; alln 2 >"$WORK/view.out" 2>&1; rc=$?
