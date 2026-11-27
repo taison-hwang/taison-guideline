@@ -986,7 +986,8 @@ fake_agent() { # 요청 ID, tool_use_id, 마지막 메시지[, 받은 프롬프�
   jq -nc --arg t "$3" '{type:"assistant",message:{model:"claude-fable-5-2",content:[{type:"text",text:$t}]}}' >>"$sd/agent-a1.jsonl"
   jq -nc --arg tu "$2" --arg e "$(jq -r .effort "$f")" '{agentType:"herdr-verifier",toolUseId:$tu,model:"fable",effort:$e}' >"$sd/agent-a1.meta.json"
   jq -nc --arg a "$sd/agent-a1.jsonl" --arg l "$3" \
-    '{hook_event_name:"SubagentStop",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,last_assistant_message:$l}' | python3 "$AH" stop
+    '{hook_event_name:"SubagentStop",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,last_assistant_message:$l}' >"$sd/stop.json"
+  if [ -n "${FAKE_AGENT_SAVE:-}" ]; then cp "$sd/stop.json" "$FAKE_AGENT_SAVE"; else python3 "$AH" stop <"$sd/stop.json"; fi
 }
 cd "$V/v1"; echo ag1 >ag1.txt; vcommit ag1; ag1="$(git rev-parse HEAD)"; n0="$(wc -l <"$V/agent.log")"
 out="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; rc=$?; id="$(printf '%s' "$out" | req_id)"; rq="$D/agent-verify/$id.json"
@@ -1154,10 +1155,10 @@ echo s4 >s4.txt; vcommit s4; i4="$("$VF" --criteria "$V/crit.txt" S-04 2>&1 | re
 echo s4b >s4.txt; vcommit s4b; out="$("$VF" --criteria "$V/crit.txt" S-04 2>&1)"; rc=$?; i4b="$(printf '%s' "$out" | req_id)"
 check "[S-F] 다른 패치로 다시 부르면 시작 전 요청은 줄 없이 superseded, 새 요청을 만듦" "[ $rc -eq 8 ] && [ \"\$(jq -r .status '$q4')\" = superseded ] && [ -z \"\$(rows S-04)\" ] && [ '$i4b' != '$i4' ] && [ \"\$(pre_json 'herdr-verify $i4' herdr-verifier toolu_s4 | dec)\" = deny ]"
 q4b="$D/agent-verify/$i4b.json"; pre_json "herdr-verify $i4b" herdr-verifier toolu_s4b >/dev/null; echo 진행 >"$(jq -r .wt "$q4b")/progress.txt"
-echo s4c >s4.txt; vcommit s4c; out="$("$VF" --criteria "$V/crit.txt" S-04 2>&1)"; rc=$?
+echo s4c >s4.txt; vcommit s4c; out="$("$VF" --criteria "$V/crit.txt" S-04 2>&1)"; rc=$?; out_busy="$out"
 check "[S-F] 다른 패치가 실행 중이면 닫지 않고 보류(rc 7, 새 요청·줄 없음, 진행 파일 그대로)" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '돌고 있어' && [ \"\$(jq -r .status '$q4b')\" = running ] && [ -e \"\$(jq -r .wt '$q4b')/progress.txt\" ] && [ -z \"\$(rows S-04)\" ] && [ \"\$(grep -l '\"task\": \"S-04\"' '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = 2 ]"
 fake_agent "$i4b" toolu_s4b $'지적\n판정: ISSUES'
-check "[S-F] 그 에이전트가 끝나면 그 패치의 판정이 남음" "[ \"\$(rows S-04)\" = 'ISSUES ' ]"
+check "[S-F] 그 에이전트가 끝나면 그 패치의 판정이 남고, 보류 안내의 명령으로 그 판정을 봄" "[ \"\$(rows S-04)\" = 'ISSUES ' ] && c=\"\$(printf '%s' \"\$out_busy\" | grep -oE 'herdr-verify --status --sha [0-9a-f]+ S-04')\" && [ \"\$(\$c | cut -d' ' -f1)\" = ISSUES ]"
 # S-H: 작성 세션 주소가 없으면 이 실행이 만든 요청을 줄 없이 닫음
 echo s5 >s5.txt; vcommit s5; out="$(env -u HC_TERMINAL_ID HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-05 2>&1)"; rc=$?
 check "[S-H] 작성 세션 주소가 없으면 보류(rc 7)하고 만든 요청을 줄 없이 닫음" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q 'HC_TERMINAL_ID' && [ -z \"\$(rows S-05)\" ] && [ \"\$(jq -r .status \"\$(grep -l '\"task\": \"S-05\"' '$D'/agent-verify/*.json)\")\" = expired ]"
@@ -1173,9 +1174,10 @@ check "[S-I] 실행 중 요청이 수명 끝까지 판정이 없으면 ERROR 한
 echo s8 >s8.txt; vcommit s8; i8="$("$VF" --criteria "$V/crit.txt" S-08 2>&1 | req_id)"; q8="$D/agent-verify/$i8.json"
 pre_json "herdr-verify $i8" herdr-verifier toolu_s8 >/dev/null; "$P/.agents/bin/herdr-clean" >/dev/null 2>&1
 check "[S-J] 수명 안의 실행 중 요청은 herdr-clean이 두고" "[ \"\$(jq -r .status '$q8')\" = running ] && [ -d \"\$(jq -r .wt '$q8')\" ]"
+dd if=/dev/zero of="$(jq -r .wt "$q8")/big.bin" bs=1048576 count=2 2>/dev/null
 life "$q8" -5; "$P/.agents/bin/herdr-clean" --dry-run >/dev/null 2>&1; s8a="$(jq -r .status "$q8")"
-"$P/.agents/bin/herdr-clean" >/dev/null 2>&1
-check "[S-J] --dry-run은 바꾸지 않고, 수명이 지난 실행 중 요청은 ERROR 한 줄로 닫고 거둠" "[ '$s8a' = running ] && [ \"\$(jq -r .status '$q8')\" = expired ] && [ ! -d \"\$(jq -r .wt '$q8')\" ] && [ \"\$(rows S-08)\" = 'ERROR ' ]"
+o8="$("$P/.agents/bin/herdr-clean" 2>&1)"
+check "[S-J] --dry-run은 바꾸지 않고, 수명이 지난 실행 중 요청은 ERROR 한 줄로 닫고 거두며 거둔 크기를 보고" "printf '%s' \"\$o8\" | grep -q 'worker-13-S-08 (2MB)' && [ '$s8a' = running ] && [ \"\$(jq -r .status '$q8')\" = expired ] && [ ! -d \"\$(jq -r .wt '$q8')\" ] && [ \"\$(rows S-08)\" = 'ERROR ' ]"
 # 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
 echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
 python3 -c 'import fcntl, sys, time, json
@@ -1183,6 +1185,49 @@ f = open(sys.argv[1] + "/.lock", "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.a
 d = json.load(open(sys.argv[2])); d["status"] = "superseded"; json.dump(d, open(sys.argv[2], "w"))' "$D/agent-verify" "$q9" "$V/held" &
 wait_for . "$V/held"; o9="$(pre_json "herdr-verify $i9" herdr-verifier toolu_s9)"; wait
 check "[잠금] 잠금을 쥔 쪽이 바꾼 상태(superseded)를 보고 시작을 거부(잠금 전에 본 pending으로 시작하지 않음)" "printf '%s' '$o9' | grep -q '끝난 검증 요청' && [ \"\$(jq -r .status '$q9')\" = superseded ]"
+# 겹치는 순서: jq 대역이 요청 파일의 지정한 값을 읽은 직후(그 값을 돌려주기 전) 한 번 다른 호출을 끼워 넣는다
+realjq="$(command -v jq)"; mkdir -p "$V/racejq"
+cat >"$V/racejq/jq" <<RJ
+#!/usr/bin/env bash
+out="\$("$realjq" "\$@")"; rc=\$?
+if [ ! -e "\$RACE_MARK" ] && [ "\${2:-}" = "\$RACE_ON" ] && case "\${3:-}" in *agent-verify/*.json) true ;; *) false ;; esac && { [ -z "\${RACE_WHEN:-}" ] || [ "\$out" = "\$RACE_WHEN" ]; }; then
+  touch "\$RACE_MARK"; bash "\$RACE_DO" "\$3"
+fi
+printf '%s\n' "\$out"; exit \$rc
+RJ
+chmod +x "$V/racejq/jq"
+cat >"$V/race-start.sh" <<RS
+id="\$(basename "\$1" .json)"
+jq -nc --arg p "herdr-verify \$id" '{tool_name:"Agent",tool_use_id:"toolu_r10",session_id:"s",transcript_path:"/x",tool_input:{prompt:\$p,subagent_type:"herdr-verifier"}}' | python3 "$AH" pre >/dev/null
+echo 진행 >"\$("$realjq" -r .wt "\$1")/progress.txt"; echo "\$id" >"$V/r10.id"
+RS
+# S-H 주소 없음: 상태(pending)를 읽은 직후 같은 요청이 시작되면 닫지 않고 그 판정을 기다린다
+echo s10 >s10.txt; vcommit s10; rm -f "$V/r10.mark" "$V/r10.rc" "$V/r10.id"
+( PATH="$V/racejq:$PATH" RACE_ON=.status RACE_WHEN=pending RACE_DO="$V/race-start.sh" RACE_MARK="$V/r10.mark" HERDR_VERIFY_AGENT_WAIT=1 \
+    env -u HC_TERMINAL_ID "$VF" --criteria "$V/crit.txt" S-10 >"$V/r10.out" 2>&1; echo $? >"$V/r10.rc" ) &
+wait_for . "$V/r10.id"; i10="$(cat "$V/r10.id")"; q10="$D/agent-verify/$i10.json"; sleep 2
+check "[S-H] 주소가 없어도 상태를 본 직후 시작한 요청은 닫지 않고 기다림(진행 파일 그대로, 줄 없음)" "[ ! -e '$V/r10.rc' ] && [ \"\$(jq -r .status '$q10')\" = running ] && [ -e \"\$(jq -r .wt '$q10')/progress.txt\" ] && [ -z \"\$(rows S-10)\" ]"
+fake_agent "$i10" toolu_r10 $'지적\n판정: ISSUES'; wait_for . "$V/r10.rc"
+check "[S-H] 그 판정(ISSUES 한 줄)으로 끝남" "[ \"\$(cat '$V/r10.rc')\" = 1 ] && [ \"\$(rows S-10)\" = 'ISSUES ' ]"
+# S-G 앞에서 다시 부르는 사이 판정이 기록되면, 끝난 Agent를 부르라고 하지 않고 그 판정을 알린다
+echo s11 >s11.txt; vcommit s11; i11="$("$VF" --criteria "$V/crit.txt" S-11 2>&1 | req_id)"; pre_json "herdr-verify $i11" herdr-verifier toolu_s11 >/dev/null
+FAKE_AGENT_SAVE="$V/stop11.json" fake_agent "$i11" toolu_s11 $'지적\n판정: ISSUES'
+printf 'python3 "%s" stop <"%s"\n' "$AH" "$V/stop11.json" >"$V/race-stop.sh"; rm -f "$V/r11.mark"
+out="$(PATH="$V/racejq:$PATH" RACE_ON=.model RACE_DO="$V/race-stop.sh" RACE_MARK="$V/r11.mark" "$VF" --criteria "$V/crit.txt" S-11 2>&1)"; rc=$?
+check "[S-G] 다시 부르는 사이 끝났으면 부르라고 하지 않고 그 판정(ISSUES)을 알림" "[ -e '$V/r11.mark' ] && [ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q '\[판정\] S-11 ISSUES' && ! printf '%s' \"\$out\" | grep -q 'subagent_type' && [ \"\$(rows S-11)\" = 'ISSUES ' ]"
+# S-H 앞서 만든 요청을 다시 보내다 실패하는 사이 시작되면, 보류하지 않고 그 판정을 기다린다
+mkdir -p "$V/racehc2"; cat >"$V/racehc2/hc" <<RACE
+#!/usr/bin/env bash
+id="\$(printf '%s' "\$*" | grep -oE 'herdr-verify hv\.[A-Za-z0-9._-]+' | head -n 1 | cut -d' ' -f2)"
+jq -nc --arg p "herdr-verify \$id" '{tool_name:"Agent",tool_use_id:"toolu_s12",session_id:"s",transcript_path:"/x",tool_input:{prompt:\$p,subagent_type:"herdr-verifier"}}' | python3 "$AH" pre >/dev/null
+echo "\$id" >"$V/r12.id"; exit 1
+RACE
+chmod +x "$V/racehc2/hc"; echo s12 >s12.txt; vcommit s12; i12="$("$VF" --criteria "$V/crit.txt" S-12 2>&1 | req_id)"; rm -f "$V/r12.id" "$V/r12.rc"
+( PATH="$V/racehc2:$PATH" HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-12 >"$V/r12.out" 2>&1; echo $? >"$V/r12.rc" ) &
+wait_for . "$V/r12.id"; sleep 2
+check "[S-H] 앞서 만든 요청을 다시 보내다 실패해도 그사이 시작했으면 보류하지 않고 기다림" "[ ! -e '$V/r12.rc' ] && [ \"\$(jq -r .status '$D/agent-verify/$i12.json')\" = running ]"
+fake_agent "$i12" toolu_s12 $'지적\n판정: ISSUES'; wait_for . "$V/r12.rc"
+check "[S-H] 그 판정(ISSUES)을 알리며 끝남" "[ \"\$(cat '$V/r12.rc')\" = 1 ] && grep -q '\[판정\] S-12 ISSUES' '$V/r12.out' && [ \"\$(rows S-12)\" = 'ISSUES ' ]"
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"; export HERDR_TOOL=codex
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
 cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME CODEX_HOME HERDR_TOOL
