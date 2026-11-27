@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""워커가 Claude Code이고 검증 도구도 claude일 때, 독립 검증을 Claude Code 내장 Agent(herdr-verifier)로 돌린다.
+
+herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들고 워커에 부를 방법을 알린다.
+워커는 Agent 도구를 subagent_type "herdr-verifier", prompt "herdr-verify <요청 ID>" 한 줄로 부른다.
+
+  pre   PreToolUse hook(Claude: Agent·Edit·Write·MultiEdit·NotebookEdit·Bash).
+        Agent: 요청 ID를 확인하고 prompt·model·effort를 요청에 준비된 값으로 바꿔 넣는다(updatedInput).
+        prompt가 그 한 줄이 아니거나(덧붙임), 모르는·이미 시작한·만료된 요청이거나, 서브에이전트 안에서 부르면 거부한다.
+        주 세션(agent_id 없음)이 판정 기록·verdicts.tsv·요청·검증 worktree·서브에이전트 기록을 직접 쓰는 것을 막는다.
+  stop  SubagentStop hook. herdr-verifier가 끝나면 마지막 메시지에서 판정 줄을 찾아 기록 파일과 verdicts.tsv 줄
+        (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 판정 줄이 없거나 받은 프롬프트가 준비된 것과 다르면 ERROR.
+  check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
+  pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
+        같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다.
+  reclaim <요청 파일> [dry]   herdr-clean: 검증 worktree를 지워도 되면 FREE, 쓰는 중이면 KEEP.
+
+요청 상태 표 — 상태와 그것을 바꾸는 사건은 여기 한 곳에 적는다(README·정책 문서는 이 표를 가리킨다).
+검증은 작성 세션이 전경에서 herdr-verify를 부르는 것으로만 시작한다(--bg도 같다). 스크립트는 세션에 검증 요청을 보내지 않고,
+요청의 시작·종료를 기다리며 뒤에 남지 않는다(그래서 보내기·재알림·뒤에서 기다리기에 딸린 사건이 없다).
+상태: pending(만들고 부르기 전) · running(검증 에이전트 시작) · done · expired · superseded. 뒤의 셋은 끝 상태로 다시 바뀌지 않는다.
+수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX). 수명은 사용 기한이다: 지나도 저절로 바뀌지 않고,
+그 요청을 다음에 다루는 사건(S-B·S-D·S-E·S-J)이 닫는다. "닫기"는 pending이면 줄 없이 expired, running이면 ERROR 기록·
+verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 지운다(.herdr-owner가 그 요청일 때만).
+모든 사건은 요청 폴더의 잠금(agent-verify/.lock, flock) 안에서 상태를 다시 읽고 판단해 바꾼다. 잠금을 풀고 나서 앞서 본 상태로
+닫거나 지우지 않는다. 시험 이름(tests/smoke.sh)의 [S-x]가 칸이다.
+
+  사건(누가)                                   pending                          running                          끝 상태
+  S-A herdr-verify 새 요청(작업 잠금 안,         -                                -                                (없음→pending)
+      그 작업의 열린 요청이 없을 때)
+  S-B 맞는 Agent 호출(pre)                      수명 안: running, 바꿔 넣기       거부(이미 시작: 기다린다)          거부
+                                               수명 밖: 닫기, 거부(다시 실행)
+  S-C 다른 프롬프트·모르는 ID·서브에이전트 안(pre)  거부, 그대로                      거부, 그대로                      거부
+  S-D 에이전트 종료(stop, tool_use_id 일치)      -                                done: 판정 줄(수명 밖·판정 줄 없음·  무시
+                                                                                 프롬프트 다름은 ERROR 줄)
+  S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G             (새로 만든다: S-A)
+      (pending)                                수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
+  S-F herdr-verify 호출·패치나 [배정] 원문이       superseded(줄 없음) → S-A         그대로, 보류 rc 7(줄 없음.          (S-A)
+      바뀜(pending)                                                              그 판정은 --status --sha <앞 SHA>)
+  S-G herdr-verify 안내(바꾸지 않음, --bg 같음)    Agent 부를 방법, rc 8             --status 안내, rc 8               그 판정을 알림(부르라고 않음)
+  S-K herdr-verify --status(읽기만)             NONE                             NONE                             done의 판정(증거가 맞을 때만)
+  S-J herdr-clean(reclaim)                     수명 안: KEEP. 밖: 닫기, FREE      수명 안: KEEP. 밖: 닫기, FREE     FREE
+      (--dry-run이면 바꾸지 않고 수명 밖은 FREE)
+
+불변식: 시작한 요청은 그 에이전트의 종료(S-D)나 수명 상한(S-E·S-J의 '수명 밖', S-D의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에
+판정 또는 ERROR 줄이 꼭 하나 남는다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
+바뀌면 앞의 시작 전 요청을 다시 쓰지 않는다(S-F). herdr-verify는 [배정] 원문을 작업 잠금을 쥔 뒤에 읽어(S-A·S-E·S-F), 잠금을 기다리는
+사이 재배정되어도 옛 원문의 해시로 새 요청을 닫거나 옛 원문으로 요청을 만들지 않는다. 안내(S-G)는 그때의 상태 하나로 고른다. 다만 안내를 고른 뒤 다른 호출이
+그 요청을 시작하거나 끝내면(전경 herdr-verify 둘이 겹쳐 같은 안내를 받고 한쪽이 먼저 부른 경우), 안내대로 한 다른 호출은 S-B로
+거부되고 그 이유가 "이미 시작했다, 판정을 기다린다"·"끝났다, --status"다(판정은 하나만 남는다).
+S-G를 뒤 실행(codex 실패로 넘어온 --bg 자식·[완료] 관문이 띄운 검증)이 만나면 pending·running이어도 Agent 호출문을 내지 않고
+보류(rc 7, 줄 없음)로 전경 호출을 안내한다(Agent는 작성 세션만 부른다).
+
+한계: 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다(문서: README 독립 검증).
+"""
+import contextlib
+import fcntl
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+AGENT_TYPE = "herdr-verifier"
+TOOL = "claude-agent"
+ID_RE = re.compile(r"herdr-verify ([A-Za-z0-9._-]+)")
+VERDICT_RE = re.compile(r"판정:\s*(PASS|ISSUES|BLOCKED)")
+VERDICT_LINE = re.compile(r"[*_`\s]*판정:\s*(PASS|ISSUES|BLOCKED)[*_`\s.]*")  # 마지막 줄 전체가 판정 줄일 때만
+EVIDENCE = "herdr-agent-evidence:"
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+HANDOFF = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff")
+
+
+def sha256(text):
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save(path, obj):
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def locked(folder):
+    """요청 폴더의 잠금. 상태를 읽고 바꾸는 일은 모두 이 안에서 한다(표 참조)."""
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, ".lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def alive(r):
+    return time.time() <= r.get("created", 0) + r.get("max_age", 0)
+
+
+def close(path, r, why):
+    """잠금 안에서 부른다. pending은 줄 없이, running은 ERROR 줄을 남기고 expired. 낸 값 EXPIRED·ERROR."""
+    started = r.get("status") == "running"
+    r.update(status="expired", finished=time.time(), why=why)
+    if started:  # 에이전트를 띄웠는데 판정이 오지 않았다(수명 상한): 도구 원인이라 ERROR로 센다
+        with open(r["record"], "w", encoding="utf-8") as f:
+            f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n검증 에이전트를 띄웠지만 판정이 기록되지 않았다: {why}\n")
+        append_tsv(r, "ERROR", r["model"], r["effort"], time.time() - r.get("started", time.time()))
+        r["result"] = "ERROR"
+    save(path, r)
+    remove_worktree(r)
+    return "ERROR" if started else "EXPIRED"
+
+
+def request_files():
+    proj = os.environ.get("HERDR_PROJECT")
+    pattern = os.path.join(HANDOFF, proj if proj else "*", "agent-verify", "*.json")
+    return glob.glob(pattern)
+
+
+def find_request(rid):
+    for p in request_files():
+        if os.path.basename(p) == f"{rid}.json":
+            return p
+    return None
+
+
+def deny(reason):
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                             "permissionDecisionReason": f"herdr: {reason}"}}, ensure_ascii=False))
+    sys.exit(0)
+
+
+def protected_path(p):
+    p = os.path.realpath(os.path.expanduser(p)) if p else ""
+    if "/.claude/herdr/handoff/" in p and ("/verify/" in p or p.endswith("/verdicts.tsv") or "/agent-verify/" in p):
+        return True
+    if "/herdr/verify/" in p:  # 검증 전용 worktree(XDG_CACHE_HOME/herdr/verify/…)
+        return True
+    return "/.claude/projects/" in p and "/subagents/" in p
+
+
+PROTECTED_CMD = re.compile(r"verdicts\.tsv|agent-verify|\.herdr-verdict|herdr/verify/|handoff/[^ ]*/verify/|/subagents/")
+CALL_HOOK = re.compile(r"verify-agent\.py\S*\s+(pre|stop|pending|reclaim)\b")  # 주 세션이 hook을 직접 불러 판정을 만드는 것
+WRITE_CMD = re.compile(r"(?<![0-9&])>(?!\s*/dev/null)(?!&)|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bln\b|\btouch\b|\btruncate\b|\bdd\b|"
+                       r"\binstall\b|\bpython[0-9.]*\b|\bperl\b|\bruby\b|\bnode\b|\bjq\b|\bawk\b.*-i")
+
+
+def pre(d):
+    tool, ti = d.get("tool_name"), d.get("tool_input") or {}
+    sub = "agent_id" in d
+    verifier = sub and d.get("agent_type") == AGENT_TYPE
+    if tool == "Agent":
+        prompt = (ti.get("prompt") or "").strip()
+        m = ID_RE.fullmatch(prompt)
+        if ti.get("subagent_type") != AGENT_TYPE:
+            if ID_RE.match(prompt):
+                deny(f"herdr-verify 요청은 subagent_type \"{AGENT_TYPE}\"로만 부른다.")
+            return
+        if sub:
+            deny("서브에이전트 안에서 검증 에이전트를 부르지 않는다.")
+        if not m:
+            deny("prompt는 'herdr-verify <요청 ID>' 한 줄만 넘긴다. 설명·근거를 덧붙이지 않는다(작성자 맥락을 넘기지 않게). "
+                 "요청 ID는 herdr-verify가 알린 값이다.")
+        path = find_request(m.group(1))
+        if not path:
+            deny(f"모르는 검증 요청이다: {m.group(1)}. herdr-verify를 다시 실행해 받은 ID를 쓴다.")
+        why = ""
+        with locked(os.path.dirname(path)):  # 표 S-B
+            req = load(path)
+            if not req:
+                why = f"모르는 검증 요청이다: {m.group(1)}. herdr-verify를 다시 실행해 받은 ID를 쓴다."
+            elif req.get("status") == "running":
+                why = "이미 시작한 검증 요청이다(같은 요청 안내를 두 번 받았을 수 있다). 다시 부르지 않고 판정을 기다린다: herdr-verify --status."
+            elif req.get("status") != "pending":
+                why = f"끝난 검증 요청이다(상태 {req.get('status')}). herdr-verify --status로 판정을 보거나 herdr-verify를 다시 실행한다."
+            elif not alive(req):
+                close(path, req, "부르기 전에 요청 수명이 지났다")
+                why = "만료된 검증 요청이다. herdr-verify를 다시 실행한다."
+            elif sha256(req["prompt"]) != req.get("prompt_sha256"):
+                why = "요청 파일의 프롬프트가 만든 뒤 바뀌었다. herdr-verify를 다시 실행한다."
+            else:
+                req.update(status="running", tool_use_id=d.get("tool_use_id"), session_id=d.get("session_id"),
+                           main_transcript=d.get("transcript_path"), started=time.time())
+                save(path, req)
+        if why:
+            deny(why)
+        new = {"subagent_type": AGENT_TYPE, "description": f"herdr 독립 검증 {req['task']} {req['sha'][:12]}",
+               "prompt": req["prompt"], "model": req["model"], "effort": req["effort"], "run_in_background": False}
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                                 "permissionDecisionReason": f"herdr: 검증 요청 {req['id']}",
+                                                 "updatedInput": new}}, ensure_ascii=False))
+        return
+    if verifier:
+        return  # 검증 에이전트는 검증 worktree에 기록을 쓴다(다른 서브에이전트는 주 세션과 같이 막는다)
+    if tool in EDIT_TOOLS:
+        if protected_path(ti.get("file_path") or ti.get("notebook_path") or ""):
+            deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다. 판정은 herdr-verify로 받는다.")
+    elif tool == "Bash":
+        cmd = ti.get("command") or ""
+        if CALL_HOOK.search(cmd) or (PROTECTED_CMD.search(cmd) and WRITE_CMD.search(cmd)):
+            deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다(읽기만 한다). 판정은 herdr-verify로 받는다.")
+
+
+def transcript_messages(path):
+    """서브에이전트 기록 → (첫 사용자 메시지, 마지막 assistant 글, 마지막 assistant 모델)."""
+    first, last, model = None, "", ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                msg = d.get("message") or {}
+                c = msg.get("content")
+                text = c if isinstance(c, str) else "".join(
+                    x.get("text", "") for x in (c or []) if isinstance(x, dict) and x.get("type") == "text")
+                if d.get("type") == "user" and first is None:
+                    first = text
+                elif d.get("type") == "assistant":
+                    if text:
+                        last = text
+                    if msg.get("model") and not str(msg.get("model")).startswith("<"):
+                        model = msg["model"]
+    except OSError:
+        return None, "", ""
+    return first, last, model
+
+
+def verdict_in(text):
+    """마지막 메시지의 마지막 줄이 판정 줄이면 그 판정. 본문 중간의 인용·설명은 판정이 아니다."""
+    lines = [x for x in (text or "").splitlines() if x.strip()]
+    m = VERDICT_LINE.fullmatch(lines[-1]) if lines else None
+    return m.group(1) if m else None
+
+
+def append_tsv(req, result, model, effort, secs):
+    tsv = os.path.join(os.path.dirname(os.path.dirname(req["record"])), "verdicts.tsv")
+    head = "epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n"
+    new = not os.path.exists(tsv) or os.path.getsize(tsv) == 0
+    with open(tsv, "a", encoding="utf-8") as f:
+        if new:
+            f.write(head)
+        f.write("\t".join(str(x) for x in (int(time.time()), time.strftime("%Y-%m-%dT%H:%M:%S%z"), req["role"], req["task"],
+                                         req["base"], req["sha"], req["patch"], result, req["record"], TOOL, model, effort,
+                                         int(secs + 0.5))) + "\n")
+
+
+def remove_worktree(req):
+    wt = req.get("wt", "")
+    try:
+        with open(os.path.join(wt, ".herdr-owner"), encoding="utf-8") as f:
+            if f.read().strip() != f"agent:{req['id']}":
+                return  # 같은 경로를 다른 검증이 새로 만들었다
+    except OSError:
+        return
+    if subprocess.run(["git", f"--git-dir={req['common']}", "worktree", "remove", "--force", wt],
+                      capture_output=True).returncode != 0:
+        shutil.rmtree(wt, ignore_errors=True)
+    subprocess.run(["git", f"--git-dir={req['common']}", "worktree", "prune"], capture_output=True)
+
+
+def subagent_transcript(path):
+    """Claude Code가 남기는 서브에이전트 기록 자리(~/.claude/projects/<프로젝트>/<세션>/subagents/agent-<id>.jsonl)인지."""
+    p = os.path.realpath(path) if path else ""
+    root = os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude", "projects")) + os.sep
+    return p.startswith(root) and "/subagents/agent-" in p and p.endswith(".jsonl") and os.path.isfile(p)
+
+
+def stop(d):
+    if d.get("agent_type") != AGENT_TYPE:
+        return
+    atp = d.get("agent_transcript_path") or ""
+    if not subagent_transcript(atp):
+        return
+    meta = load(re.sub(r"\.jsonl$", "", atp) + ".meta.json") or {}
+    tuid = meta.get("toolUseId")
+    if not tuid:
+        return
+    for p in request_files():
+        r = load(p)
+        if r and r.get("tool_use_id") == tuid:
+            with locked(os.path.dirname(p)):  # 표 S-D: 잠금 안에서 다시 읽고 running일 때만 끝낸다
+                r = load(p)
+                if r and r.get("status") == "running" and r.get("tool_use_id") == tuid:
+                    finish_stop(d, atp, meta, tuid, p, r)
+            return
+    # herdr-verify가 만들지 않은 호출이거나, 수명 상한으로 이미 닫힌 뒤 끝났다
+
+
+def finish_stop(d, atp, meta, tuid, path, req):
+    first, t_last, model = transcript_messages(atp)
+    last = d.get("last_assistant_message") or t_last
+    result, why = verdict_in(last), ""
+    if first is None or sha256(first) != req["prompt_sha256"]:
+        result, why = None, "검증 에이전트가 받은 프롬프트가 준비된 것과 다르다(서브에이전트 기록의 첫 메시지)."
+    elif meta.get("agentType") != AGENT_TYPE:
+        result, why = None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
+    elif not result:
+        why = "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
+    elif not alive(req):
+        result, why = None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX)을 "
+                             "넘겨 끝나 판정을 채택하지 않았다.")
+    model = model or meta.get("model") or req["model"]
+    effort = meta.get("effort") or req["effort"]
+    secs = time.time() - req.get("started", time.time())
+    body = ""
+    try:
+        with open(req["out_file"], encoding="utf-8") as f:
+            body = f.read()
+    except OSError:
+        pass
+    final = result or "ERROR"
+    with open(req["record"], "w", encoding="utf-8") as f:
+        if not result:
+            f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{why}\n\n")
+        elif not VERDICT_RE.match(body.lstrip()):
+            f.write(f"판정: {result}\n\n")
+        if body:
+            f.write(body.rstrip("\n") + "\n\n")
+        f.write("--- 검증 에이전트의 마지막 메시지\n" + (last or "(없음)").rstrip("\n") + "\n\n")
+        if req.get("prior"):
+            f.write(f"--- 앞서 codex가 판정 없이 끝나 내장 Agent로 다시 돌렸다. codex 기록: {req['prior']}\n\n")
+        f.write(f"--- 하네스 기록(내장 Agent {AGENT_TYPE}, {model}/{effort}, {int(secs + 0.5)}초)\n")
+        f.write(EVIDENCE + " " + json.dumps({"request": req["id"], "agent": d.get("agent_id", ""), "tool_use_id": tuid,
+                                             "result": final, "task": req["task"], "patch": req["patch"],
+                                             "prompt_sha256": req["prompt_sha256"], "transcript": atp},
+                                            ensure_ascii=False) + "\n")
+    append_tsv(req, final, model, effort, secs)
+    req.update(status="done", result=final, agent_id=d.get("agent_id"), transcript=atp, model_used=model,
+               effort_used=effort, seconds=int(secs + 0.5), finished=time.time())
+    save(path, req)
+    remove_worktree(req)
+
+
+def check(record, result, task, patch):
+    """claude-agent 판정 줄의 증거가 맞는지(그 작업·패치의 요청에서 나온 판정인지). 맞으면 0."""
+    try:
+        with open(record, encoding="utf-8") as f:
+            lines = [x for x in f.read().splitlines() if x.startswith(EVIDENCE)]
+    except OSError:
+        return 1
+    if not lines:
+        return 1
+    raw = lines[-1][len(EVIDENCE):].strip()
+    try:
+        ev = json.loads(raw)
+    except ValueError:  # 앞 판(1c0edb6)의 "키=값 … transcript=<경로>" 형식. 경로에 공백이 있을 수 있어 transcript는 줄 끝까지
+        head, _, tr = raw.partition(" transcript=")
+        ev = dict(kv.split("=", 1) for kv in head.split() if "=" in kv)
+        ev["transcript"] = tr
+        ev.setdefault("task", task)  # 앞 판에는 작업·패치가 없다. 아래에서 요청 원본과 대조한다
+        ev.setdefault("patch", patch)
+    if not isinstance(ev, dict):
+        return 1
+    rid = str(ev.get("request", ""))
+    path = find_request(rid) if ID_RE.fullmatch(f"herdr-verify {rid}") else None
+    req = load(path) if path else None
+    if not req or req.get("status") != "done" or req.get("result") != result or ev.get("result") != result:
+        return 1
+    if req.get("task") != task or req.get("patch") != patch or ev.get("task") != task or ev.get("patch") != patch:
+        return 1
+    if os.path.realpath(req.get("record", "")) != os.path.realpath(record) or req.get("tool_use_id") != ev.get("tool_use_id"):
+        return 1
+    if sha256(req["prompt"]) != req.get("prompt_sha256") or ev.get("prompt_sha256") != req["prompt_sha256"]:
+        return 1
+    atp = req.get("transcript", "")
+    if not subagent_transcript(atp):
+        return 1
+    meta = load(re.sub(r"\.jsonl$", "", atp) + ".meta.json") or {}
+    if atp != ev.get("transcript") or meta.get("agentType") != AGENT_TYPE or meta.get("toolUseId") != req.get("tool_use_id"):
+        return 1
+    first, last, _ = transcript_messages(atp)
+    if first is None or sha256(first) != req["prompt_sha256"] or verdict_in(last) != result:
+        return 1
+    return 0
+
+
+def pending(folder, role, task, patch, spec=""):
+    """표 S-E·S-F: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치·같은 [배정] 원문(spec 해시)이면 OPEN <ID>,
+    다른 패치나 바뀐 원문의 요청이 실행 중이면 BUSY <ID>."""
+    out = ""
+    with locked(folder):
+        for p in sorted(glob.glob(os.path.join(folder, "*.json")), key=os.path.getmtime):
+            r = load(p)
+            if not r or r.get("role") != role or r.get("task") != task or r.get("status") not in ("pending", "running"):
+                continue
+            if not alive(r):
+                close(p, r, "검증 요청 수명(실행·대기 상한)이 지났다")
+            elif r.get("patch") == patch and (not spec or r.get("spec_sha256") == spec) and not out.startswith("OPEN"):
+                out = f"OPEN {r['id']}"
+            elif r.get("status") == "running":  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)
+                out = out if out.startswith("OPEN") else f"BUSY {r['id']}"
+            else:
+                r.update(status="superseded", finished=time.time())
+                save(p, r)
+                remove_worktree(r)
+    if out:
+        print(out)
+
+
+def reclaim(path, dry=""):
+    """표 S-J(herdr-clean): 열린 요청이 수명 안이면 KEEP. 아니면(수명 밖은 닫고) FREE."""
+    with locked(os.path.dirname(path)):
+        r = load(path)
+        if r and r.get("status") in ("pending", "running"):
+            if alive(r):
+                print("KEEP")
+                return
+            if not dry:
+                close(path, r, "검증 요청 수명(실행·대기 상한)이 지났다(herdr-clean)")
+        print("FREE")
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd in ("pre", "stop"):
+        try:
+            d = json.load(sys.stdin)
+        except ValueError:
+            return 0
+        try:
+            (pre if cmd == "pre" else stop)(d)
+        except SystemExit:
+            raise
+        except Exception as e:  # hook 오류로 워커의 다른 도구 호출을 막지 않는다. 검증 요청이면 판정이 오지 않아 수명 상한에서 ERROR로 닫힌다
+            print(f"herdr verify-agent {cmd}: {e}", file=sys.stderr)
+        return 0
+    if cmd == "check" and len(sys.argv) == 6:
+        return check(*sys.argv[2:])
+    if cmd == "pending" and len(sys.argv) in (6, 7):
+        pending(*sys.argv[2:])
+        return 0
+    if cmd == "reclaim" and len(sys.argv) in (3, 4):
+        reclaim(*sys.argv[2:])
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
