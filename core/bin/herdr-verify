@@ -240,10 +240,10 @@ agent_create() { # [codex 기록]. 요청 파일을 만들고 agent_stage로 넘
   jq -n --arg id "$id" --arg project "$HERDR_PROJECT" --arg role "$HERDR_ROLE" --arg task "$task" --arg sha "$sha" --arg base "$base" \
     --arg patch "$patch" --argjson round "$n" --arg record "$record" --arg wt "$wt" --arg out_file "$out_file" --arg common "$common" \
     --arg prompt "$prompt" --arg model "$model" --arg effort "$effort" --argjson created "$(date +%s)" \
-    --argjson max_age "$((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))" --arg prior "${1:-}" \
+    --argjson max_age "$((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))" --arg prior "${1:-}" --arg spec_sha256 "${spec_sha:-}" \
     '{id: $id, project: $project, role: $role, task: $task, sha: $sha, base: $base, patch: $patch, round: $round, record: $record,
       wt: $wt, out_file: $out_file, common: $common, prompt: $prompt, model: $model, effort: $effort, status: "pending",
-      created: $created, max_age: $max_age, prior: $prior}' >"$f.tmp" &&
+      created: $created, max_age: $max_age, prior: $prior, spec_sha256: $spec_sha256}' >"$f.tmp" &&
     python3 -c 'import hashlib, json, sys
 p = sys.argv[1]; d = json.load(open(p, encoding="utf-8"))
 d["prompt_sha256"] = hashlib.sha256(d["prompt"].strip().encode("utf-8")).hexdigest()
@@ -364,11 +364,12 @@ reuse_verdict
 # 워커가 Claude Code면 codex를 고른 경우에도 본다(codex 실패 뒤 내장 Agent로 넘어간 요청을 다시 돌리거나 그 worktree를 덮지 않게)
 if [[ -n "$agent" || "$worker_tool" == claude ]]; then
   mkdir -p "$areq"
-  read -r open_kind open_id < <(python3 "$AGENT_HOOK" pending "$areq" "$HERDR_ROLE" "$task" "$patch")
+  spec_sha="$(printf '%s' "$spec" | shasum -a 256 | cut -d' ' -f1)" # 같은 패치라도 [배정] 원문이 바뀌었으면(재배정) 앞 요청을 다시 쓰지 않는다
+  read -r open_kind open_id < <(python3 "$AGENT_HOOK" pending "$areq" "$HERDR_ROLE" "$task" "$patch" "$spec_sha")
   [[ "${open_kind:-}" == OPEN ]] && agent_stage "$open_id"
   if [[ "${open_kind:-}" == BUSY ]]; then
     busy_sha="$(jq -r .sha "$areq/$open_id.json")"
-    notify "[판정] $task 검증 보류 ${sha:0:12} — 앞 패치(${busy_sha:0:12})의 내장 Agent 검증(요청 $open_id)이 돌고 있어 이 패치의 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha $busy_sha $task 로 보고, 기록된 뒤 다시 보낸다."
+    notify "[판정] $task 검증 보류 ${sha:0:12} — 앞 검증 요청(패치 ${busy_sha:0:12}, 다른 패치이거나 바뀌기 전 [배정] 원문)의 내장 Agent 검증(요청 $open_id)이 돌고 있어 새 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha $busy_sha $task 로 보고, 기록된 뒤 다시 보낸다."
     exit 7
   fi
 fi

@@ -11,15 +11,16 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
   stop  SubagentStop hook. herdr-verifier가 끝나면 마지막 메시지에서 판정 줄을 찾아 기록 파일과 verdicts.tsv 줄
         (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 판정 줄이 없거나 받은 프롬프트가 준비된 것과 다르면 ERROR.
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
-  pending <요청 폴더> <역할> <작업> <패치>   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치) 또는
-        "BUSY <ID>"(다른 패치가 실행 중)를 낸다.
+  pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
+        같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다.
   expire <요청 파일> <이유> [pending]   기다리던 쪽이 수명 끝에 요청을 닫는다(pending: 시작 전만). 낸 값: EXPIRED·ERROR·없음(안 닫음).
   hold <요청 파일>   보내기 실패·주소 없음: 잠금 안에서 지금 상태를 낸다(바꾸지 않는다).
   reclaim <요청 파일> [dry]   herdr-clean: 검증 worktree를 지워도 되면 FREE, 쓰는 중이면 KEEP.
 
 요청 상태 표 — 상태와 그것을 바꾸는 사건은 여기 한 곳에 적는다(README·정책 문서는 이 표를 가리킨다).
 상태: pending(만들고 부르기 전) · running(검증 에이전트 시작) · done · expired · superseded. 뒤의 셋은 끝 상태로 다시 바뀌지 않는다.
-수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX). "닫기"는 pending이면 줄 없이 expired, running이면
+수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX). 수명은 사용 기한이다: 지나도 저절로 바뀌지 않고,
+그 요청을 다음에 다루는 사건(S-B·S-E·S-I·S-J)이 닫는다(기다리는 실행이 없으면 다시 부름·Agent 호출·herdr-clean). "닫기"는 pending이면 줄 없이 expired, running이면
 ERROR 기록·verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 지운다(.herdr-owner가 그 요청일 때만).
 모든 사건은 요청 폴더의 잠금(agent-verify/.lock, flock) 안에서 상태를 다시 읽고 판단해 바꾼다. 잠금을 풀고 나서 앞서 본 상태로
 닫거나 지우지 않는다. 시험 이름(tests/smoke.sh)의 [S-x]가 칸이다.
@@ -32,9 +33,9 @@ ERROR 기록·verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증
   S-C 다른 프롬프트·모르는 ID·서브에이전트 안(pre)  거부, 그대로                      거부, 그대로                      거부
   S-D 에이전트 종료(stop, tool_use_id 일치)      -                                done: 판정 줄(수명 밖·판정 줄 없음·  무시
                                                                                  프롬프트 다름은 ERROR 줄)
-  S-E 다시 부름·같은 패치(pending)               수명 안: 그대로 OPEN              수명 안: 그대로 OPEN              (새로 만든다: S-A)
+  S-E 다시 부름·같은 패치·같은 원문(pending)               수명 안: 그대로 OPEN              수명 안: 그대로 OPEN              (새로 만든다: S-A)
                                                수명 밖: 닫기                     수명 밖: 닫기(ERROR, 수명 상한)
-  S-F 다시 부름·다른 패치(pending)               superseded(줄 없음)               그대로 BUSY → 보류 rc 7(줄 없음,   (S-A)
+  S-F 다시 부름·다른 패치 또는 바뀐 [배정] 원문               superseded(줄 없음)               그대로 BUSY → 보류 rc 7(줄 없음,   (S-A)
                                                                                  그 판정은 --status --sha <앞 SHA>)
   S-G 앞에서 알림(herdr-verify, 바꾸지 않음)       Agent 부를 방법, rc 8             --status 안내, rc 8               그 판정을 알림(부르라고 않음)
   S-H 뒤에서 알림(보낼지는 상태 하나로)          보낸다                            보내지 않고 판정을 기다린다        보내지 않고 그 판정으로 끝냄
@@ -389,8 +390,9 @@ def check(record, result, task, patch):
     return 0
 
 
-def pending(folder, role, task, patch):
-    """표 S-E·S-F: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치면 OPEN <ID>, 다른 패치가 실행 중이면 BUSY <ID>."""
+def pending(folder, role, task, patch, spec=""):
+    """표 S-E·S-F: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치·같은 [배정] 원문(spec 해시)이면 OPEN <ID>,
+    다른 패치나 바뀐 원문의 요청이 실행 중이면 BUSY <ID>."""
     out = ""
     with locked(folder):
         for p in sorted(glob.glob(os.path.join(folder, "*.json")), key=os.path.getmtime):
@@ -399,7 +401,7 @@ def pending(folder, role, task, patch):
                 continue
             if not alive(r):
                 close(p, r, "검증 요청 수명(실행·대기 상한)이 지났다")
-            elif r.get("patch") == patch and not out.startswith("OPEN"):
+            elif r.get("patch") == patch and (not spec or r.get("spec_sha256") == spec) and not out.startswith("OPEN"):
                 out = f"OPEN {r['id']}"
             elif r.get("status") == "running":  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)
                 out = out if out.startswith("OPEN") else f"BUSY {r['id']}"
@@ -455,7 +457,7 @@ def main():
         return 0
     if cmd == "check" and len(sys.argv) == 6:
         return check(*sys.argv[2:])
-    if cmd == "pending" and len(sys.argv) == 6:
+    if cmd == "pending" and len(sys.argv) in (6, 7):
         pending(*sys.argv[2:])
         return 0
     if cmd == "hold" and len(sys.argv) == 3:

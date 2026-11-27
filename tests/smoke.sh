@@ -1250,6 +1250,12 @@ sleep 3; touch "$V/b15a.go"; wait_for . "$V/b15a.rc"; sleep 2; q15="$(grep -l '"
 check "[S-H] 보내기에 실패한 호출은 보류하되, 같은 요청을 보내고 기다리는 호출의 요청은 닫지 않음" "[ \"\$(cat '$V/b15a.rc')\" = 7 ] && [ ! -e '$V/b15b.rc' ] && [ \"\$(jq -r .status '$q15')\" = pending ] && grep -q 'S-15 검증 요청' '$WORK/hc.log'"
 pre_json "herdr-verify $i15" herdr-verifier toolu_s15 >/dev/null; fake_agent "$i15" toolu_s15 '판정: PASS'; wait_for . "$V/b15b.rc"
 check "[S-H] 그 요청을 부르면 기다리던 호출이 그 판정(PASS)으로 끝남" "[ \"\$(cat '$V/b15b.rc')\" = 0 ] && [ \"\$(rows S-15)\" = 'PASS ' ]"
+# S-F 보내기 실패로 남은 요청은, 재배정으로 [배정] 원문이 바뀐 뒤 다시 부르면 다시 쓰지 않는다(새 원문으로 새 요청)
+echo s16 >s16.txt; vcommit s16; printf '[배정] S-16\n수용 기준: 옛 기준 OLD-16\n' >"$V/crit16.txt"
+PATH="$V/failhc:$PATH" HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit16.txt" S-16 >/dev/null 2>&1; q16="$(grep -l '"task": "S-16"' "$D"/agent-verify/*.json)"
+printf '[배정] S-16\n수용 기준: 새 기준 NEW-16\n' >"$V/crit16.txt"; out="$("$VF" --criteria "$V/crit16.txt" S-16 2>&1)"; rc=$?; i16="$(printf '%s' "$out" | req_id)"
+up16="$(pre_json "herdr-verify $i16" herdr-verifier toolu_s16 | jq -r .hookSpecificOutput.updatedInput.prompt)"
+check "[S-F] 원문이 바뀐 뒤 다시 부르면 앞 요청은 줄 없이 superseded, 새 요청의 프롬프트는 새 원문만" "[ $rc -eq 8 ] && [ \"\$(jq -r .status '$q16')\" = superseded ] && [ '$i16' != \"\$(jq -r .id '$q16')\" ] && printf '%s' \"\$up16\" | grep -q 'NEW-16' && ! printf '%s' \"\$up16\" | grep -q 'OLD-16' && [ -z \"\$(rows S-16)\" ]"
 # S-H 뒤에서 다시 부르는 사이 판정이 기록되면, 요청을 보내지 않고 그 판정을 알린다
 echo s14 >s14.txt; vcommit s14; i14="$("$VF" --criteria "$V/crit.txt" S-14 2>&1 | req_id)"; pre_json "herdr-verify $i14" herdr-verifier toolu_s14 >/dev/null
 FAKE_AGENT_SAVE="$V/stop14.json" fake_agent "$i14" toolu_s14 $'지적\n판정: ISSUES'
