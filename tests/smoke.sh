@@ -1038,9 +1038,9 @@ check "[S-D] 검증 에이전트가 받은 프롬프트가 준비된 것과 다�
 git -C "$VG" worktree add -q "$V/v62" -b v62 main; assign V-62 "$V/v62"; cd "$V/v62"
 echo ag3 >ag3.txt; vcommit ag3; v62="$(git rev-parse HEAD)"; n0="$(wc -l <"$V/agent.log")"; : >"$WORK/hc.log"
 out="$("$R" "[완료] V-62 x" 2>&1)"; rc=$?; outb="$("$R" --bg "[완료] V-62 x" 2>&1)"; rcb=$?; sleep 1
-check "[관문] 판정 없는 [완료]는 전경·--bg 모두 검사·검증을 시작하지 않고 herdr-verify 안내와 끝 코드 3(send 0, 남은 프로세스·요청 0)" "[ '$rc $rcb' = '3 3' ] && printf '%s' \"\$out\" | grep -q 'herdr-verify V-62' && printf '%s' \"\$outb\" | grep -q 'herdr-verify V-62' && [ ! -s '$WORK/hc.log' ] && ! pgrep -f 'herdr-(verify|report).*V-62' >/dev/null && ! ls '$D'/.*${v62:0:12}* >/dev/null 2>&1 && ! grep -l '\"task\": \"V-62\"' '$D'/agent-verify/*.json >/dev/null 2>&1 && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
+check "[관문] 판정 없는 [완료]는 전경·--bg 모두 검사·검증을 시작하지 않고 herdr-verify 안내와 끝 코드 3(send 0, 남은 프로세스·요청 0)" "[ '$rc $rcb' = '3 3' ] && printf '%s' \"\$out\" | grep -q 'herdr-verify V-62' && printf '%s' \"\$outb\" | grep -q 'herdr-verify V-62' && ! grep -q 'V-62' '$WORK/hc.log' && ! pgrep -f '$P/.agents/bin/herdr-(verify|report).*V-62' >/dev/null && ! ls '$D'/.*${v62:0:12}* >/dev/null 2>&1 && ! grep -l '\"task\": \"V-62\"' '$D'/agent-verify/*.json >/dev/null 2>&1 && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
 o1="$("$VF" V-62 2>&1)"; r1=$?; o2="$("$VF" --bg V-62 2>&1)"; r2=$?; sleep 1
-check "[S-G] 이 조합의 herdr-verify --bg는 전경과 같은 안내·끝 코드 8(뒤로 떼지 않음, send 0, 남은 프로세스 0)" "[ '$r1 $r2' = '8 8' ] && [ -n \"\$(printf '%s' \"\$o1\" | req_id)\" ] && [ \"\$o1\" = \"\$o2\" ] && [ ! -s '$WORK/hc.log' ] && ! pgrep -f 'herdr-verify.*V-62' >/dev/null"
+check "[S-G] 이 조합의 herdr-verify --bg는 전경과 같은 안내·끝 코드 8(뒤로 떼지 않음, send 0, 남은 프로세스 0)" "[ '$r1 $r2' = '8 8' ] && [ -n \"\$(printf '%s' \"\$o1\" | req_id)\" ] && [ \"\$o1\" = \"\$o2\" ] && ! grep -q 'V-62' '$WORK/hc.log' && ! pgrep -f '$P/.agents/bin/herdr-verify.*V-62' >/dev/null"
 id62="$(printf '%s' "$o1" | req_id)"; pre_json "herdr-verify $id62" herdr-verifier toolu_62 >/dev/null; fake_agent "$id62" toolu_62 '판정: PASS'
 "$R" --bg "[완료] V-62 x" >/dev/null 2>&1; wait_for "\\[완료\\] V-62 x" "$WORK/hc.log"
 check "[관문] 판정 PASS 뒤 다시 보내면 검사를 거쳐 판정을 붙인 [완료]를 보냄(검증 요청 send 0)" "grep 'send t9 \\[완료\\] V-62 x' '$WORK/hc.log' | grep -q '독립 검증 PASS ${v62:0:12}' && grep 'send t9 \\[완료\\] V-62 x' '$WORK/hc.log' | grep -q '검사 PASS $v62' && ! grep -q '검증 요청' '$WORK/hc.log' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
@@ -1125,7 +1125,7 @@ check "[S-E] 수명이 지난 시작 전 요청은 다시 부를 때 줄 없이 
 # ⑥ 수명이 지난 시작 전 요청은 다음 호출(여기서는 --bg로 부른 herdr-verify: 이 조합은 전경과 같다)이 줄 없이 닫고 새 요청을 만든다
 echo s17 >s17.txt; vcommit s17; i17="$("$VF" --criteria "$V/crit.txt" S-17 2>&1 | req_id)"; q17="$D/agent-verify/$i17.json"; life "$q17" -5; : >"$WORK/hc.log"
 out="$("$VF" --bg --criteria "$V/crit.txt" S-17 2>&1)"; rc=$?; i17b="$(printf '%s' "$out" | req_id)"; sleep 1
-check "[S-E] 수명이 지난 시작 전 요청은 다음 호출(--bg도 전경과 같이)이 줄 없이 닫고 worktree를 거둔 뒤 새 요청(send 0, 남은 프로세스 0), README도 그렇게 적음" "[ $rc -eq 8 ] && [ \"\$(jq -r .status '$q17')\" = expired ] && [ -z \"\$(rows S-17)\" ] && [ -n '$i17b' ] && [ '$i17b' != '$i17' ] && [ ! -s '$WORK/hc.log' ] && ! pgrep -f 'herdr-verify.*S-17' >/dev/null && grep -q '사용 기한이라 지나도 저절로 닫히지 않고' '$ROOT/README.md'"
+check "[S-E] 수명이 지난 시작 전 요청은 다음 호출(--bg도 전경과 같이)이 줄 없이 닫고 worktree를 거둔 뒤 새 요청(send 0, 남은 프로세스 0), README도 그렇게 적음" "[ $rc -eq 8 ] && [ \"\$(jq -r .status '$q17')\" = expired ] && [ -z \"\$(rows S-17)\" ] && [ -n '$i17b' ] && [ '$i17b' != '$i17' ] && ! grep -q 'S-17' '$WORK/hc.log' && ! pgrep -f '$P/.agents/bin/herdr-verify.*S-17' >/dev/null && grep -q '사용 기한이라 지나도 저절로 닫히지 않고' '$ROOT/README.md'"
 # S-F: 다른 패치로 다시 부름
 echo s4 >s4.txt; vcommit s4; i4="$("$VF" --criteria "$V/crit.txt" S-04 2>&1 | req_id)"; q4="$D/agent-verify/$i4.json"
 echo s4b >s4.txt; vcommit s4b; out="$("$VF" --criteria "$V/crit.txt" S-04 2>&1)"; rc=$?; i4b="$(printf '%s' "$out" | req_id)"
