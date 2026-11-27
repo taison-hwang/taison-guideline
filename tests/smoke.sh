@@ -1049,6 +1049,14 @@ echo ag4 >ag4.txt; vcommit ag4; v63="$(git rev-parse HEAD)"; : >"$WORK/hc.log"
 id63="$("$VF" V-63 2>&1 | req_id)"; pre_json "herdr-verify $id63" herdr-verifier toolu_63 >/dev/null; fake_agent "$id63" toolu_63 $'지적: 저장 뒤 다시 읽히지 않는다\n판정: ISSUES'
 out="$("$R" "[완료] V-63 x" 2>&1)"; rc=$?; outb="$("$R" --bg "[완료] V-63 x" 2>&1)"; rcb=$?
 check "[관문] ISSUES 판정 뒤에는 판정·기록을 안내하고 [완료]를 보내지 않음(전경·--bg)" "[ '$rc $rcb' = '1 1' ] && printf '%s' \"\$out\" | grep -q '독립 검증 ISSUES' && printf '%s' \"\$outb\" | grep -q '독립 검증 ISSUES' && ! grep -q '\\[완료\\] V-63' '$WORK/hc.log'"
+# 경량 배정도 판정이 없으면 경량 검사보다 먼저 거절한다(경량 검사·전체 검사·검증 어느 것도 시작하지 않는다)
+git -C "$VG" worktree add -q "$V/v80" -b v80 main; cd "$V/v80"
+printf '{"prompt":"<hc from=\\"t1\\">[배정] V-80 등급: 경량 — 문구\\n수용 기준: x\\nworktree: %s\\n독립 검증: x"}' "$V/v80" | "$TURN" start
+fc0="$(grep '^HERDR_CHECK_FILE_CMD=' "$P/.agents/harness.env")"; set_env "s|^HERDR_CHECK_FILE_CMD=.*|HERDR_CHECK_FILE_CMD=\"echo light >>$V/light.log\"|" "$P/.agents/harness.env"
+echo l80 >l80.txt; vcommit l80; : >"$WORK/hc.log"; rm -f "$V/light.log"
+out="$("$R" "[완료] V-80 x" 2>&1)"; rc=$?; outb="$("$R" --bg "[완료] V-80 x" 2>&1)"; rcb=$?
+check "[관문] 경량 배정도 판정이 없으면 경량 검사보다 먼저 거절(전경·--bg 끝 코드 3, 경량 검사 미실행, send 0)" "[ '$rc $rcb' = '3 3' ] && printf '%s' \"\$out\" | grep -q 'herdr-verify V-80' && printf '%s' \"\$outb\" | grep -q 'herdr-verify V-80' && [ ! -e '$V/light.log' ] && ! grep -q 'V-80' '$WORK/hc.log'"
+set_env "s|^HERDR_CHECK_FILE_CMD=.*|$fc0|" "$P/.agents/harness.env"
 # 대체로 넘어간 claude도 내장 Agent로(대체 모델·effort, 비면 fable·medium)
 cd "$V/v1"; n0="$(wc -l <"$V/agent.log")"
 set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/; s/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/; s/^HERDR_VERIFIER_FALLBACK_MODEL=.*/HERDR_VERIFIER_FALLBACK_MODEL=/; s/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
@@ -1061,6 +1069,16 @@ check "codex가 판정 없이 끝나 대체 claude로 넘어가도 내장 Agent 
 pre_json "herdr-verify $id65" herdr-verifier toolu_65 >/dev/null; nf="$(wc -l <"$V/failbin.log")"
 out="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-65 2>&1)"; rc=$?
 check "[S-E·S-G] 그 요청이 도는 중에 다시 부르면 codex를 다시 띄우지 않고 같은 요청을 알림(worktree를 덮지 않음)" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $id65 은 이미 돌고 있다' && [ \"\$(wc -l <'$V/failbin.log')\" -eq $nf ] && [ \"\$(cat \"\$(jq -r .wt '$D/agent-verify/$id65.json')/.herdr-owner\")\" = 'agent:$id65' ]"
+# codex 실패로 대체 claude(내장 Agent)에 넘어간 뒤: 뒤에서 도는 검증은 요청을 만들지 않고, 열린 요청은 --bg·관문도 전경과 같이 다룬다
+echo ag17 >ag17.txt; vcommit ag17; id77="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-77 2>&1 | req_id)"; nf="$(wc -l <"$V/failbin.log")"; : >"$WORK/hc.log"
+out="$(PATH="$V/failbin:$PATH" "$VF" --bg --criteria "$V/crit.txt" V-77 2>&1)"; rc=$?; sleep 1
+check "[S-G] codex 실패로 넘어간 요청이 열려 있으면 --bg도 전경과 같이 그 요청을 안내(끝 코드 8, 뒤로 떼지 않음, codex 다시 안 띄움, send 0)" "[ -n '$id77' ] && [ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $id77' && [ \"\$(wc -l <'$V/failbin.log')\" -eq $nf ] && ! grep -q 'V-77' '$WORK/hc.log' && ! pgrep -f '$P/.agents/bin/herdr-verify.*V-77' >/dev/null"
+git -C "$VG" worktree add -q "$V/v78" -b v78 main; assign V-78 "$V/v78"; cd "$V/v78"; echo ag18 >ag18.txt; vcommit ag18; : >"$WORK/hc.log"
+PATH="$V/failbin:$PATH" "$R" --bg "[완료] V-78 x" >/dev/null 2>&1; wait_for '\[판정\] V-78' "$WORK/hc.log"; sleep 2
+check "[관문] 검사와 함께 뒤에서 돈 검증이 codex 실패로 넘어가면 요청을 만들지 않고 보류(Agent 호출문·요청 없음, [완료] 미송신, 검증 worktree 거둠)" "grep -q 'send t13 \\[판정\\] V-78 없음' '$WORK/hc.log' && ! grep -q 'herdr-verify hv\\.' '$WORK/hc.log' && ! grep -l '\"task\": \"V-78\"' '$D'/agent-verify/*.json >/dev/null 2>&1 && ! grep -q 'send t9 \\[완료\\] V-78' '$WORK/hc.log' && ! git worktree list --porcelain | grep -q '^worktree .*-V-78\$'"
+echo ag19 >ag19.txt; vcommit ag19; : >"$WORK/hc.log"
+PATH="$V/failbin:$PATH" "$VF" --bg --criteria "$V/crit.txt" V-79 >/dev/null 2>&1; wait_for '\[판정\] V-79 검증 보류' "$WORK/hc.log"; sleep 2
+check "[관문] 첫 --bg 검증이 codex 실패로 보류(끝 코드 7)되면 요청을 만들지 않고 검증 worktree도 남기지 않음" "! grep -q 'herdr-verify hv\\.' '$WORK/hc.log' && ! grep -l '\"task\": \"V-79\"' '$D'/agent-verify/*.json >/dev/null 2>&1 && ! git worktree list --porcelain | grep -q '^worktree .*-V-79\$' && ! pgrep -f '$P/.agents/bin/herdr-verify.*V-79' >/dev/null"
 # 쓸 수 없으면(에이전트 정의 없음, hook 꺼짐) -p로 돌아가지 않고 보류
 set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
 nreq="$(ls "$D"/agent-verify/*.json | wc -l | tr -d ' ')"
@@ -1167,6 +1185,12 @@ FAKE_AGENT_SAVE="$V/stop11.json" fake_agent "$i11" toolu_s11 $'지적\n판정: I
 printf 'python3 "%s" stop <"%s"\n' "$AH" "$V/stop11.json" >"$V/race-stop.sh"; rm -f "$V/r11.mark"
 out="$(PATH="$V/racejq:$PATH" RACE_ON=.model RACE_DO="$V/race-stop.sh" RACE_MARK="$V/r11.mark" "$VF" --criteria "$V/crit.txt" S-11 2>&1)"; rc=$?
 check "[S-G] 다시 부르는 사이 끝났으면 부르라고 하지 않고 그 판정(ISSUES)을 알림" "[ -e '$V/r11.mark' ] && [ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q '\[판정\] S-11 ISSUES' && ! printf '%s' \"\$out\" | grep -q 'subagent_type' && [ \"\$(rows S-11)\" = 'ISSUES ' ]"
+# ⑤ 겹침: 작업 잠금을 기다리는 사이 [배정] 원문이 바뀌면, 잠금을 쥔 뒤 읽은 새 원문으로 요청을 만든다(옛 원문을 넘기지 않는다)
+echo s18 >s18.txt; vcommit s18; printf '[배정] S-18 x\n수용 기준: OLD-18\n' >"$V/crit18.txt"
+lk18="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/demo/$HERDR_ROLE-S-18.lockd"; mkdir -p "$lk18"; sleep 30 & sp=$!; echo "$sp" >"$lk18/pid"; rm -f "$V/s18.rc"
+( "$VF" --criteria "$V/crit18.txt" S-18 >"$V/s18.out" 2>&1; echo $? >"$V/s18.rc" ) &
+sleep 1; printf '[배정] S-18 x\n수용 기준: NEW-18\n' >"$V/crit18.txt"; kill "$sp"; wait "$sp" 2>/dev/null; wait_for . "$V/s18.rc"; i18="$(req_id <"$V/s18.out")"
+check "[S-A] 작업 잠금을 기다리는 사이 원문이 바뀌면 잠금을 쥔 뒤 읽은 새 원문으로 요청(프롬프트에 옛 원문 없음)" "[ \"\$(cat '$V/s18.rc')\" = 8 ] && jq -r .prompt '$D/agent-verify/$i18.json' | grep -q NEW-18 && ! jq -r .prompt '$D/agent-verify/$i18.json' | grep -q OLD-18"
 # S-F 남은 시작 전 요청은, 재배정으로 [배정] 원문이 바뀐 뒤 다시 부르면 다시 쓰지 않는다(새 원문으로 새 요청)
 echo s16 >s16.txt; vcommit s16; printf '[배정] S-16\n수용 기준: 옛 기준 OLD-16\n' >"$V/crit16.txt"
 "$VF" --criteria "$V/crit16.txt" S-16 >/dev/null 2>&1; q16="$(grep -l '"task": "S-16"' "$D"/agent-verify/*.json)"
