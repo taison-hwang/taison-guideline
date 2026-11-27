@@ -251,7 +251,8 @@ json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)' "$f.
     { echo "검증 요청을 만들지 못했다: $f" >&2; exit 2; }
   agent_stage "$id" new
 }
-agent_stage() { # 요청 ID [new]. 앞에서 실행했으면 부를 방법을 찍고 끝 코드 8. 뒤에서 돌면 작성 세션에 요청을 보내고 판정을 기다린다
+agent_stage() { # 요청 ID [new]. 앞에서 실행했으면 부를 방법을 찍고 끝 코드 8. 뒤에서 돌면 작성 세션에 요청을 보내고 판정을 기다린다.
+  # 상태를 바꾸는 일은 모두 hook(verify-agent.py)이 요청 폴더 잠금 안에서 다시 읽고 한다(상태 표 S-G·S-H·S-I). 여기서 읽는 상태는 안내를 고를 때만 쓴다
   local id="$1" fresh="${2:-}" f="$areq/$1.json" how st deadline
   how="Agent 도구로 subagent_type \"herdr-verifier\", prompt \"herdr-verify $id\" 한 줄로 부른다(덧붙이지 않는다. hook이 준비된 검증 프롬프트와 모델 $(jq -r .model "$f")·effort $(jq -r .effort "$f")로 바꿔 넣는다)"
   if [[ -z "${HERDR_VERIFY_NOTIFY:-}${HERDR_VERIFY_AGENT_WAIT:-}" ]]; then
@@ -342,12 +343,17 @@ release() { [[ "$(cat "$lk/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$lk"; return
 trap release EXIT
 # 기다리는 동안 앞 검증이 같은 패치의 판정을 냈을 수 있다. 잠금을 쥔 뒤 다시 본다(같은 패치를 두 번 검증하지 않게)
 reuse_verdict
-# 같은 역할·작업의 열린 요청: 같은 패치면 그 요청을 다시 알리고, 다른 패치·만료는 닫는다.
+# 같은 역할·작업의 열린 요청(상태 표: core/hooks/verify-agent.py 머리 주석 S-E·S-F): 같은 패치면 그 요청을 다시 알리고,
+# 다른 패치의 시작 전 요청·수명이 지난 요청은 닫는다. 다른 패치가 실행 중이면 닫지 않고 보류한다(그 worktree를 덮지 않게).
 # 워커가 Claude Code면 codex를 고른 경우에도 본다(codex 실패 뒤 내장 Agent로 넘어간 요청을 다시 돌리거나 그 worktree를 덮지 않게)
 if [[ -n "$agent" || "$worker_tool" == claude ]]; then
   mkdir -p "$areq"
-  open_id="$(python3 "$AGENT_HOOK" pending "$areq" "$HERDR_ROLE" "$task" "$patch" "$((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))")"
-  [[ -n "$open_id" ]] && agent_stage "$open_id"
+  read -r open_kind open_id < <(python3 "$AGENT_HOOK" pending "$areq" "$HERDR_ROLE" "$task" "$patch")
+  [[ "${open_kind:-}" == OPEN ]] && agent_stage "$open_id"
+  if [[ "${open_kind:-}" == BUSY ]]; then
+    notify "[판정] $task 검증 보류 ${sha:0:12} — 앞 패치의 내장 Agent 검증(요청 $open_id)이 돌고 있어 이 패치의 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정이 기록된 뒤(herdr-verify --status $task) 다시 보낸다."
+    exit 7
+  fi
 fi
 [[ -e "$record" ]] && record="${record%.md}-$(date +%s).md" # 기다리는 동안 앞 시도가 같은 번호로 ERROR 기록을 남겼을 수 있다
 git worktree prune 2>/dev/null
