@@ -1079,6 +1079,20 @@ check "[관문] 검사와 함께 뒤에서 돈 검증이 codex 실패로 넘어�
 echo ag19 >ag19.txt; vcommit ag19; : >"$WORK/hc.log"
 PATH="$V/failbin:$PATH" "$VF" --bg --criteria "$V/crit.txt" V-79 >/dev/null 2>&1; wait_for '\[판정\] V-79 검증 보류' "$WORK/hc.log"; sleep 2
 check "[관문] 첫 --bg 검증이 codex 실패로 보류(끝 코드 7)되면 요청을 만들지 않고 검증 worktree도 남기지 않음" "! grep -q 'herdr-verify hv\\.' '$WORK/hc.log' && ! grep -l '\"task\": \"V-79\"' '$D'/agent-verify/*.json >/dev/null 2>&1 && ! git worktree list --porcelain | grep -q '^worktree .*-V-79\$' && ! pgrep -f '$P/.agents/bin/herdr-verify.*V-79' >/dev/null"
+# 뒤에서 작업 잠금을 기다리는 사이 전경 호출이 그 패치의 요청을 만든 상태(잠금을 쥔 뒤 열린 요청을 만남): 뒤 실행은 Agent 호출문을 내지 않고 보류
+echo ag21 >ag21.txt; vcommit ag21; id81="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-81 2>&1 | req_id)"; : >"$WORK/hc.log"
+o1="$(HERDR_VERIFY_DETACHED=1 HERDR_VERIFY_NOTIFY=1 "$VF" --sha "$(git rev-parse HEAD)" --criteria "$V/crit.txt" V-81 2>&1)"; r1=$?
+o2="$(HERDR_VERIFY_DETACHED=1 "$VF" --sha "$(git rev-parse HEAD)" --criteria "$V/crit.txt" V-81 2>&1)"; r2=$?
+check "[S-G] 뒤 실행(--bg로 뗀 것·관문이 띄운 것)이 열린 요청을 만나면 Agent 호출문 없이 보류(끝 코드 7, --bg는 그 보류를 알림), 요청은 그대로" "[ -n '$id81' ] && [ '$r1 $r2' = '7 7' ] && ! printf '%s%s' \"\$o1\" \"\$o2\" | grep -q 'subagent_type' && grep -q 'send t13 \\[판정\\] V-81 검증 보류' '$WORK/hc.log' && ! grep -q 'herdr-verify hv\\.' '$WORK/hc.log' && [ \"\$(jq -r .status '$D/agent-verify/$id81.json')\" = pending ]"
+out="$("$VF" --probe V-NOASSIGN 2>&1)"; rc=$?
+check "--probe는 다른 작업의 요청 폴더가 있어도 원문 없는 작업에 other(끝 코드 0)" "[ -d '$D/agent-verify' ] && [ $rc -eq 0 ] && [ \"\$out\" = other ]"
+echo ag22 >ag22.txt; vcommit ag22; chmod -x "$P/.agents/hooks/verify-agent.py"
+out="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-82 2>&1)"; rc=$?; chmod +x "$P/.agents/hooks/verify-agent.py"
+check "codex 실패 뒤 hook을 쓸 수 없어 보류(끝 코드 7)해도 검증 worktree를 남기지 않음" "[ $rc -eq 7 ] && ! git worktree list --porcelain | grep -q '^worktree .*-V-82\$'"
+mkdir -p "$V/swapbin"; printf '#!/usr/bin/env bash\nprintf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/crit83.txt" >"$V/swapbin/codex"; chmod +x "$V/swapbin/codex"
+printf '[배정] V-83 x\n수용 기준: OLD-83\n' >"$V/crit83.txt"; echo ag23 >ag23.txt; vcommit ag23
+id83="$(PATH="$V/swapbin:$PATH" "$VF" --criteria "$V/crit83.txt" V-83 2>&1 | req_id)"
+check "codex가 도는 사이 재배정되면 대체 요청은 새 원문으로(프롬프트에 옛 원문 없음)" "[ -n '$id83' ] && jq -r .prompt '$D/agent-verify/$id83.json' | grep -q NEW-83 && ! jq -r .prompt '$D/agent-verify/$id83.json' | grep -q OLD-83"
 # 쓸 수 없으면(에이전트 정의 없음, hook 꺼짐) -p로 돌아가지 않고 보류
 set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
 nreq="$(ls "$D"/agent-verify/*.json | wc -l | tr -d ' ')"
