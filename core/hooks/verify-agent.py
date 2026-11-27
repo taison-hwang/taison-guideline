@@ -10,7 +10,7 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
         주 세션(agent_id 없음)이 판정 기록·verdicts.tsv·요청·검증 worktree·서브에이전트 기록을 직접 쓰는 것을 막는다.
   stop  SubagentStop hook. herdr-verifier가 끝나면 마지막 메시지에서 판정 줄을 찾아 기록 파일과 verdicts.tsv 줄
         (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 판정 줄이 없거나 받은 프롬프트가 준비된 것과 다르면 ERROR.
-  check <기록> <판정>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
+  check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치> <만료 초>   같은 역할·작업의 열린 요청을 정리하고, 같은 패치면 그 ID를 낸다.
   expire <요청 파일> <이유>   기다리다 끝난 요청을 닫는다. 시작한 요청이면 ERROR 줄을 남긴다.
 
@@ -30,6 +30,7 @@ AGENT_TYPE = "herdr-verifier"
 TOOL = "claude-agent"
 ID_RE = re.compile(r"herdr-verify ([A-Za-z0-9._-]+)")
 VERDICT_RE = re.compile(r"판정:\s*(PASS|ISSUES|BLOCKED)")
+VERDICT_LINE = re.compile(r"[*_`\s]*판정:\s*(PASS|ISSUES|BLOCKED)[*_`\s.]*")  # 마지막 줄 전체가 판정 줄일 때만
 EVIDENCE = "herdr-agent-evidence:"
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 HANDOFF = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff")
@@ -91,6 +92,7 @@ WRITE_CMD = re.compile(r"(?<![0-9&])>(?!\s*/dev/null)(?!&)|\btee\b|\bsed\s+-i|\b
 def pre(d):
     tool, ti = d.get("tool_name"), d.get("tool_input") or {}
     sub = "agent_id" in d
+    verifier = sub and d.get("agent_type") == AGENT_TYPE
     if tool == "Agent":
         prompt = (ti.get("prompt") or "").strip()
         m = ID_RE.fullmatch(prompt)
@@ -122,8 +124,8 @@ def pre(d):
                                                  "permissionDecisionReason": f"herdr: 검증 요청 {req['id']}",
                                                  "updatedInput": new}}, ensure_ascii=False))
         return
-    if sub:
-        return  # 검증 에이전트는 검증 worktree에 기록을 쓴다
+    if verifier:
+        return  # 검증 에이전트는 검증 worktree에 기록을 쓴다(다른 서브에이전트는 주 세션과 같이 막는다)
     if tool in EDIT_TOOLS:
         if protected_path(ti.get("file_path") or ti.get("notebook_path") or ""):
             deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다. 판정은 herdr-verify로 받는다.")
@@ -160,8 +162,10 @@ def transcript_messages(path):
 
 
 def verdict_in(text):
-    found = VERDICT_RE.findall(text or "")
-    return found[-1] if found else None
+    """마지막 메시지의 마지막 줄이 판정 줄이면 그 판정. 본문 중간의 인용·설명은 판정이 아니다."""
+    lines = [x for x in (text or "").splitlines() if x.strip()]
+    m = VERDICT_LINE.fullmatch(lines[-1]) if lines else None
+    return m.group(1) if m else None
 
 
 def append_tsv(req, result, model, effort, secs):
@@ -221,7 +225,7 @@ def stop(d):
     elif meta.get("agentType") != AGENT_TYPE:
         result, why = None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
     elif not result:
-        why = "검증 에이전트가 마지막 메시지에 판정 줄을 남기지 않았다."
+        why = "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
     model = model or meta.get("model") or req["model"]
     effort = meta.get("effort") or req["effort"]
     secs = time.time() - req.get("started", time.time())
@@ -243,8 +247,10 @@ def stop(d):
         if req.get("prior"):
             f.write(f"--- 앞서 codex가 판정 없이 끝나 내장 Agent로 다시 돌렸다. codex 기록: {req['prior']}\n\n")
         f.write(f"--- 하네스 기록(내장 Agent {AGENT_TYPE}, {model}/{effort}, {int(secs + 0.5)}초)\n")
-        f.write(f"{EVIDENCE} request={req['id']} agent={d.get('agent_id', '')} tool_use_id={tuid} result={final} "
-                f"prompt_sha256={req['prompt_sha256']} transcript={atp}\n")
+        f.write(EVIDENCE + " " + json.dumps({"request": req["id"], "agent": d.get("agent_id", ""), "tool_use_id": tuid,
+                                             "result": final, "task": req["task"], "patch": req["patch"],
+                                             "prompt_sha256": req["prompt_sha256"], "transcript": atp},
+                                            ensure_ascii=False) + "\n")
     append_tsv(req, final, model, effort, secs)
     req.update(status="done", result=final, agent_id=d.get("agent_id"), transcript=atp, model_used=model,
                effort_used=effort, seconds=int(secs + 0.5), finished=time.time())
@@ -252,8 +258,8 @@ def stop(d):
     remove_worktree(req)
 
 
-def check(record, result):
-    """claude-agent 판정 줄의 증거가 맞는지. 맞으면 0."""
+def check(record, result, task, patch):
+    """claude-agent 판정 줄의 증거가 맞는지(그 작업·패치의 요청에서 나온 판정인지). 맞으면 0."""
     try:
         with open(record, encoding="utf-8") as f:
             lines = [x for x in f.read().splitlines() if x.startswith(EVIDENCE)]
@@ -261,10 +267,18 @@ def check(record, result):
         return 1
     if not lines:
         return 1
-    ev = dict(kv.split("=", 1) for kv in lines[-1][len(EVIDENCE):].split() if "=" in kv)
-    path = find_request(ev.get("request", "")) if ID_RE.fullmatch(f"herdr-verify {ev.get('request', '')}") else None
+    try:
+        ev = json.loads(lines[-1][len(EVIDENCE):])
+    except ValueError:
+        return 1
+    if not isinstance(ev, dict):
+        return 1
+    rid = str(ev.get("request", ""))
+    path = find_request(rid) if ID_RE.fullmatch(f"herdr-verify {rid}") else None
     req = load(path) if path else None
     if not req or req.get("status") != "done" or req.get("result") != result or ev.get("result") != result:
+        return 1
+    if req.get("task") != task or req.get("patch") != patch or ev.get("task") != task or ev.get("patch") != patch:
         return 1
     if os.path.realpath(req.get("record", "")) != os.path.realpath(record) or req.get("tool_use_id") != ev.get("tool_use_id"):
         return 1
@@ -330,8 +344,8 @@ def main():
         except Exception as e:  # hook 오류로 워커의 다른 도구 호출을 막지 않는다. 검증 요청이면 판정이 오지 않아 관문이 보류·ERROR로 다룬다
             print(f"herdr verify-agent {cmd}: {e}", file=sys.stderr)
         return 0
-    if cmd == "check" and len(sys.argv) == 4:
-        return check(sys.argv[2], sys.argv[3])
+    if cmd == "check" and len(sys.argv) == 6:
+        return check(*sys.argv[2:])
     if cmd == "pending" and len(sys.argv) == 7:
         pending(*sys.argv[2:])
         return 0

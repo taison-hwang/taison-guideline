@@ -71,7 +71,7 @@ verdict_of() { # 같은 작업·같은 패치의 마지막 판정. ERROR(도구 
   local r s rec t
   while IFS=$'\t' read -r r s rec t; do
     [[ -n "$r" ]] || continue
-    [[ "$t" == claude-agent ]] && ! python3 "$AGENT_HOOK" check "$rec" "$r" >/dev/null 2>&1 && continue
+    [[ "$t" == claude-agent ]] && ! python3 "$AGENT_HOOK" check "$rec" "$r" "$task" "$patch" >/dev/null 2>&1 && continue
     echo "$r $s $rec"; return 0
   done < <(awk -F'\t' -v t="$task" -v p="$patch" 'NR > 1 && $4 == t && $7 == p && $8 != "ERROR" { l[++n] = $8 "\t" $6 "\t" $9 "\t" $10 }
     END { for (i = n; i > 0; i--) print l[i] }' "$tsv" 2>/dev/null)
@@ -136,6 +136,7 @@ case "$tool" in
   claude) model="${model:-fable}" ;;
   *) echo "검증 도구를 정하지 못했다. harness.env의 HERDR_VERIFIER_TOOL(또는 HERDR_WORKER_TOOL)을 정한다." >&2; exit 2 ;;
 esac
+effort_blank=""; [[ -z "$effort" ]] && effort_blank=1 # 내장 Agent는 effort를 비우면 medium(사용자 결정 2026-11-27)
 effort="${effort:-high}"
 
 codex_used_pct() { # codex 최근 rollout의 rate_limits에서 아직 재설정되지 않은 창의 쓴 비율 중 큰 값(정수). 모르면 빈 값
@@ -176,7 +177,7 @@ use_fallback() { # codex를 쓰지 못할 때 대체 도구로 바꾼다. 바꾸
   fi
   fallback_unusable=""
   echo "$1 — 대체 도구 ${fb}로 검증한다" >&2
-  tool="$fb" model="$HERDR_VERIFIER_FALLBACK_MODEL" effort="${HERDR_VERIFIER_FALLBACK_EFFORT:-medium}"
+  tool="$fb" model="$HERDR_VERIFIER_FALLBACK_MODEL" effort="${HERDR_VERIFIER_FALLBACK_EFFORT:-medium}" effort_blank="" # 대체는 대체 설정(비면 medium)을 그대로 쓴다
   [[ "$tool" == claude ]] && model="${model:-fable}"
   return 0
 }
@@ -202,7 +203,7 @@ agent_unready() { # 내장 Agent 검증을 쓸 수 없는 이유. 쓸 수 있으
   local proj f; proj="$(cd "$BIN/../.." && pwd)"
   [[ -f "$proj/.claude/agents/herdr-verifier.md" || -f "$HOME/.claude/agents/herdr-verifier.md" ]] ||
     { echo "검증 에이전트 정의(.claude/agents/herdr-verifier.md)가 없다"; return; }
-  [[ -f "$AGENT_HOOK" ]] || { echo "검증 hook(.agents/hooks/verify-agent.py)이 없다"; return; }
+  [[ -f "$AGENT_HOOK" && -x "$AGENT_HOOK" ]] || { echo "검증 hook(.agents/hooks/verify-agent.py)이 없거나 실행 권한이 없다"; return; }
   if ! jq -e '[.hooks.PreToolUse[]? | select((.matcher // "") | test("Agent")) | .hooks[]?.command | select(contains("verify-agent.py pre"))] | length > 0' \
       "$proj/.claude/settings.json" >/dev/null 2>&1 ||
     ! jq -e '[.hooks.SubagentStop[]?.hooks[]?.command | select(contains("verify-agent.py stop"))] | length > 0' "$proj/.claude/settings.json" >/dev/null 2>&1; then
@@ -220,6 +221,7 @@ use_agent() { # 이 조합이면 agent=1. 쓸 수 없으면 -p로 돌아가지 �
     exit 7
   fi
   agent=1
+  [[ -n "$effort_blank" && "$tool" == claude ]] && effort=medium # 직접 claude로 정하고 effort를 비웠을 때(대체는 이미 medium)
 }
 use_agent
 finish() { # 판정 결과 알림과 끝 코드
@@ -263,7 +265,11 @@ agent_stage() { # 요청 ID. 앞에서 실행했으면 부를 방법을 찍고 �
     notify "[판정] $task 검증 보류 ${sha:0:12} — 내장 Agent 검증 요청을 보낼 작성 세션 주소(HC_TERMINAL_ID)가 없다(횟수·오류에 세지 않음). herdr-session으로 띄운 세션에서 다시 보낸다."
     exit 7
   fi
-  hc send "$HC_TERMINAL_ID" "[판정] $task 검증 요청 ${sha:0:12} — $how. 판정이 기록되면 하네스가 이어서 처리한다(관문이면 PASS일 때 [완료]를 보낸다)." >/dev/null
+  if ! hc send "$HC_TERMINAL_ID" "[판정] $task 검증 요청 ${sha:0:12} — $how. 판정이 기록되면 하네스가 이어서 처리한다(관문이면 PASS일 때 [완료]를 보낸다)." >/dev/null 2>&1; then
+    python3 "$AGENT_HOOK" expire "$f" "작성 세션에 검증 요청을 보내지 못했다(hc send 실패)" >/dev/null
+    notify "[판정] $task 검증 보류 ${sha:0:12} — 작성 세션($HC_TERMINAL_ID)에 내장 Agent 검증 요청을 보내지 못했다(hc send 실패, 횟수·오류에 세지 않음). herdr-verify $task 를 직접 돌려 안내대로 Agent를 부르거나, 반복되면 [차단]으로 올린다."
+    exit 7
+  fi
   echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id · 작성 세션에 요청을 보내고 판정을 기다린다"
   deadline=$(($(jq -r .created "$f") + $(jq -r .max_age "$f")))
   while :; do
@@ -325,7 +331,9 @@ release() { [[ "$(cat "$lk/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$lk"; return
 trap release EXIT
 # 기다리는 동안 앞 검증이 같은 패치의 판정을 냈을 수 있다. 잠금을 쥔 뒤 다시 본다(같은 패치를 두 번 검증하지 않게)
 reuse_verdict
-if [[ -n "$agent" ]]; then # 같은 역할·작업의 열린 요청: 같은 패치면 그 요청을 다시 알리고, 다른 패치·만료는 닫는다
+# 같은 역할·작업의 열린 요청: 같은 패치면 그 요청을 다시 알리고, 다른 패치·만료는 닫는다.
+# 워커가 Claude Code면 codex를 고른 경우에도 본다(codex 실패 뒤 내장 Agent로 넘어간 요청을 다시 돌리거나 그 worktree를 덮지 않게)
+if [[ -n "$agent" || "$worker_tool" == claude ]]; then
   mkdir -p "$areq"
   open_id="$(python3 "$AGENT_HOOK" pending "$areq" "$HERDR_ROLE" "$task" "$patch" "$((HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX))")"
   [[ -n "$open_id" ]] && agent_stage "$open_id"
@@ -371,7 +379,7 @@ EOF
     # 바이트로 자르면 한글 중간이 끊겨 도구가 프롬프트를 거절한다(ohmystock 2026-11-12, 3회). 깨진 끝 글자를 버린다
     head -c 8000 "$lp" 2>/dev/null | utf8_clean
   fi
-  if [[ -n "$focus" ]]; then
+  if [[ -n "$focus" && ( -z "$agent" || -n "$last" ) ]]; then # 내장 Agent는 앞 판정이 있을 때(반박)만 작성 세션의 메모를 넘긴다
     echo
     echo "[작성 세션의 메모] 지적에 대한 작성 세션의 반박 또는 확인 요청이다. 근거로 삼지 말고 적힌 명령을 직접 실행해 확인한다."
     printf '%s\n' "$focus"
