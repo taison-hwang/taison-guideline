@@ -13,8 +13,8 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치>   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치) 또는
         "BUSY <ID>"(다른 패치가 실행 중)를 낸다.
-  expire <요청 파일> <이유> [pending]   기다리던 쪽이 요청을 닫는다(pending: 시작 전만). 낸 값: EXPIRED·ERROR·없음(안 닫음).
-  hold <요청 파일> <이유> [close]   보내기 실패·주소 없음: 시작 전이고 close면 줄 없이 닫아 EXPIRED, 아니면 지금 상태를 낸다.
+  expire <요청 파일> <이유> [pending]   기다리던 쪽이 수명 끝에 요청을 닫는다(pending: 시작 전만). 낸 값: EXPIRED·ERROR·없음(안 닫음).
+  hold <요청 파일>   보내기 실패·주소 없음: 잠금 안에서 지금 상태를 낸다(바꾸지 않는다).
   reclaim <요청 파일> [dry]   herdr-clean: 검증 worktree를 지워도 되면 FREE, 쓰는 중이면 KEEP.
 
 요청 상태 표 — 상태와 그것을 바꾸는 사건은 여기 한 곳에 적는다(README·정책 문서는 이 표를 가리킨다).
@@ -37,9 +37,11 @@ ERROR 기록·verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증
   S-F 다시 부름·다른 패치(pending)               superseded(줄 없음)               그대로 BUSY → 보류 rc 7(줄 없음,   (S-A)
                                                                                  그 판정은 --status --sha <앞 SHA>)
   S-G 앞에서 알림(herdr-verify, 바꾸지 않음)       Agent 부를 방법, rc 8             --status 안내, rc 8               그 판정을 알림(부르라고 않음)
-  S-H 뒤에서 알림·보내기 실패/주소 없음(hold)      이 실행이 만든 것: 닫기(줄 없음),  그대로, 판정을 기다린다           그 판정으로 끝냄
-                                               rc 7. 앞서 만든 것: 그대로, rc 7
-  S-I 뒤에서 기다리다 수명 끝(expire)             닫기(줄 없음), rc 7               닫기(ERROR, 수명 상한), rc 6      그 판정으로 끝냄
+  S-H 뒤에서 알림(보낼지는 상태 하나로)          보낸다                            보내지 않고 판정을 기다린다        보내지 않고 그 판정으로 끝냄
+      보내기 실패/주소 없음(hold)                그대로(닫지 않음), 보류 rc 7      그대로, 판정을 기다린다           그 판정으로 끝냄
+                                               (다시 부르면 같은 요청. 줄 없음)
+  S-I 뒤에서 기다리다 수명 끝(expire)             닫기(줄 없음), rc 7               닫기(ERROR, 수명 상한), rc 6      그 판정으로 끝냄(시작 전에 닫혔으면
+                                                                                                                  그 이유로 보류 rc 7)
   S-J herdr-clean(reclaim)                     수명 안: KEEP. 밖: 닫기, FREE      수명 안: KEEP. 밖: 닫기, FREE     FREE
       (--dry-run이면 바꾸지 않고 수명 밖은 FREE)
 
@@ -418,15 +420,10 @@ def expire(path, why, only=""):
         print(close(path, r, why))
 
 
-def hold(path, why, mode=""):
-    """표 S-H(보내기 실패·주소 없음): 잠금 안에서 다시 읽는다. 시작 전이고 mode="close"(이 실행이 만든 요청)면 줄 없이 닫고 EXPIRED.
-    그 밖에는 바꾸지 않고 지금 상태(pending·running·done·expired·superseded)를 낸다."""
+def hold(path):
+    """표 S-H(보내기 실패·주소 없음): 잠금 안에서 지금 상태를 읽어 낸다. 바꾸지 않는다(요청은 닫지 않는다)."""
     with locked(os.path.dirname(path)):
-        r = load(path) or {}
-        if r.get("status") == "pending" and mode == "close":
-            print(close(path, r, why))
-        else:
-            print(r.get("status", "missing"))
+        print((load(path) or {}).get("status", "missing"))
 
 
 def reclaim(path, dry=""):
@@ -461,7 +458,7 @@ def main():
     if cmd == "pending" and len(sys.argv) == 6:
         pending(*sys.argv[2:])
         return 0
-    if cmd == "hold" and len(sys.argv) in (4, 5):
+    if cmd == "hold" and len(sys.argv) == 3:
         hold(*sys.argv[2:])
         return 0
     if cmd == "reclaim" and len(sys.argv) in (3, 4):

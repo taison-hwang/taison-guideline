@@ -249,11 +249,11 @@ p = sys.argv[1]; d = json.load(open(p, encoding="utf-8"))
 d["prompt_sha256"] = hashlib.sha256(d["prompt"].strip().encode("utf-8")).hexdigest()
 json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)' "$f.tmp" && mv "$f.tmp" "$f" ||
     { echo "검증 요청을 만들지 못했다: $f" >&2; exit 2; }
-  agent_stage "$id" new
+  agent_stage "$id"
 }
-agent_stage() { # 요청 ID [new]. 앞에서 실행했으면 그때 상태로 안내하고 끝 코드 8(끝났으면 그 판정). 뒤에서 돌면 작성 세션에 요청을 보내고 판정을 기다린다.
+agent_stage() { # 요청 ID. 앞에서 실행했으면 그때 상태로 안내하고 끝 코드 8(끝났으면 그 판정). 뒤에서 돌면 작성 세션에 요청을 보내고 판정을 기다린다.
   # 상태를 바꾸는 일은 모두 hook(verify-agent.py)이 요청 폴더 잠금 안에서 다시 읽고 한다(상태 표 S-G·S-H·S-I). 여기서 읽는 상태는 안내를 고를 때만 쓴다
-  local id="$1" fresh="${2:-}" f="$areq/$1.json" how st deadline held
+  local id="$1" f="$areq/$1.json" how st deadline held
   how="Agent 도구로 subagent_type \"herdr-verifier\", prompt \"herdr-verify $id\" 한 줄로 부른다(덧붙이지 않는다. hook이 준비된 검증 프롬프트와 모델 $(jq -r .model "$f")·effort $(jq -r .effort "$f")로 바꿔 넣는다)"
   if [[ -z "${HERDR_VERIFY_NOTIFY:-}${HERDR_VERIFY_AGENT_WAIT:-}" ]]; then
     st="$(jq -r .status "$f")" # 안내는 이 상태 하나로 고른다
@@ -269,23 +269,30 @@ agent_stage() { # 요청 ID [new]. 앞에서 실행했으면 그때 상태로 �
     agent_result "$id" "$st" # 그사이 끝났다: 부르라고 하지 않고 그 결과를 알린다
   fi
   release # 기다리는 동안 같은 작업의 herdr-verify가 이 요청을 다시 알릴 수 있게 잠금을 푼다
-  if [[ "$(jq -r .status "$f")" == running ]]; then
+  st="$(jq -r .status "$f")" # 보낼지는 이 상태 하나로 고른다
+  case "$st" in
+    pending) ;;
+    running) ;;
+    *) agent_result "$id" "$st" ;; # 그사이 끝났다: 부르라고 보내지 않고 그 결과를 알린다
+  esac
+  if [[ "$st" == running ]]; then
     echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id 은 이미 돌고 있다. 판정을 기다린다"
   elif [[ -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "[판정] $task 검증 요청 ${sha:0:12} — $how. 판정이 기록되면 하네스가 이어서 처리한다(관문이면 PASS일 때 [완료]를 보낸다)." >/dev/null 2>&1; then
     echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id · 작성 세션에 요청을 보내고 판정을 기다린다"
   else
-    # 보내지 못했다(주소 없음·hc send 실패). 판단과 닫기는 hook이 잠금 안에서 한 번에 한다(S-H): 시작 전이면 이 실행이 만든 요청만
-    # 줄 없이 닫고(앞서 만든 요청은 둔다) 보류. 그사이 시작했거나 끝났으면 닫지 않고 그 판정을 기다린다
-    held="$(python3 "$AGENT_HOOK" hold "$f" "작성 세션에 검증 요청을 보내지 못했다" ${fresh:+close})"
+    # 보내지 못했다(주소 없음·hc send 실패). 요청은 닫지 않는다(S-H): 같은 요청을 다른 호출이 보냈거나 앞에서 받아 부를 수 있다.
+    # 시작 전이면 보류(다시 부르면 같은 요청을 안내한다. 부르지 않으면 수명 끝에 줄 없이 닫힌다). 그사이 시작했거나 끝났으면 그 판정을 따른다
+    held="$(python3 "$AGENT_HOOK" hold "$f")"
     case "$held" in
-      EXPIRED | pending)
+      pending)
         if [[ -z "${HC_TERMINAL_ID:-}" ]]; then
           notify "[판정] $task 검증 보류 ${sha:0:12} — 내장 Agent 검증 요청을 보낼 작성 세션 주소(HC_TERMINAL_ID)가 없다(횟수·오류에 세지 않음). herdr-session으로 띄운 세션에서 다시 보낸다."
         else
           notify "[판정] $task 검증 보류 ${sha:0:12} — 작성 세션($HC_TERMINAL_ID)에 내장 Agent 검증 요청을 보내지 못했다(hc send 실패, 횟수·오류에 세지 않음). herdr-verify $task 를 직접 돌려 안내대로 Agent를 부르거나, 반복되면 [차단]으로 올린다."
         fi
         exit 7 ;;
-      *) echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id — 요청을 보내지 못했지만 그사이 시작했다(상태 $held). 판정을 기다린다" ;;
+      running) echo "독립 검증(내장 Agent): $task ${sha:0:12} · 요청 $id — 요청을 보내지 못했지만 그사이 시작했다. 판정을 기다린다" ;;
+      *) agent_result "$id" "$held" ;; # 그사이 끝났다(판정·ERROR·바뀜): 그 결과를 알린다
     esac
   fi
   deadline=$(($(jq -r .created "$f") + $(jq -r .max_age "$f")))
@@ -308,7 +315,7 @@ agent_result() { # 요청 ID, 끝 상태 → 그 결과를 알리고 끝낸다
     done) finish ;;
     expired)
       [[ "$result" == ERROR ]] && { why="검증 에이전트를 띄웠지만 판정이 기록되지 않았다"; finish; }
-      notify "[판정] $task 검증 보류 ${sha:0:12} — 작성 세션이 상한 안에 검증 에이전트를 부르지 않았다(요청 $id, 횟수·오류에 세지 않음). 다시 보내거나 풀 수 없으면 [차단]으로 올린다."
+      notify "[판정] $task 검증 보류 ${sha:0:12} — 요청 $id 이 시작 전에 닫혔다: $(jq -r '.why // "요청 수명이 지났다"' "$f")(횟수·오류에 세지 않음). 다시 보내거나 풀 수 없으면 [차단]으로 올린다."
       exit 7 ;;
     *) notify "[판정] $task 검증 보류 ${sha:0:12} — 요청 $id 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)."; exit 7 ;;
   esac

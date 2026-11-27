@@ -1161,7 +1161,8 @@ fake_agent "$i4b" toolu_s4b $'지적\n판정: ISSUES'
 check "[S-F] 그 에이전트가 끝나면 그 패치의 판정이 남고, 보류 안내의 명령으로 그 판정을 봄" "[ \"\$(rows S-04)\" = 'ISSUES ' ] && c=\"\$(printf '%s' \"\$out_busy\" | grep -oE 'herdr-verify --status --sha [0-9a-f]+ S-04')\" && [ \"\$(\$c | cut -d' ' -f1)\" = ISSUES ]"
 # S-H: 작성 세션 주소가 없으면 이 실행이 만든 요청을 줄 없이 닫음
 echo s5 >s5.txt; vcommit s5; out="$(env -u HC_TERMINAL_ID HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-05 2>&1)"; rc=$?
-check "[S-H] 작성 세션 주소가 없으면 보류(rc 7)하고 만든 요청을 줄 없이 닫음" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q 'HC_TERMINAL_ID' && [ -z \"\$(rows S-05)\" ] && [ \"\$(jq -r .status \"\$(grep -l '\"task\": \"S-05\"' '$D'/agent-verify/*.json)\")\" = expired ]"
+q5="$(grep -l '"task": "S-05"' "$D"/agent-verify/*.json)"; out5="$("$VF" --criteria "$V/crit.txt" S-05 2>&1)"
+check "[S-H] 작성 세션 주소가 없으면 보류(rc 7, 줄 없음)하되 요청은 닫지 않고, 다시 부르면 같은 요청을 안내(안내대로 부르면 시작)" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q 'HC_TERMINAL_ID' && [ -z \"\$(rows S-05)\" ] && [ \"\$(jq -r .status '$q5')\" = pending ] && i5=\"\$(printf '%s' \"\$out5\" | grep -oE 'herdr-verify hv\\.[A-Za-z0-9._-]+' | head -n 1 | cut -d' ' -f2)\" && [ \"\$i5\" = \"\$(jq -r .id '$q5')\" ] && [ \"\$(pre_json \"herdr-verify \$i5\" herdr-verifier toolu_s5 | dec)\" = allow ]"
 # S-I: 뒤에서 기다리다 수명이 끝남
 echo s6 >s6.txt; vcommit s6; i6="$("$VF" --criteria "$V/crit.txt" S-06 2>&1 | req_id)"; q6="$D/agent-verify/$i6.json"; life "$q6" 3
 out="$(HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-06 2>&1)"; rc=$?
@@ -1228,6 +1229,33 @@ wait_for . "$V/r12.id"; sleep 2
 check "[S-H] 앞서 만든 요청을 다시 보내다 실패해도 그사이 시작했으면 보류하지 않고 기다림" "[ ! -e '$V/r12.rc' ] && [ \"\$(jq -r .status '$D/agent-verify/$i12.json')\" = running ]"
 fake_agent "$i12" toolu_s12 $'지적\n판정: ISSUES'; wait_for . "$V/r12.rc"
 check "[S-H] 그 판정(ISSUES)을 알리며 끝남" "[ \"\$(cat '$V/r12.rc')\" = 1 ] && grep -q '\[판정\] S-12 ISSUES' '$V/r12.out' && [ \"\$(rows S-12)\" = 'ISSUES ' ]"
+# S-H 두 보내기가 함께 실패: 먼저 실패한 호출이 시작 전 요청을 닫은 뒤 다른 호출의 보내기가 실패하면, 그 호출도 보내기 실패로 보류
+mkdir -p "$V/blockhc"; cat >"$V/blockhc/hc" <<BH
+#!/usr/bin/env bash
+: >"$V/\$BLOCK_TAG.in"; while [ ! -e "$V/\$BLOCK_TAG.go" ]; do sleep 0.2; done; exit 1
+BH
+chmod +x "$V/blockhc/hc"; rm -f "$V"/b13*.in "$V"/b13*.go "$V"/b13*.rc
+echo s13 >s13.txt; vcommit s13
+( PATH="$V/blockhc:$PATH" BLOCK_TAG=b13a HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-13 >"$V/b13a.out" 2>&1; echo $? >"$V/b13a.rc" ) &
+wait_for . "$V/b13a.in"
+( PATH="$V/blockhc:$PATH" BLOCK_TAG=b13b HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-13 >"$V/b13b.out" 2>&1; echo $? >"$V/b13b.rc" ) &
+wait_for . "$V/b13b.in"; touch "$V/b13a.go"; wait_for . "$V/b13a.rc"; touch "$V/b13b.go"; wait_for . "$V/b13b.rc"
+check "[S-H] 두 보내기가 함께 실패하면 둘 다 보내기 실패로 보류(rc 7, 수명 만료 안내·줄 없음)" "[ \"\$(cat '$V/b13a.rc') \$(cat '$V/b13b.rc')\" = '7 7' ] && grep -q 'hc send 실패' '$V/b13a.out' && grep -q 'hc send 실패' '$V/b13b.out' && ! grep -q '상한 안에\|그사이 시작했다' '$V/b13b.out' && [ -z \"\$(rows S-13)\" ]"
+# S-H 한 호출의 보내기 실패가, 같은 요청을 보내고 기다리는 다른 호출의 요청을 닫지 않는다
+rm -f "$V"/b15*; echo s15 >s15.txt; vcommit s15
+( PATH="$V/blockhc:$PATH" BLOCK_TAG=b15a HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-15 >"$V/b15a.out" 2>&1; echo $? >"$V/b15a.rc" ) &
+wait_for . "$V/b15a.in"
+( HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-15 >"$V/b15b.out" 2>&1; echo $? >"$V/b15b.rc" ) &
+sleep 3; touch "$V/b15a.go"; wait_for . "$V/b15a.rc"; sleep 2; q15="$(grep -l '"task": "S-15"' "$D"/agent-verify/*.json)"; i15="$(jq -r .id "$q15")"
+check "[S-H] 보내기에 실패한 호출은 보류하되, 같은 요청을 보내고 기다리는 호출의 요청은 닫지 않음" "[ \"\$(cat '$V/b15a.rc')\" = 7 ] && [ ! -e '$V/b15b.rc' ] && [ \"\$(jq -r .status '$q15')\" = pending ] && grep -q 'S-15 검증 요청' '$WORK/hc.log'"
+pre_json "herdr-verify $i15" herdr-verifier toolu_s15 >/dev/null; fake_agent "$i15" toolu_s15 '판정: PASS'; wait_for . "$V/b15b.rc"
+check "[S-H] 그 요청을 부르면 기다리던 호출이 그 판정(PASS)으로 끝남" "[ \"\$(cat '$V/b15b.rc')\" = 0 ] && [ \"\$(rows S-15)\" = 'PASS ' ]"
+# S-H 뒤에서 다시 부르는 사이 판정이 기록되면, 요청을 보내지 않고 그 판정을 알린다
+echo s14 >s14.txt; vcommit s14; i14="$("$VF" --criteria "$V/crit.txt" S-14 2>&1 | req_id)"; pre_json "herdr-verify $i14" herdr-verifier toolu_s14 >/dev/null
+FAKE_AGENT_SAVE="$V/stop14.json" fake_agent "$i14" toolu_s14 $'지적\n판정: ISSUES'
+printf 'python3 "%s" stop <"%s"\n' "$AH" "$V/stop14.json" >"$V/race-stop14.sh"; rm -f "$V/r14.mark"
+out="$(PATH="$V/racejq:$PATH" RACE_ON=.model RACE_DO="$V/race-stop14.sh" RACE_MARK="$V/r14.mark" HERDR_VERIFY_AGENT_WAIT=1 "$VF" --criteria "$V/crit.txt" S-14 2>&1)"; rc=$?
+check "[S-H] 뒤에서 다시 부르는 사이 끝났으면 요청을 보내지 않고 그 판정(ISSUES)을 알림" "[ -e '$V/r14.mark' ] && [ $rc -eq 1 ] && ! grep -q 'S-14 검증 요청' '$WORK/hc.log' && printf '%s' \"\$out\" | grep -q '\[판정\] S-14 ISSUES' && [ \"\$(rows S-14)\" = 'ISSUES ' ]"
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"; export HERDR_TOOL=codex
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
 cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME CODEX_HOME HERDR_TOOL
