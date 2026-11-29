@@ -14,6 +14,8 @@
 # --bg: 지금 HEAD를 역할별 검사용 worktree에서 뒤에서 검사한다. 곧바로 "[진행] <작업> 커밋 <SHA> 검사 중(뒤에서) 예상 …"을
 # 보내고, PASS면 그 SHA로 [완료]를 보낸다. FAIL이면 [완료]를 보내지 않고 이 세션과 Orchestrator에 알린다.
 # 그동안 이 worktree에서 같은 묶음의 다음 작업을 이어 할 수 있다(검사는 커밋된 SHA만 본다).
+# 독립 검증이 함께 돌면 예상은 "검사 예상 … · 독립 검증 예상 …"으로 따로 적는다(검증 예상은 verdicts.tsv의 지난 판정 시간).
+# 같은 작업·SHA의 뒤 실행은 하나만 돈다(아래 "뒤 실행 표지"). 도는 동안 다시 보내면 앞 실행의 상태만 [진행]으로 알린다.
 # 영향 검사(HERDR_CHECK_AFFECTED_CMD가 있을 때): 일반 작업의 [완료] 관문은 기본 브랜치와 갈라진 뒤 바뀐 파일에 영향을 받는
 # 검사만 돌린다(herdr-check --affected). 붙는 표시는 "영향 검사 PASS <SHA>"다. 명령이 없으면 전체 검사다.
 # 경량 작업([배정]에 `등급: 경량`): [완료]는 바뀐 파일만 빠르게 검사(herdr-check --light)하고 보낸다. 바뀐 줄이
@@ -189,6 +191,71 @@ predict() { # 지난 실제 검사(PASS) 시간으로 예상을 만든다
     }' "$dir/checks.tsv" 2>/dev/null || echo "미상(지난 검사 기록 없음)"
 }
 
+predict_verify() { # 지난 독립 검증 판정(ERROR 빼고) 시간으로 예상을 만든다. 검사 예상과 섞지 않는다(검사는 몇십 초, 검증은 몇 분~몇십 분)
+  awk -F'\t' 'NR > 1 && $8 != "ERROR" && $13 ~ /^[0-9]+$/ { s[n++] = $13 + 0 }
+    END {
+      if (!n) { print "미상(지난 판정 기록 없음)"; exit }
+      from = n > 20 ? n - 20 : 0; m = 0
+      for (i = from; i < n; i++) if (s[i] > m) m = s[i]
+      m = int((m + 59) / 60); if (m < 1) m = 1
+      printf "최대 %dm(지난 판정 %d회 중)", m, n - from
+    }' "$dir/verdicts.tsv" 2>/dev/null || echo "미상(지난 판정 기록 없음)"
+}
+
+# 뒤 실행 표지: 역할·말머리·작업·SHA마다 뒤에서 도는 검사(와 독립 검증)는 하나만 둔다. 살아 있는 동안 같은 보고를 다시 보내면
+# 새로 띄우지 않고 앞 실행의 상태만 알린다(P-05 2026-11-30: 검증이 도는 동안 [완료]를 다시 보내 뒤 실행이 둘 돌고, 판정 하나가
+# [판정]·[진행] 두 번씩 갔다). 표지는 폴더(mkdir — 한 번에 하나만 성공)이고 pid(뒤 실행)·spawn(띄운 프로세스)·started·vpid를 담는다.
+# 뒤 실행이 끝나거나, 검사 FAIL처럼 다시 보내도 되는 결과를 알린 뒤에는 걷는다. 쥔 프로세스가 없으면 낡은 표지로 보고 걷는다.
+safe_of() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
+run_mark() { # 작업 SHA → 표지 경로
+  local kind=c; [[ "$message" == "[병합완료]"* ]] && kind=m
+  printf '%s/.%s.bg-%s-%s-%s.run' "$dir" "$HERDR_ROLE" "$kind" "$(safe_of "$1")" "${2:0:12}"
+}
+run_busy() { # 표지 → 살아 있는 뒤 실행이 쥐고 있으면 참
+  local m="$1" p
+  [[ -d "$m" ]] || return 1
+  # 뒤 실행이 적은 pid가 있으면 그것만 본다. 아직 없으면 띄운 프로세스(spawn), 그것도 없으면(막 만든 표지) 1분 동안 살아 있다고 본다
+  p="$(cat "$m/pid" 2>/dev/null)"; [[ -n "$p" ]] || p="$(cat "$m/spawn" 2>/dev/null)"
+  if [[ -n "$p" ]]; then kill -0 "$p" 2>/dev/null; return; fi
+  [[ -z "$(find "$m" -maxdepth 0 -mmin +1 2>/dev/null)" ]]
+}
+claim_run() { # 표지 → 쥐면 참. 살아 있는 뒤 실행이 쥐고 있으면 거짓
+  local m="$1"
+  while ! mkdir "$m" 2>/dev/null; do
+    run_busy "$m" && return 1
+    mv "$m" "$m.stale.$$" 2>/dev/null && rm -rf "$m.stale.$$"
+  done
+  date +%s >"$m/started"
+}
+hhmm() { date -r "$1" '+%H:%M' 2>/dev/null || date -d "@$1" '+%H:%M'; }
+running_note() { # 표지 작업 SHA → 앞 실행의 상태를 이 세션에 찍고 Orchestrator에 [진행]을 한 번 보낸다([완료]는 보내지 않는다)
+  local m="$1" task="$2" sha="$3" started st vpid vst holder vlk now
+  started="$(cat "$m/started" 2>/dev/null)"; now="$(date +%s)"; started="${started:-$now}"
+  st="$("$check" --status-of "$sha" 2>/dev/null)"
+  case "$st" in
+    PASS\ * | AFFECTED\ * | LIGHT\ *) st="$(state_label "$st")" ;;
+    FAIL\ *) st="검사 FAIL" ;;
+    UNSET) st="검사 미설정" ;;
+    *) st="검사 끝나지 않음" ;;
+  esac
+  vpid="$(cat "$m/vpid" 2>/dev/null)" vst=""
+  if [[ -n "$vpid" ]] && kill -0 "$vpid" 2>/dev/null; then
+    # herdr-verify의 작업 잠금(같은 역할·작업의 검증은 하나씩)을 이 검증이 쥐었는지로 실행과 차례 대기를 가른다
+    vlk="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/$HERDR_PROJECT/$HERDR_ROLE-$(safe_of "$task").lockd"
+    holder="$(cat "$vlk/pid" 2>/dev/null)"
+    if [[ "$holder" == "$vpid" ]]; then vst=" · 독립 검증 실행 중(PID $vpid)"
+    else vst=" · 독립 검증 차례 대기(같은 작업의 앞 검증 PID ${holder:-?})"; fi
+  elif [[ -z "$vpid" && "$(cat "$m/what" 2>/dev/null)" == *독립* ]]; then
+    vst=" · 독립 검증 시작 전"
+  elif [[ -n "$vpid" ]]; then
+    vst=" · 독립 검증 끝($("$BIN/herdr-verify" --status --sha "$sha" "$task" 2>/dev/null | cut -d' ' -f1)), 결과를 보내는 중"
+  fi
+  local state
+  state="$(hhmm "$started") 시작, $(( (now - started) / 60 ))분째 · ${st}${vst}"
+  echo "같은 보고(${task} ${sha:0:12})가 이미 뒤에서 돌고 있어 새로 띄우지 않았다: ${state}. 결과는 앞 실행이 한 번 보낸다."
+  send "[진행] $task 커밋 ${sha:0:12} 같은 보고가 이미 뒤에서 돌고 있어 새로 띄우지 않았다(${state}). 결과는 앞 실행이 한 번 보낸다"
+}
+
 prepare_wt() { # 경로 SHA. 이 저장소의 검사용 worktree를 그 SHA로 맞춘다. 다른 저장소의 것이 남아 있으면 새로 만든다
   local wt="$1" sha="$2" mine
   mine="$(git rev-parse --path-format=absolute --git-common-dir)"
@@ -242,19 +309,24 @@ if [[ $mode == run ]]; then
     exit 0
   fi
   export HERDR_CHECK_LOG="$dir/.$HERDR_ROLE.check-$short.log"
+  mark="$(run_mark "$task" "$bg_sha")"
+  [[ -d "$mark" ]] && echo $$ >"$mark/pid"
+  release_run() { [[ "$(cat "$mark/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$mark"; return 0; } # 다시 보내도 되는 결과를 알린 뒤·끝날 때
+  trap 'release_run' EXIT
   vpid=""
   if [[ -n "${HERDR_BG_VERIFY:-}" ]]; then
     # 독립 검증 서브에이전트는 검사와 서로의 결과를 쓰지 않으므로 함께 돌린다. 검사가 실패해도 끝까지 돌려 판정을 남긴다
-    vout="$dir/.$HERDR_ROLE.verify-$short.out"
+    vout="$dir/.$HERDR_ROLE.bg-$(safe_of "$task")-$short.verify.out"
     # 뒤에서 돈다고 표시한다: codex 실패로 내장 Agent에 넘어가면 요청을 만들지 않고 보류(끝 코드 7)한다(Agent는 작성 세션만 부른다)
     HERDR_VERIFY_DETACHED=1 "$BIN/herdr-verify" --sha "$bg_sha" "$task" >"$vout" 2>&1 </dev/null &
     vpid=$!
+    [[ -d "$mark" ]] && echo "$vpid" >"$mark/vpid"
   fi
   mkdir -p "$(dirname "$wt")"
   . "$BIN/herdr-lock.sh"
-  trap 'herdr_unlock "$wt"' EXIT
+  trap 'herdr_unlock "$wt"; release_run' EXIT
   # 끝 코드 파일은 작업마다 따로 둔다: 같은 SHA를 다른 작업이 함께 보내면 서로의 파일을 지워 PASS를 FAIL로 읽었다(H-07 시험)
-  rcf="$dir/.$HERDR_ROLE.check-$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_')-$short.rc"; rm -f "$rcf"
+  rcf="$dir/.$HERDR_ROLE.check-$(safe_of "$task")-$short.rc"; rm -f "$rcf"
   ( # 같은 역할의 검사는 검사 폴더 하나를 같이 쓴다. 뒤 검사는 앞 검사가 끝난 뒤에 폴더를 제 커밋으로 맞춘다
     herdr_lock "$wt"
     if prepare_wt "$wt" "$bg_sha"; then
@@ -305,6 +377,7 @@ if [[ $mode == run ]]; then
        [[ -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "[검사 보류] $task 커밋 $short — 디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). 로그: $HERDR_CHECK_LOG. 하네스 캐시 정리로도 모자라므로 herdr-report \"[차단] $task 디스크 여유 부족 …\"로 올린다." >/dev/null
        send "[진행] $task 커밋 $short 디스크 여유 부족으로 검사 보류" ;;
     7) [[ -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "[검사 빠짐] $task 커밋 $short — 검사 줄이 대기열에서 빠졌다(herdr-queue drop, 실패 아님). ${message%%\]*}]는 보내지 않았다. 다시 보내려면 herdr-report --bg." >/dev/null
+       release_run # 다시 보내면 새로 돈다
        [[ -n "$vpid" ]] && wait "$vpid" ;;
     *) tag="${message%%\]*}]"
        note="[검사 FAIL] $task 커밋 $short — ${tag}를 보내지 않았다. 로그: $HERDR_CHECK_LOG"
@@ -312,6 +385,7 @@ if [[ $mode == run ]]; then
        [[ -n "$vpid" && "$early" != BLOCKED ]] && note="$note 같이 돌던 독립 검증은 끝까지 돌고 판정이 나오면 따로 알린다(같은 패치로 다시 보내면 그 판정을 그대로 쓴다)."
        [[ -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "$note" >/dev/null
        send "[진행] $task 커밋 $short 검사 FAIL, 작성 세션이 고치는 중"
+       release_run # 같은 패치로 다시 보내면 새로 돈다(돌던 검증의 판정은 그대로 쓴다)
        if [[ -n "$vpid" && "$early" != BLOCKED ]]; then # 판정은 herdr-verify 가 verdicts.tsv 에 남긴다. 작성 세션에만 알린다(완료 보고는 보내지 않는다)
          wait "$vpid"; vrc=$?
          vstate="$("$BIN/herdr-verify" --status --sha "$bg_sha" "$task" 2>/dev/null)"
@@ -322,13 +396,18 @@ if [[ $mode == run ]]; then
 fi
 
 start_bg() { # SHA [영향 검사 기준] [verify]. 그 SHA를 뒤에서 검사(와 독립 검증)하고 결과대로 보낸다. 기준이 없으면 전체 검사
-  local sha="$1" task ahead detach what=검사
+  local sha="$1" task ahead detach what=검사 est mark
   task="$(task_of "$message")"
-  [[ -n "${3:-}" ]] && what="검사·독립 검증"
+  mark="$(run_mark "$task" "$sha")"
+  claim_run "$mark" || { running_note "$mark" "$task" "$sha"; exit; } # 같은 보고가 이미 뒤에서 돈다
+  est="예상 $(predict)"
+  [[ -n "${3:-}" ]] && what="검사·독립 검증" est="검사 예상 $(predict) · 독립 검증 예상 $(predict_verify)"
+  printf '%s\n' "$what" >"$mark/what"
   ahead="$("$BIN/herdr-queue" ahead 2>/dev/null || echo 0)"
-  send "[진행] $task 커밋 ${sha:0:12} ${what} 중(뒤에서) 예상 $(predict) · 대기열 ${ahead}건" || exit 1
+  send "[진행] $task 커밋 ${sha:0:12} ${what} 중(뒤에서) $est · 대기열 ${ahead}건" || { rm -rf "$mark"; exit 1; }
   detach=(nohup); command -v setsid >/dev/null && detach=(setsid nohup) # 턴이 끝나도 검사가 살아 있게 한다
-  HERDR_BG_BASE="${2:-}" HERDR_BG_VERIFY="${3:-}" "${detach[@]}" "$BIN/herdr-report" --bg-run "$sha" "$message" >"$dir/.$HERDR_ROLE.bg-${sha:0:12}.out" 2>&1 </dev/null &
+  HERDR_BG_BASE="${2:-}" HERDR_BG_VERIFY="${3:-}" "${detach[@]}" "$BIN/herdr-report" --bg-run "$sha" "$message" >"$dir/.$HERDR_ROLE.bg-$(safe_of "$task")-${sha:0:12}.out" 2>&1 </dev/null &
+  echo $! >"$mark/spawn"
   echo "${what}를 뒤에서 돌린다(${sha:0:12}). 모두 PASS면 ${message%%\]*}]가 자동으로 가고, 아니면 이 세션에 알림이 온다."
 }
 
@@ -359,6 +438,9 @@ if [[ $gated -eq 1 ]]; then
       [[ $mode == fg ]] && mode=bg # 메인 체크아웃에서는 그 자리에서 검사하지 않는다
     fi
   fi
+  # 같은 보고의 뒤 실행이 아직 돌면(판정이 막 기록돼 결과를 보내기 전 포함) 여기서 따로 보내지 않는다. 결과는 그 실행이 한 번 보낸다
+  mark="$(run_mark "$(task_of "$message")" "$target_sha")"
+  run_busy "$mark" && { running_note "$mark" "$(task_of "$message")" "$target_sha"; exit; }
   if [[ $linked -eq 1 && "$message" == "[완료]"* ]]; then state="$("$check" --status)"; else state="$("$check" --status-of "$target_sha")"; fi
   grade="$(grade_of "$(task_of "$message")")"
   main_head="${main_head:-$(git -C "$(dirname "$common")" rev-parse HEAD)}"

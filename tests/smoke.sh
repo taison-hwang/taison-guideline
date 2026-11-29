@@ -679,6 +679,8 @@ env | grep -E '^(HERDR_ROLE|HC_TERMINAL_ID|CLAUDECODE)=' >>"$V/agent.env"
 cat >"$V/prompt.last"
 v="\$(cat "$V/verdict.next" 2>/dev/null || echo PASS)"
 [ "\$v" = SLOW ] && { sleep 3; v=PASS; }
+# GATE: gate.open 이 생길 때까지 돌다가 gate.verdict 의 판정을 쓴다(검증이 실제로 도는 동안 재요청을 보내는 시험)
+[ "\$v" = GATE ] && { while [ ! -e "$V/gate.open" ]; do sleep 0.2; done; v="\$(cat "$V/gate.verdict")"; }
 # QUEUE: 실제 herdr-queue로 짧은 명령을 넣는다(앞 자리를 다른 줄이 쥐고 있으면 대기열에서 기다린다). RUNLONG: 오래 실행한다
 [ "\$v" = QUEUE ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 1 >/dev/null 2>&1; v=PASS; }
 [ "\$v" = RUNLONG ] && { sleep 97.3; v=PASS; }
@@ -763,6 +765,55 @@ touch broken.txt; vcommit broken; echo SLOW >"$V/verdict.next"; : >"$WORK/hc.log
 "$R" --bg "[완료] V-04 x" >/dev/null 2>&1; wait_for "V-04 커밋 .* 검사 FAIL" "$WORK/hc.log"; sleep 1
 wait_for "send t13 \\[판정\\] V-04" "$WORK/hc.log"
 check "검사 FAIL이어도 검증은 끝까지 돌아 판정을 남기고 작성 세션에만 알림" "awk -F'\t' '\$4==\"V-04\" && \$8==\"PASS\"' '$D/verdicts.tsv' | grep -q . && grep -q 'send t13 \\[판정\\] V-04 PASS' '$WORK/hc.log' && ! grep -q 'send t9 \\[완료\\] V-04' '$WORK/hc.log'"
+# H-07: 같은 작업·SHA의 재요청과 진행 알림의 예상(P-05 0ed95be 2026-11-30: 검증이 도는 동안 [완료]를 다시 보내 뒤 실행이 둘 돌고,
+# 판정 하나가 [판정]·[진행] 두 번씩 갔다. 진행 알림의 "예상 최대 1m"은 검사 시간만 본 값이었다)
+hcn() { grep -cF -- "$1" "$WORK/hc.log"; }
+agents() { wc -l <"$V/agent.log" | tr -d ' '; }
+wait_agents() { local i; for i in $(seq 1 150); do [ "$(agents)" -gt "$1" ] && return 0; sleep 0.2; done; return 1; }
+wait_n() { local i; for i in $(seq 1 150); do [ "$(hcn "$1")" -ge "$2" ] && return 0; sleep 0.2; done; return 1; }
+gate() { rm -f "$V/gate.open"; echo "$1" >"$V/gate.verdict"; echo GATE >"$V/verdict.next"; }
+git -C "$VG" worktree add -q "$V/v30" -b v30 main; assign V-30 "$V/v30"; cd "$V/v30"
+echo e >e.txt; vcommit e; s30="$(git rev-parse --short=12 HEAD)"; gate ISSUES; n0="$(agents)"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-30 첫 보고" >/dev/null 2>&1; wait_agents "$n0"
+out="$("$R" "[완료] V-30 상태 확인" 2>&1)"
+check "[H-07] 검증이 도는 동안 같은 작업·SHA를 다시 보내면 새로 띄우지 않고 앞 실행의 상태(독립 검증 실행 중)를 알림" "[ \"\$(hcn \"[진행] V-30 커밋 $s30 검사·독립 검증 중(뒤에서)\")\" = 1 ] && [ \"\$(hcn \"[진행] V-30 커밋 $s30 같은 보고가 이미 뒤에서 돌고 있어\")\" = 1 ] && grep -q \"V-30 커밋 $s30 같은 보고가 이미 뒤에서 돌고 있어.*독립 검증 실행 중\" '$WORK/hc.log' && printf '%s' \"\$out\" | grep -q '독립 검증 실행 중'"
+check "[H-07] 대기 중 재요청은 [완료]를 보내지 않음" "[ \"\$(hcn '[완료] V-30')\" = 0 ]"
+check "[H-07] 검사·독립 검증 [진행]은 검사 예상과 독립 검증 예상을 따로 적음" "grep -qE \"send t9 \\[진행\\] V-30 커밋 $s30 검사·독립 검증 중\\(뒤에서\\) 검사 예상 최대 [0-9]+m\\(지난 PASS [0-9]+회 중\\) · 독립 검증 예상 최대 [0-9]+m\\(지난 판정 [0-9]+회 중\\) · 대기열\" '$WORK/hc.log'"
+touch "$V/gate.open"; wait_for "V-30 커밋 $s30 독립 검증 ISSUES" "$WORK/hc.log"; sleep 3
+check "[H-07] 판정 하나는 작성 세션 [판정] 한 번, Orchestrator [진행] 한 번만(검증도 한 번)" "[ \"\$(hcn 'send t13 [판정] V-30 ISSUES')\" = 1 ] && [ \"\$(hcn \"send t9 [진행] V-30 커밋 $s30 독립 검증 ISSUES\")\" = 1 ] && [ \"\$(agents)\" = $((n0 + 1)) ]"
+# 동시에 보낸 같은 보고
+git -C "$VG" worktree add -q "$V/v31" -b v31 main; assign V-31 "$V/v31"; cd "$V/v31"
+echo f >f.txt; vcommit f; s31="$(git rev-parse --short=12 HEAD)"; gate PASS; n0="$(agents)"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-31 a" >/dev/null 2>&1 & "$R" --bg "[완료] V-31 a" >/dev/null 2>&1 & wait %1 %2 2>/dev/null; wait_agents "$n0"; sleep 1
+check "[H-07] 동시에 보낸 같은 보고는 하나만 뒤에서 돌림" "[ \"\$(hcn \"[진행] V-31 커밋 $s31 검사·독립 검증 중(뒤에서)\")\" = 1 ] && [ \"\$(hcn \"[진행] V-31 커밋 $s31 같은 보고가 이미 뒤에서 돌고 있어\")\" = 1 ]"
+touch "$V/gate.open"; wait_for "\\[완료\\] V-31 a" "$WORK/hc.log"; sleep 3
+check "[H-07] 동시 요청의 [완료]는 한 번만 감" "[ \"\$(hcn 'send t9 [완료] V-31 a · 검사 PASS')\" = 1 ] && [ \"\$(agents)\" = $((n0 + 1)) ]"
+: >"$WORK/hc.log"; "$R" "[완료] V-31 다시" >/dev/null 2>&1
+check "[H-07] 끝난 뒤 다시 보내면 지금처럼 판정을 붙여 곧바로 보냄" "grep -q \"send t9 \\[완료\\] V-31 다시 · 독립 검증 PASS $s31\" '$WORK/hc.log'"
+# 새 SHA, 다른 작업은 앞 실행이 돌아도 새로 띄운다
+git -C "$VG" worktree add -q "$V/v32" -b v32 main; assign V-32 "$V/v32"; assign V-33 "$V/v32"; cd "$V/v32"
+echo g >g.txt; vcommit g; s32a="$(git rev-parse --short=12 HEAD)"; gate PASS; n0="$(agents)"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-32 첫" >/dev/null 2>&1; wait_agents "$n0"
+"$R" --bg "[완료] V-33 같은 SHA" >/dev/null 2>&1
+echo g2 >>g.txt; vcommit g2; s32b="$(git rev-parse --short=12 HEAD)"
+"$R" --bg "[완료] V-32 고침" >/dev/null 2>&1
+check "[H-07] 다른 작업(같은 SHA)과 새 SHA는 앞 실행이 돌아도 새로 띄움" "[ \"\$(hcn \"[진행] V-33 커밋 $s32a 검사·독립 검증 중(뒤에서)\")\" = 1 ] && [ \"\$(hcn \"[진행] V-32 커밋 $s32b 검사·독립 검증 중(뒤에서)\")\" = 1 ] && [ \"\$(hcn '이미 뒤에서 돌고 있어')\" = 0 ]"
+touch "$V/gate.open"; wait_for "\\[완료\\] V-32 고침" "$WORK/hc.log"; wait_for "\\[완료\\] V-33 같은 SHA" "$WORK/hc.log"; wait_for "\\[완료\\] V-32 첫" "$WORK/hc.log"
+check "[H-07] 세 보고가 각각 제 SHA의 검사·판정으로 한 번씩 감(중복 제거로 빠진 결과 없음)" "[ \"\$(hcn \"send t9 [완료] V-32 첫 · 검사 PASS $s32a\")\" = 1 ] && [ \"\$(hcn \"send t9 [완료] V-33 같은 SHA · 검사 PASS $s32a\")\" = 1 ] && grep -q \"send t9 \\[완료\\] V-32 고침 · 검사 PASS .* · 독립 검증 PASS $s32b\" '$WORK/hc.log'"
+# 검사 FAIL을 알린 뒤에는 검증이 아직 돌아도 같은 SHA를 다시 보낼 수 있다(실패 뒤 복구)
+git -C "$VG" worktree add -q "$V/v34" -b v34 main; assign V-34 "$V/v34"; cd "$V/v34"
+touch broken.txt; vcommit broken34; s34="$(git rev-parse --short=12 HEAD)"; gate PASS; n0="$(agents)"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-34 x" >/dev/null 2>&1; wait_for "V-34 커밋 $s34 검사 FAIL" "$WORK/hc.log"
+"$R" --bg "[완료] V-34 재시도" >/dev/null 2>&1
+check "[H-07] 검사 FAIL을 알린 뒤 같은 SHA 재시도는 새로 돎" "[ \"\$(hcn \"[진행] V-34 커밋 $s34 검사·독립 검증 중(뒤에서)\")\" = 2 ] && [ \"\$(hcn '이미 뒤에서 돌고 있어')\" = 0 ]"
+wait_n "V-34 커밋 $s34 검사 FAIL, 작성 세션" 2; touch "$V/gate.open"; wait_n "send t13 [판정] V-34" 2
+# 판정을 남기지 못한(ERROR) 뒤에도 같은 SHA를 다시 보낼 수 있다
+git -C "$VG" worktree add -q "$V/v35" -b v35 main; assign V-35 "$V/v35"; cd "$V/v35"
+echo h >h.txt; vcommit h; s35="$(git rev-parse --short=12 HEAD)"; echo SILENT >"$V/verdict.next"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-35 x" >/dev/null 2>&1; wait_for "V-35 커밋 $s35 독립 검증 실패(판정 없음)" "$WORK/hc.log"; sleep 1
+echo PASS >"$V/verdict.next"; "$R" --bg "[완료] V-35 x" >/dev/null 2>&1; wait_for "\\[완료\\] V-35 x" "$WORK/hc.log"
+check "[H-07] 판정 없이 끝난 뒤 같은 SHA를 다시 보내면 새로 돌아 [완료]" "[ \"\$(hcn \"[진행] V-35 커밋 $s35 검사·독립 검증 중(뒤에서)\")\" = 2 ] && grep -q \"send t9 \\[완료\\] V-35 x · 검사 PASS .* · 독립 검증 PASS $s35\" '$WORK/hc.log'"
+echo PASS >"$V/verdict.next"
 # 판정 줄을 남기지 않으면 BLOCKED, [배정] 원문이 없으면 실행하지 않음
 cd "$V/v1"; echo SILENT >"$V/verdict.next"; printf '목표: x\n' >"$V/crit.txt"; echo d >d.txt; vcommit d
 "$VF" --criteria "$V/crit.txt" V-05 >/dev/null 2>&1; rc=$?
