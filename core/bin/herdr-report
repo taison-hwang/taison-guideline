@@ -253,7 +253,8 @@ if [[ $mode == run ]]; then
   mkdir -p "$(dirname "$wt")"
   . "$BIN/herdr-lock.sh"
   trap 'herdr_unlock "$wt"' EXIT
-  rcf="$dir/.$HERDR_ROLE.check-$short.rc"; rm -f "$rcf"
+  # 끝 코드 파일은 작업마다 따로 둔다: 같은 SHA를 다른 작업이 함께 보내면 서로의 파일을 지워 PASS를 FAIL로 읽었다(H-07 시험)
+  rcf="$dir/.$HERDR_ROLE.check-$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_')-$short.rc"; rm -f "$rcf"
   ( # 같은 역할의 검사는 검사 폴더 하나를 같이 쓴다. 뒤 검사는 앞 검사가 끝난 뒤에 폴더를 제 커밋으로 맞춘다
     herdr_lock "$wt"
     if prepare_wt "$wt" "$bg_sha"; then
@@ -280,7 +281,8 @@ if [[ $mode == run ]]; then
   if [[ $early == ISSUES ]]; then echo "독립 검증 ISSUES 로 관문 검사를 거뒀다(끝 코드 $rc, 실패 아님)"; exit 0; fi
   case $rc in
     0 | 3)
-      if [[ $rc -eq 0 ]]; then label="$(state_label "$(cd "$wt" && "$check" --status)")"; else label="검사 미설정"; fi
+      # 검사 폴더는 잠금을 푼 뒤 다음 SHA의 검사로 넘어갔을 수 있다: 폴더가 아니라 이 SHA의 기록으로 표시를 만든다
+      if [[ $rc -eq 0 ]]; then label="$(state_label "$("$check" --status-of "$bg_sha")")"; else label="검사 미설정"; fi
       if [[ -n "$vpid" ]]; then
         [[ $early == BLOCKED ]] && exit 0 # 판정은 이미 전했다
         wait "$vpid"; vrc=$?
