@@ -857,6 +857,42 @@ out="$("$R" "[완료] V-43 상태" 2>&1)"
 check "[H-07] 검증이 끝나고 검사가 남았으면 '검사 기다림'으로 알리고 [완료]는 아직 보내지 않음" "printf '%s' \"\$out\" | grep -q '독립 검증 끝(PASS), 검사 기다림' && ! printf '%s' \"\$out\" | grep -q '결과를 보내는 중' && [ \"\$(hcn '[완료] V-43')\" = 0 ]"
 rm -f "$V/check.hold"; wait_for "\\[완료\\] V-43 x" "$WORK/hc.log"; sleep 2
 check "[H-07] 검사가 끝나면 [완료]가 한 번" "[ \"\$(hcn 'send t9 [완료] V-43')\" = 1 ]"
+# H-07 2회째 지적
+hcl() { grep -c "^send $1" "$WORK/hc.log"; } # 받은 전송만(FAILED 줄 빼고)
+set_env "s|^HERDR_CHECK_CMD=.*|HERDR_CHECK_CMD=\"while [ -e $V/check.hold ]; do sleep 0.2; done; test ! -e $V/checkfail\"|" "$P/.agents/harness.env"
+# 1) 먼저 쥔 요청의 [진행] 전송이 오래 걸려도(표지가 1분보다 오래돼도) 기다리던 같은 요청은 표지를 빼앗지 않는다
+git -C "$VG" worktree add -q "$V/v44" -b v44 main; assign V-44 "$V/v44"; cd "$V/v44"
+echo l >l.txt; vcommit l; s44="$(git rev-parse --short=12 HEAD)"; echo PASS >"$V/verdict.next"; n0="$(agents)"; : >"$WORK/hc.log"
+hold_hc "[진행] V-44 커밋 $s44 검사·독립 검증 중" 3 0
+"$R" --bg "[완료] V-44 첫" >/dev/null 2>&1 & p44=$!; sleep 0.5
+touch -t "$(date -v-5M +%Y%m%d%H%M 2>/dev/null || date -d '-5 min' +%Y%m%d%H%M)" "$D"/.worker-13.bg-c-V-44-*-"$s44".run
+out="$("$R" --bg "[완료] V-44 둘째" 2>&1)"; wait $p44
+wait_for "\\[완료\\] V-44" "$WORK/hc.log"; sleep 3
+check "[H-07] 먼저 쥔 요청이 [진행]을 오래 보내도 같은 요청은 띄우지 않고 [완료]는 한 번" "printf '%s' \"\$out\" | grep -q '이미 뒤에서 돌고 있어' && [ \"\$(hcl 't9 \\[완료\\] V-44')\" = 1 ] && [ \"\$(agents)\" = $((n0 + 1)) ]"
+# 2) 같은 판정의 첫 [판정] 전송이 실패하면 기다리던 다른 실행이 대신 보낸다
+git -C "$VG" worktree add -q "$V/v45" -b v45 main; assign V-45 "$V/v45"; cd "$V/v45"
+echo m >m.txt; vcommit m; s45="$(git rev-parse --short=12 HEAD)"; gate ISSUES; touch "$V/checkfail"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-45 x" >/dev/null 2>&1; wait_for "V-45 커밋 $s45 검사 FAIL, 작성 세션" "$WORK/hc.log"
+rm -f "$V/checkfail"; "$R" --bg "[완료] V-45 재시도" >/dev/null 2>&1; wait_n "[진행] V-45 커밋 $s45 검사·독립 검증 중(뒤에서)" 2
+for _ in $(seq 1 50); do grep -q "PASS $s45" "$D/.worker-13.check" 2>/dev/null && break; sleep 0.2; done
+hold_hc "[판정] V-45 ISSUES" 0 1; touch "$V/gate.open"; wait_for "V-45 커밋 $s45 독립 검증 ISSUES" "$WORK/hc.log"; sleep 4
+check "[H-07] 첫 [판정] 전송이 실패해도 작성 세션은 판정을 한 번 받음" "[ \"\$(hcn 'FAILED send t13 [판정] V-45')\" = 1 ] && [ \"\$(hcl 't13 \\[판정\\] V-45 ISSUES')\" = 1 ]"
+# 3) 같은 작업의 다른 SHA에서 검증 도구가 판정 없이 끝나면 각각 알린다
+git -C "$VG" worktree add -q "$V/v46" -b v46 main; assign V-46 "$V/v46"; cd "$V/v46"
+echo n >n.txt; vcommit n; echo SILENT >"$V/verdict.next"; touch "$V/checkfail"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-46 x" >/dev/null 2>&1; wait_for "send t13 \\[판정\\] V-46" "$WORK/hc.log"; sleep 1
+echo n2 >>n.txt; vcommit n2; "$R" --bg "[완료] V-46 y" >/dev/null 2>&1; wait_n "send t13 [판정] V-46" 2; rm -f "$V/checkfail"
+check "[H-07] 다른 SHA의 판정 없음 알림은 각각 감" "[ \"\$(hcl 't13 \\[판정\\] V-46')\" = 2 ]"
+# 4) 같은 SHA를 실패 뒤 다시 검사하는 중이면 앞 FAIL 기록이 아니라 '검사 끝나지 않음 … 검사 기다림'
+git -C "$VG" worktree add -q "$V/v47" -b v47 main; assign V-47 "$V/v47"; cd "$V/v47"
+echo o >o.txt; vcommit o; s47="$(git rev-parse --short=12 HEAD)"; gate PASS; touch "$V/checkfail"; : >"$WORK/hc.log"
+"$R" --bg "[완료] V-47 x" >/dev/null 2>&1; wait_for "V-47 커밋 $s47 검사 FAIL, 작성 세션" "$WORK/hc.log"
+rm -f "$V/checkfail"; touch "$V/check.hold"; "$R" --bg "[완료] V-47 재시도" >/dev/null 2>&1
+touch "$V/gate.open"; wait_for "send t13 \\[판정\\] V-47 PASS" "$WORK/hc.log"
+for _ in $(seq 1 100); do [ "$(grep -c '이미 판정을 받았다' "$D"/.worker-13.bg-V-47-*-"$s47".verify.out 2>/dev/null)" -ge 1 ] && break; sleep 0.2; done; sleep 2
+out="$("$R" "[완료] V-47 상태" 2>&1)"
+check "[H-07] 실패 뒤 같은 SHA를 다시 검사하는 중이면 '검사 끝나지 않음 · … 검사 기다림'" "printf '%s' \"\$out\" | grep -q '검사 끝나지 않음 · 독립 검증 끝(PASS), 검사 기다림' && [ \"\$(hcn '[완료] V-47')\" = 0 ]"
+rm -f "$V/check.hold"; wait_for "\\[완료\\] V-47 재시도" "$WORK/hc.log"
 set_env "s|^HERDR_CHECK_CMD=.*|HERDR_CHECK_CMD=\"echo full >>$V/full.log; test ! -e broken.txt\"|" "$P/.agents/harness.env"; rm -f "$V/bin/hc"
 echo PASS >"$V/verdict.next"
 # 판정 줄을 남기지 않으면 BLOCKED, [배정] 원문이 없으면 실행하지 않음

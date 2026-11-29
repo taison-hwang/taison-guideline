@@ -217,15 +217,18 @@ run_mark() { # 작업 SHA → 표지 경로
 run_state() { # 표지 → none|starting(표지를 쥐고 띄우는 중)|running|stale
   local m="$1" p
   [[ -d "$m" ]] || { echo none; return; }
-  # 뒤 실행이 적은 pid가 있으면 그것만 본다. 아직 없으면 띄운 프로세스(spawn), 그것도 없으면 띄우는 중(1분 지나면 낡은 것)
+  # 뒤 실행이 적은 pid가 있으면 그것만 본다. 아직 없으면 띄운 프로세스(spawn). 그것도 없으면 표지를 쥔 요청(owner)이 [진행]을
+  # 보내는 중이다: owner가 살아 있는 동안은 전송이 오래 걸려도 띄우는 중이다(H-07 2회째 지적 1). owner를 적기 전이면 1분까지
   p="$(cat "$m/pid" 2>/dev/null)"; [[ -n "$p" ]] || p="$(cat "$m/spawn" 2>/dev/null)"
   if [[ -n "$p" ]]; then if kill -0 "$p" 2>/dev/null; then echo running; else echo stale; fi; return; fi
+  p="$(cat "$m/owner" 2>/dev/null)"
+  if [[ -n "$p" ]]; then if kill -0 "$p" 2>/dev/null; then echo starting; else echo stale; fi; return; fi
   if [[ -z "$(find "$m" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then echo starting; else echo stale; fi
 }
 run_busy() { # 표지 → 살아 있는 뒤 실행이 쥐고 있으면 참. 띄우는 중이면 끝날 때까지 기다린다:
   # 먼저 쥔 요청이 [진행] 전송에 실패해 표지를 걷으면 이 요청이 대신 띄워야 한다(H-07 1회째 지적 1)
-  local i st
-  for i in $(seq 1 300); do st="$(run_state "$1")"; [[ $st == starting ]] || break; sleep 0.2; done
+  local st
+  while st="$(run_state "$1")"; [[ $st == starting ]]; do sleep 0.2; done
   [[ $st == running ]]
 }
 claim_run() { # 표지 → 쥐면 참. 살아 있는 뒤 실행이 쥐고 있으면 거짓
@@ -234,13 +237,14 @@ claim_run() { # 표지 → 쥐면 참. 살아 있는 뒤 실행이 쥐고 있으
     run_busy "$m" && return 1
     mv "$m" "$m.stale.$$" 2>/dev/null && rm -rf "$m.stale.$$"
   done
-  date +%s >"$m/started"
+  echo $$ >"$m/owner"; date +%s >"$m/started"
 }
 hhmm() { date -r "$1" '+%H:%M' 2>/dev/null || date -d "@$1" '+%H:%M'; }
 running_note() { # 표지 작업 SHA → 앞 실행의 상태를 이 세션에 찍고 Orchestrator에 [진행]을 한 번 보낸다([완료]는 보내지 않는다)
   local m="$1" task="$2" sha="$3" started st vpid vst holder vlk now
   started="$(cat "$m/started" 2>/dev/null)"; now="$(date +%s)"; started="${started:-$now}"
   st="$("$check" --status-of "$sha" 2>/dev/null)"
+  [[ -f "$m/checked" ]] || st="" # 이 실행의 검사가 아직이면 같은 SHA의 앞 기록(실패 뒤 재시도의 FAIL 등)을 쓰지 않는다
   case "$st" in
     PASS\ * | AFFECTED\ * | LIGHT\ *) st="$(state_label "$st")" ;;
     FAIL\ *) st="검사 FAIL" ;;
@@ -277,10 +281,23 @@ prepare_wt() { # 경로 SHA. 이 저장소의 검사용 worktree를 그 SHA로 �
   fi
 }
 
-tell_once() { # 판정 상태("결과 SHA 기록") → 이 작업의 이 판정을 작성 세션에 처음 알리는 것이면 참. 같은 SHA를 실패 뒤 다시 보내
-  # 뒤 실행이 둘 기다려도 같은 판정은 한 번만 알린다. 표는 .out(herdr-clean이 14일 뒤 지운다), noclobber로 한 번만 만든다
-  local f; f="$dir/.$HERDR_ROLE.sent-$(printf '%s %s' "$task" "$1" | shasum | cut -c1-12).out"
-  ( set -o noclobber; printf '%s\n' "$1" >"$f" ) 2>/dev/null
+tell_author_once() { # 판정 상태("결과 SHA 기록") 메시지 → 작성 세션에 [판정]을 보낸다. 같은 작업·SHA의 같은 판정은 한 번만:
+  # 검사 FAIL 뒤 같은 SHA를 다시 보내 뒤 실행이 둘 기다려도 한 번만 받는다. 판정이 아닌 상태(NONE·빈 값, 검증 도구 오류)는 매번 보낸다.
+  # 표는 보낸 뒤에야 "sent"가 된다: 먼저 쥔 쪽이 보내다 실패하면 표를 지우고, 기다리던 쪽이 대신 보낸다(H-07 2회째 지적 2·3).
+  # 표는 .out(herdr-clean이 14일 뒤 지운다)
+  [[ -n "${HC_TERMINAL_ID:-}" ]] || return 0
+  case "$1" in PASS\ * | ISSUES\ * | BLOCKED\ *) ;; *) hc send "$HC_TERMINAL_ID" "$2" >/dev/null; return ;; esac
+  local f owner; f="$dir/.$HERDR_ROLE.sent-$(printf '%s %s %s' "$task" "$bg_sha" "$1" | shasum | cut -c1-12).out"
+  while :; do
+    if ( set -o noclobber; echo $$ >"$f" ) 2>/dev/null; then
+      if hc send "$HC_TERMINAL_ID" "$2" >/dev/null; then echo sent >>"$f"; return 0; fi
+      rm -f "$f"; return 1
+    fi
+    grep -qx sent "$f" 2>/dev/null && return 0
+    owner="$(head -n 1 "$f" 2>/dev/null)"
+    [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null && rm -f "$f"
+    sleep 0.2
+  done
 }
 tell_verdict() { # "ISSUES|BLOCKED <SHA> <기록>" → 작성 세션에 [판정], Orchestrator 에 [진행] 한 번
   local vres="${1%% *}" vrec="${1##* }" note
@@ -289,7 +306,7 @@ tell_verdict() { # "ISSUES|BLOCKED <SHA> <기록>" → 작성 세션에 [판정]
   else
     note="검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시 보내고, 아니면 [차단]으로 올린다. 관문 검사는 끝까지 돈다."
   fi
-  [[ -n "${HC_TERMINAL_ID:-}" ]] && tell_once "$1" && hc send "$HC_TERMINAL_ID" "[판정] $task $vres $short $vrec — ${message%%\]*}]를 보내지 않았다. $note" >/dev/null
+  tell_author_once "$1" "[판정] $task $vres $short $vrec — ${message%%\]*}]를 보내지 않았다. $note"
   send "[진행] $task 커밋 $short 독립 검증 $vres, 작성 세션이 고치는 중"
 }
 tree_pids() { local c; echo "$1"; for c in $(ps -eo pid=,ppid= | awk -v p="$1" '$2 == p { print $1 }'); do tree_pids "$c"; done; }
@@ -366,6 +383,7 @@ if [[ $mode == run ]]; then
     sleep 2
   done
   wait "$cpid"; rc="$(cat "$rcf" 2>/dev/null || echo 1)"; rm -f "$rcf"
+  [[ -d "$mark" ]] && echo "$rc" >"$mark/checked" # 상태 조회가 이 실행의 검사가 끝났는지 본다(같은 SHA의 앞 FAIL 기록과 가른다)
   if [[ $early == ISSUES ]]; then echo "독립 검증 ISSUES 로 관문 검사를 거뒀다(끝 코드 $rc, 실패 아님)"; exit 0; fi
   case $rc in
     0 | 3)
@@ -405,7 +423,7 @@ if [[ $mode == run ]]; then
        if [[ -n "$vpid" && "$early" != BLOCKED ]]; then # 판정은 herdr-verify 가 verdicts.tsv 에 남긴다. 작성 세션에만 알린다(완료 보고는 보내지 않는다)
          wait "$vpid"; vrc=$?
          vstate="$("$BIN/herdr-verify" --status --sha "$bg_sha" "$task" 2>/dev/null)"
-         [[ -n "${HC_TERMINAL_ID:-}" ]] && { [[ -z "$vstate" ]] || tell_once "$vstate"; } && hc send "$HC_TERMINAL_ID" "[판정] $task ${vstate:-없음(끝 코드 $vrc)} — 검사 FAIL 뒤 끝난 독립 검증이다. 기록: ${vstate##* } 출력: $vout" >/dev/null
+         tell_author_once "$vstate" "[판정] $task ${vstate:-없음(끝 코드 $vrc)} — 검사 FAIL 뒤 끝난 독립 검증이다. 기록: ${vstate##* } 출력: $vout"
        fi ;;
   esac
   exit 0
