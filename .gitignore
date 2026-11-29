@@ -4,3 +4,12 @@ __pycache__/
 /.ignore
 /resources/
 .slop-rewrite/
+
+# core 원본에서 bin/harness init 또는 sync로 재생성하는 설치 산출물
+/.agents/bin/
+/.agents/hooks/
+/.agents/skills/
+/.agents/config/
+/.agents/harness.version
+/.claude/agents/herdr-verifier.md
+/.claude/skills
