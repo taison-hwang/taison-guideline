@@ -61,6 +61,13 @@ abnormal() { # 터미널 JSON → 최근 한 시간 안에 비정상으로 끝�
          else empty end' <<<"$1"
 }
 
+report_recovery_stop() { # 중지 이유를 Commander에게 전하고, 부재 시 시작 때 읽을 보고로 남긴다
+  local message="$1" commander
+  commander="$(terminals commander | jq -r 'last?.address // empty' 2>/dev/null)"
+  if [[ -n "$commander" ]] && hc send "$commander" "$message" >/dev/null 2>&1; then return 0; fi
+  printf -- '- %s\n' "$message" >>"$dir/pending-decisions.md"
+}
+
 check_orchestrator() {
   local last addr why recent
   [[ "$(live_count orchestrator)" -eq 0 ]] || return 0
@@ -71,35 +78,63 @@ check_orchestrator() {
   [[ -e "$state/handled.$addr" ]] && return 0
   # hc kill은 HUP 뒤 SIGKILL로 올리므로 reason "killed"는 signal 9여도 사용자·Commander의 뜻이다
   why="$(abnormal "$last")"
-  [[ -n "$why" ]] || { : >"$state/handled.$addr"; return 0; }
+  if [[ -z "$why" ]]; then
+    if jq -e '.reason == "exited" and ((.exit_code | tonumber? // 0) != 0)' <<<"$last" >/dev/null 2>&1; then
+      local code stop
+      code="$(jq -r '.exit_code' <<<"$last")"
+      stop="[차단] Orchestrator($addr)가 끝 코드 $code 로 종료됐다. 모델 한도·시작 오류와 실제 세션 모델을 확인한다. Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개하고 하한 미달 대체는 하지 않는다."
+      log "$stop"
+      report_recovery_stop "$stop"
+      "$BIN/herdr-notify" "[차단] Orchestrator 종료" "$stop" >/dev/null
+    fi
+    : >"$state/handled.$addr"
+    return 0
+  fi
   recent="$(awk -v now="$(date +%s)" '$1 + 0 > now - 3600 { n++ } END { print n + 0 }' "$state/restarts" 2>/dev/null)"
   if [[ "${recent:-0}" -ge "$HERDR_WATCH_MAX_RESTARTS" ]]; then
     : >"$state/handled.$addr"
     log "Orchestrator($addr) $why — 한 시간 재기동 상한(${HERDR_WATCH_MAX_RESTARTS})이라 띄우지 않음"
-    "$BIN/herdr-notify" "Orchestrator 자동 재기동 중단" "Orchestrator($addr)가 ${why}로 끝났다. 한 시간에 ${recent}번 다시 띄워 더 띄우지 않는다. 메모리·부하를 확인하고 Commander에서 다시 띄운다." >/dev/null
+    local stop="[차단] Orchestrator($addr) ${why} 뒤 자동 재기동 ${recent}회로 상한에 도달했다. 모델 한도·실제 세션 모델·메모리 상태를 확인하고, Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개한다. 하한 미달 대체는 금지한다."
+    report_recovery_stop "$stop"
+    "$BIN/herdr-notify" "[차단] Orchestrator 자동 재기동 중단" "$stop" >/dev/null
     return 0
   fi
   local lost task new
   lost="$(hc ls --all --json --label "project=$PROJECT" 2>/dev/null | jq -c '{terminals: [.terminals[]? | select(.state == "finished")]}' | enrich |
     jq -r --argjson f "$(jq '.finished_ms // 0' <<<"$last")" '[.[] | select((.reason == "holder_lost" or (.signal | tostring | test("^(9|KILL|SIGKILL)$"))) and ((.finished_ms // 0) - $f | fabs) < 60000) | "\(.labels.role // "?")(\(.address))"] | join(", ")' 2>/dev/null)"
   task="재개 — 이전 Orchestrator($addr)가 ${why}로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: ${lost:-없음}. 상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, 보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다."
-  # 도구 설정이 비어 있으면 이전 Orchestrator의 도구로 띄운다. 감시자가 띄우는 세션은 감시자를 다시 띄우지 않는다
-  local args=(--no-commander --task "$task" orchestrator) prev_tool
+  # 설정이 비어 있으면 이전 세션의 요청 도구·모델·effort를 보존한다. 실제 UI 모델은 argv로 판정할 수 없다.
+  local args=(--no-commander --task "$task") prev_tool prev_model prev_effort chosen_tool rc
+  prev_tool="$(jq -r '[.argv[]? | select(startswith("HERDR_TOOL=")) | sub("^HERDR_TOOL="; "")] | .[0] // empty' <<<"$last" 2>/dev/null)"
+  prev_model="$(jq -r '(.argv // []) as $a | ([ $a[] | select(startswith("HERDR_REQUESTED_MODEL=")) | ltrimstr("HERDR_REQUESTED_MODEL=") ] | .[0]) // ([range(0; $a|length) as $i | select($a[$i] == "-m" or $a[$i] == "--model") | $a[$i+1]] | .[0]) // empty' <<<"$last" 2>/dev/null)"
+  prev_effort="$(jq -r '(.argv // []) as $a | ([ $a[] | select(startswith("HERDR_REQUESTED_EFFORT=")) | ltrimstr("HERDR_REQUESTED_EFFORT=") ] | .[0]) // ([range(0; $a|length) as $i | select($a[$i] == "--effort") | $a[$i+1]] | .[0]) // ([ $a[] | select(startswith("model_reasoning_effort=")) | sub("^model_reasoning_effort=\\\"?"; "") | sub("\\\"$"; "") ] | .[0]) // empty' <<<"$last" 2>/dev/null)"
+  chosen_tool="${HERDR_ORCHESTRATOR_TOOL:-$prev_tool}"
+  if [[ "$chosen_tool" == "$prev_tool" ]]; then
+    [[ -n "$prev_model" && -z "${HERDR_ORCHESTRATOR_MODEL:-}" ]] && args+=(--model "$prev_model")
+  fi
+  args+=(orchestrator)
   if [[ -z "${HERDR_ORCHESTRATOR_TOOL:-}" ]]; then
-    prev_tool="$(jq -r '[.argv[]? | select(startswith("HERDR_TOOL=")) | sub("^HERDR_TOOL="; "")] | first // empty' <<<"$last" 2>/dev/null)"
     [[ "$prev_tool" == codex || "$prev_tool" == claude ]] && args+=("$prev_tool")
   fi
+  if [[ "$chosen_tool" == "$prev_tool" && -n "$prev_effort" && -z "${HERDR_ORCHESTRATOR_EFFORT:-}" ]]; then args+=("$prev_effort"); fi
   # 시도는 성공·실패 모두 시간당 상한에 센다. 실패하면 처리 끝으로 표시하지 않아 다음 간격에 다시 시도한다
   date +%s >>"$state/restarts"
   if new="$(cd "$ROOT" && HERDR_WATCH=0 "$BIN/herdr-session" "${args[@]}" 2>&1)"; then
     : >"$state/handled.$addr"
     # 이전 Orchestrator의 [CLEAR 요청]은 새 세션에 해당하지 않는다(재기동 메시지를 지우지 않게)
     rm -f "$dir/.orchestrator.clear-request"
-    log "Orchestrator($addr) $why — 다시 띄움: $new"
-    "$BIN/herdr-notify" "Orchestrator 자동 재기동" "${why}로 끝난 Orchestrator($addr)를 다시 띄웠다(${new##*$'\n'}). 같이 끝난 세션: ${lost:-없음}" >/dev/null
+    log "Orchestrator($addr) $why — 다시 띄움: $new (요청 $chosen_tool/${prev_model:-설정·기본값}/${prev_effort:-설정·기본값}; 실제 화면 미확인)"
+    "$BIN/herdr-notify" "Orchestrator 자동 재기동" "${why}로 끝난 Orchestrator($addr)를 다시 띄웠다(${new##*$'\n'}). 요청 모델·effort는 시작 명령에서 확인하고 실제 화면에서도 확인한다. 같이 끝난 세션: ${lost:-없음}" >/dev/null
   else
+    rc=$?
     log "Orchestrator($addr) $why — 다시 띄우지 못함: $new"
-    "$BIN/herdr-notify" "Orchestrator 재기동 실패" "${why}로 끝난 Orchestrator($addr)를 다시 띄우지 못했다: ${new:0:200}" >/dev/null
+    if [[ $rc -eq 4 ]]; then
+      : >"$state/handled.$addr"
+      report_recovery_stop "[차단] Orchestrator($addr) ${why} 뒤 재기동 중지: ${new:0:300} Claude Opus/Fable 또는 Codex Sol/Astra 한도와 설정을 확인한다."
+      "$BIN/herdr-notify" "[차단] Orchestrator 재기동 중지" "${why}로 끝난 Orchestrator($addr)를 다시 띄우지 못했다: ${new:0:200}" >/dev/null
+    else
+      "$BIN/herdr-notify" "Orchestrator 재기동 실패" "${why}로 끝난 Orchestrator($addr)를 다시 띄우지 못했다: ${new:0:200}" >/dev/null
+    fi
   fi
 }
 
@@ -333,6 +368,7 @@ case "${1:-}" in
       systemctl --user reset-failed "$unit" >/dev/null 2>&1
       envs=(--setenv=PATH="$PATH" --setenv=HOME="$HOME" --setenv=HERDR_PROJECT="$PROJECT")
       [[ -n "$env_notify" ]] && envs+=(--setenv=HERDR_NOTIFY="$env_notify")
+      [[ "${HERDR_TESTING:-}" == 1 ]] && envs+=(--setenv=HERDR_TESTING=1)
       for v in DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY HERDR_SOCKET_PATH XDG_RUNTIME_DIR; do
         [[ -n "${!v:-}" ]] && envs+=(--setenv="$v=${!v}")
       done

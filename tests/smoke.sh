@@ -3,7 +3,7 @@
 # 사용: tests/smoke.sh
 set -uo pipefail
 # 시험은 실제 systemd scope·알림·감시자 서비스를 만들지 않는다(그 동작을 보는 시험만 따로 켠다)
-export HERDR_SCOPE=0 HERDR_NOTIFY=0 HERDR_WATCH=0
+export HERDR_SCOPE=0 HERDR_NOTIFY=0 HERDR_WATCH=0 HERDR_TESTING=1
 unset HERDR_TOOL # 이 시험을 돌린 세션의 도구 표지를 물려받지 않는다(워커 도구가 필요한 시험은 직접 넣는다)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
@@ -87,6 +87,7 @@ check "CLEAR 요청의 두 경로" "grep -q '소프트 신호에 따른 자기 �
 check "검증 세션은 띄우지 않음" "! '$P/.agents/bin/herdr-session' --dry-run verifier-1 codex >/dev/null 2>&1 && { '$P/.agents/bin/herdr-session' --dry-run verifier-1 codex 2>&1 || true; } | grep -q 'herdr-verify'"
 check "Commander 기본값은 codex gpt-6.1-sol high" "grep -qx 'HERDR_COMMANDER_TOOL=codex' '$P/.agents/harness.env' && '$P/.agents/bin/herdr-session' --dry-run commander | grep -q 'codex .*-m gpt-6.1-sol .*effort=\"high\"'"
 check "Orchestrator 기본값은 claude fable high" "'$P/.agents/bin/herdr-session' --dry-run --no-commander orchestrator | grep -q 'claude .*--model fable --effort high'"
+check "Codex Orchestrator 기본값은 Sol/high" "'$P/.agents/bin/herdr-session' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-sol .*effort=\"high\"'"
 check "워커 기본값은 claude opus medium" "'$P/.agents/bin/herdr-session' --dry-run worker-1 | grep -q 'claude .*--model opus --effort medium'"
 check "검증 기본값은 codex gpt-6.2-astra high, 대체는 claude fable medium" "grep -qx 'HERDR_VERIFIER_TOOL=codex' '$P/.agents/harness.env' && grep -qx 'HERDR_VERIFIER_MODEL=gpt-6.2-astra' '$P/.agents/harness.env' && grep -qx 'HERDR_VERIFIER_EFFORT=high' '$P/.agents/harness.env' && grep -qx 'HERDR_VERIFIER_FALLBACK_TOOL=claude' '$P/.agents/harness.env' && grep -qx 'HERDR_VERIFIER_FALLBACK_MODEL=fable' '$P/.agents/harness.env' && grep -qx 'HERDR_VERIFIER_FALLBACK_EFFORT=medium' '$P/.agents/harness.env'"
 # 아래 시험은 역할 설정이 빈 상태에서 시작한다
@@ -1338,7 +1339,7 @@ for s in 'role=worker-1' 'project=demo' 'HERDR_ROLE=worker-1' 'HERDR_HOME=' 'bin
   check "claude 명령에 없음: $s" "printf '%s' \"\$c\" | grep -q -- '$s'"
 done
 c="$("$S" --dry-run orchestrator codex)"
-for s in 'no-daemon' 'yolo' 'dangerously-bypass-hook-trust' 'model_auto_compact_token_limit=400000' 'gpt-6.1-terra'; do
+for s in 'no-daemon' 'yolo' 'dangerously-bypass-hook-trust' 'model_auto_compact_token_limit=400000' 'gpt-6.2-sol'; do
   check "codex 명령에 없음: $s" "printf '%s' \"\$c\" | grep -q -- '$s'"
 done
 set_env 's/^HERDR_AUTONOMOUS=1/HERDR_AUTONOMOUS=0/' "$P/.agents/harness.env"
@@ -1354,8 +1355,15 @@ check "워커는 부모(Orchestrator)가 끝나도 남음" "'$S' --dry-run worke
 check "--outlive-parent를 적어도 한 번만 붙음" "[ \"\$('$S' --dry-run --outlive-parent orchestrator codex | grep -o -- '--outlive-parent' | wc -l | tr -d ' ')\" = 1 ]"
 check "도구 생략·설정 없음이면 거부" "! '$S' --dry-run worker-1 >/dev/null 2>&1"
 check "harness.env 템플릿에 역할별 도구 칸" "grep -q '^HERDR_WORKER_TOOL=' '$P/.agents/harness.env' && grep -q '^HERDR_ORCHESTRATOR_TOOL=' '$P/.agents/harness.env'"
-set_env 's/^HERDR_ORCHESTRATOR_TOOL=.*/HERDR_ORCHESTRATOR_TOOL=claude/; s/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=sonnet/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=codex/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=gpt-6.1-terra/; s/^HERDR_WORKER_EFFORT=.*/HERDR_WORKER_EFFORT=xhigh/' "$P/.agents/harness.env"
-check "Orchestrator 도구·모델을 설정에서" "'$S' --dry-run orchestrator | grep -q 'claude .*--model sonnet --effort high'"
+set_env 's/^HERDR_ORCHESTRATOR_TOOL=.*/HERDR_ORCHESTRATOR_TOOL=claude/; s/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=opus/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=codex/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=gpt-6.1-terra/; s/^HERDR_WORKER_EFFORT=.*/HERDR_WORKER_EFFORT=xhigh/' "$P/.agents/harness.env"
+check "Orchestrator 도구·모델을 설정에서" "'$S' --dry-run orchestrator | grep -q 'claude .*--model opus --effort high'"
+check "Orchestrator 도구 대체도 Sol/high" "'$S' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-sol .*effort=\"high\"'"
+set_env 's/^HERDR_ORCHESTRATOR_EFFORT=.*/HERDR_ORCHESTRATOR_EFFORT=xhigh/' "$P/.agents/harness.env"
+check "Orchestrator 도구 대체 시 지정 effort 유지" "'$S' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-sol .*effort=\"xhigh\"'"
+set_env 's/^HERDR_ORCHESTRATOR_EFFORT=.*/HERDR_ORCHESTRATOR_EFFORT=high/' "$P/.agents/harness.env"
+set_env 's/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=sonnet/' "$P/.agents/harness.env"
+check "설정한 Claude Sonnet Orchestrator는 시작 전 차단" "out=\$('$S' --dry-run orchestrator 2>&1); [ \$? = 4 ] && printf '%s' \"\$out\" | grep -q '\[차단\].*Opus'"
+set_env 's/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=opus/' "$P/.agents/harness.env"
 check "워커 도구·모델·effort를 설정에서" "'$S' --dry-run worker-1 | grep -q 'codex --no-daemon .*-m gpt-6.1-terra .*effort=\"xhigh\"'"
 out="$("$S" --dry-run worker-1 low 2>&1)"; rc=$?
 check "설정과 다른 effort 인자는 거부" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q 'HERDR_WORKER_EFFORT'"
@@ -1370,6 +1378,8 @@ set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/; s/^HERDR_VERIFIE
 check "워커는 검증 설정을 쓰지 않음" "'$S' --dry-run worker-1 | grep -q 'codex --no-daemon'"
 set_env 's/^\(HERDR_[A-Z]*_TOOL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_MODEL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_EFFORT\)=.*/\1=/' "$P/.agents/harness.env"
 check "역할 설정을 다시 비움" "! grep -qE '^HERDR_[A-Z]+_(TOOL|MODEL|EFFORT)=.' '$P/.agents/harness.env'"
+check "Codex Terra·Luna Orchestrator는 시작 전 차단" "! '$S' --dry-run --model gpt-6.1-terra orchestrator codex >/dev/null 2>&1 && ! '$S' --dry-run --model gpt-6-luna orchestrator codex >/dev/null 2>&1"
+check "상위 Codex Astra와 Claude Fable은 허용" "'$S' --dry-run --model gpt-6.2-astra orchestrator codex | grep -q -- '-m gpt-6.2-astra' && '$S' --dry-run --model fable orchestrator claude | grep -q -- '--model fable'"
 check "worktree에서도 프로젝트 이름 유지" "'$W' --dry-run worker-1 claude | grep -q 'project=demo'"
 mkdir -p "$WORK/stub"
 cat >"$WORK/stub/hc" <<'EOF'
@@ -1399,6 +1409,8 @@ cat >"$WORK/wstub/notify-send" <<'EOF'
 echo "notify-send $*" >>"$WNL"
 EOF
 chmod +x "$WORK/wstub/herdr" "$WORK/wstub/notify-send"
+HERDR_NOTIFY=1 PATH="$WORK/wstub:$PATH" "$P/.agents/bin/herdr-notify" "격리 시험" "실제 알림 없음" >/dev/null
+check "시험 표지는 알림 설정이 1이어도 실제 전송을 차단" "[ ! -s '$WNL' ]"
 cat >"$WORK/wstub/hc" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$WLOG"
@@ -1431,6 +1443,19 @@ check "재기동하면 이전 Orchestrator의 [CLEAR 요청]을 지움(재기동
 check "holder_lost로 끝난 Orchestrator를 이전 도구로 재개와 함께 다시 띄움" "grep -q '^run --bg --json --outlive-parent --label role=orchestrator .*claude.*재개 — 이전 Orchestrator(t50)가 holder_lost로 끝나' '$WLOG' && grep -q 'worker-1(t51)' '$WLOG' && grep -q 'Orchestrator 자동 재기동' '$D/notify.log'"
 check "감시자 시험은 사용자 알림 명령을 실행하지 않음" "[ ! -s '$WNL' ] && awk -F'\t' '\$3 ~ /Orchestrator 자동 재기동/ { exit (\$2 != \"없음\") }' '$D/notify.log'"
 check "감시자가 다시 띄운 세션은 감시자를 또 띄우지 않음(환경 HERDR_WATCH=0이 harness.env보다 앞섬)" "[ ! -e '$D/watch/pid' ]"
+printf '{"terminals":[{"address":"t55","state":"finished","reason":"holder_lost","created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
+echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.2-astra","-c","model_reasoning_effort=\"xhigh\""]}' >"$WD/get.json"
+: >"$WLOG"; wo
+check "감시자 Codex 재기동은 이전 모델·effort를 보존" "grep -q '^run .* -m gpt-6.2-astra .*model_reasoning_effort=\"xhigh\"' '$WLOG'"
+printf '{"terminals":[{"address":"t56","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
+echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.1-terra","-c","model_reasoning_effort=\"medium\""]}' >"$WD/get.json"
+: >"$WLOG"; wo
+check "감시자 하한 미달 모델은 재시도 없이 Commander 보고로 차단" "! grep -q '^run' '$WLOG' && [ -e '$D/watch/handled.t56' ] && grep -q '\[차단\].*Terra\|\[차단\].*terra' '$D/pending-decisions.md'"
+rm -f "$D/pending-decisions.md" "$D/watch/notified"
+printf '{"terminals":[{"address":"t57","state":"finished","reason":"exited","exit_code":7,"created_ms":5,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
+: >"$WLOG"; wo
+check "Orchestrator 시작 실패는 하향 재기동 없이 Commander에 차단 보고" "! grep -q '^run' '$WLOG' && [ -e '$D/watch/handled.t57' ] && grep -q '\[차단\].*끝 코드 7' '$D/pending-decisions.md'"
+rm -f "$D/pending-decisions.md" "$D/watch/notified"
 : >"$WLOG"; wo
 check "같은 종료는 한 번만 처리" "! grep -q '^run' '$WLOG'"
 printf '{"terminals":[{"address":"t52","state":"finished","reason":"killed","signal":9,"created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
@@ -1440,6 +1465,7 @@ check "살아 있는 세션은 처리 끝으로 표시하지 않음" "[ ! -e '$D
 now=$(date +%s); printf '%s\n%s\n%s\n' "$now" "$now" "$now" >>"$D/watch/restarts"
 printf '{"terminals":[{"address":"t53","state":"finished","reason":"exited","signal":9,"created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
 check "한 시간 재기동 상한을 넘으면 띄우지 않고 알림" "! grep -q '^run' '$WLOG' && grep -q '자동 재기동 중단' '$D/notify.log'"
+rm -f "$D/watch/notified"
 printf -- '- 11-13 10:00 [승인요청] D-09 배포 승인 필요 (orchestrator)\n' >"$D/pending-decisions.md"; wo
 check "Commander가 없으면 승인 대기를 [승인요청]으로 알림" "grep -q '\[승인요청\] 1건 대기(Commander 없음)' '$D/notify.log'"
 n="$(grep -c '승인요청' "$D/notify.log")"; wo

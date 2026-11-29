@@ -42,7 +42,7 @@ usage() {
 
   모델·effort는 harness.env(HERDR_<역할>_MODEL·_EFFORT)에 값이 있으면 그 값으로 고정한다. 다른 값을
   인자로 주면 거부한다. harness.env가 비어 있을 때만 인자 > 기본 표 순으로 정한다.
-  harness.env의 모델·effort는 도구가 HERDR_<역할>_TOOL과 같을 때만 쓴다.
+  harness.env의 모델은 도구가 HERDR_<역할>_TOOL과 같을 때만 쓴다. Orchestrator effort는 도구를 바꿔도 유지한다.
 
   --task <내용>      첫 임무. 부팅 중인 세션에 hc send로 보내면 유실될 수 있으니 이것으로 넘긴다
   --model <모델>     기본 모델 대신 쓸 모델. harness.env에 모델이 있으면 쓰지 않는다
@@ -98,6 +98,9 @@ fi
 ENV_MODEL="" ENV_EFFORT=""
 if [[ -n "$ENV_TOOL" && "$TOOL" == "$ENV_TOOL" ]]; then
   ENV_MODEL="${!ENV_MODEL_VAR:-}" ENV_EFFORT="${!ENV_EFFORT_VAR:-}"
+elif [[ "$KIND" == orchestrator ]]; then
+  # 도구를 바꿔도 사용자가 정한 effort는 그대로 쓴다. 다른 도구의 모델명은 재사용할 수 없다.
+  ENV_EFFORT="${!ENV_EFFORT_VAR:-}"
 fi
 # harness.env에 적힌 모델·effort는 사용자가 정한 값이다. 띄우는 세션이 인자로 바꾸지 못한다.
 locked() { # 이름 설정값 인자 설정변수
@@ -109,7 +112,7 @@ locked() { # 이름 설정값 인자 설정변수
 [[ -n "$EFFORT_OVERRIDE" && -n "$ENV_EFFORT" && "$EFFORT_OVERRIDE" != "$ENV_EFFORT" ]] && locked effort "$ENV_EFFORT" "$EFFORT_OVERRIDE" "$ENV_EFFORT_VAR"
 case "$TOOL:$KIND" in
   codex:commander) MODEL=gpt-6.1-sol EFFORT=high ;;
-  codex:orchestrator) MODEL=gpt-6.1-terra EFFORT=medium ;;
+  codex:orchestrator) MODEL=gpt-6.2-sol EFFORT=high ;;
   codex:worker) MODEL=gpt-6.1-sol EFFORT=high ;;
   claude:commander) MODEL=sonnet EFFORT=medium ;;
   claude:orchestrator) MODEL=fable EFFORT=high ;;
@@ -119,12 +122,26 @@ esac
 MODEL="${MODEL_OVERRIDE:-${ENV_MODEL:-$MODEL}}"
 EFFORT="${EFFORT_OVERRIDE:-${ENV_EFFORT:-$EFFORT}}"
 
+# Orchestrator의 도구 대체·자동 재기동도 같은 하한을 지킨다. 알려지지 않은 별칭은 허용하지 않는다.
+if [[ "$KIND" == orchestrator ]]; then
+  case "$TOOL:$MODEL" in
+    claude:fable|claude:opus|claude:claude-fable-*|claude:claude-opus-*|codex:gpt-*-sol|codex:gpt-*-astra) ;;
+    *)
+      echo "[차단] Orchestrator 모델 $TOOL/$MODEL 거부: Claude는 Opus 이상, Codex는 Sol 이상이어야 한다." >&2
+      echo "사용 가능한 상위 모델의 한도를 확인하고 .agents/harness.env 또는 명시 인자로 지정한다. 하한 미달 모델로 자동 대체하지 않는다." >&2
+      exit 4
+      ;;
+  esac
+fi
+
 # 전역 herdr-context-guard는 비율 기준의 정리 알림을 보내므로 끄고, 프로젝트 hook의 소프트 신호만 쓴다.
 ENVS=(
   "HERDR_ROLE=$ROLE"
   "HERDR_TOOL=$TOOL"
   "HERDR_PROJECT=$PROJECT"
   "HERDR_HOME=$ROOT"
+  "HERDR_REQUESTED_MODEL=$MODEL"
+  "HERDR_REQUESTED_EFFORT=$EFFORT"
   "PATH=$ROOT/.agents/bin:$PATH"
   "HERDR_SOFT_SIGNAL_TOKENS=$HERDR_SOFT_SIGNAL_TOKENS"
   "HERDR_CTX_GUARD_OFF=1"
@@ -169,6 +186,7 @@ for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CMD=("$BIN/herdr-scope" "$PROJECT-$ROLE" "$HERDR_SESSION_MEM_MAX" -- env "${UNSETS[@]}" "${ENVS[@]}" "${AGENT[@]}")
 WATCH="$BIN/herdr-watch"
+[[ $DRY -eq 0 && "$KIND" == orchestrator ]] && echo "Orchestrator 시작 요청: $TOOL/$MODEL, effort=$EFFORT (실제 세션 화면 미확인)" >&2
 
 if [[ "$KIND" == orchestrator && $NO_COMMANDER -eq 0 && $DRY -eq 0 ]] && command -v hc >/dev/null; then
   if [[ "$(hc ls --json --label "project=$PROJECT" --label role=commander 2>/dev/null | jq '.terminals | length' 2>/dev/null || echo 0)" -eq 0 ]]; then

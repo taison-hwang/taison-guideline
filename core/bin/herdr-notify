@@ -16,6 +16,8 @@ HERDR_NOTIFY=1 HERDR_NOTIFY_CMD=""
 # shellcheck disable=SC1091
 [[ -f "$BIN/../harness.env" ]] && . "$BIN/../harness.env" >/dev/null 2>&1
 [[ -n "$env_notify" ]] && HERDR_NOTIFY="$env_notify"
+# smoke가 띄운 자식 프로세스의 설정이 1로 되돌아와도 사용자 알림은 보내지 않는다.
+[[ "${HERDR_TESTING:-}" == 1 ]] && HERDR_NOTIFY=0
 project="${HERDR_PROJECT:-}"
 if [[ -z "$project" ]]; then
   common="$(git -C "$BIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && project="$(basename "$(dirname "$common")")"
