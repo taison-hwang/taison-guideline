@@ -3,6 +3,7 @@
 
 PreToolUse hook(Claude: Edit·Write·MultiEdit·NotebookEdit·Bash, Codex: apply_patch·셸). HERDR_ROLE=orchestrator일 때만 본다.
 막으면 끝 코드 2와 stderr로 이유와 맡길 곳을 돌려준다. 읽지 못하는 명령은 막지 않는다.
+hook이 고장 나면(입력을 읽지 못함 포함) 하네스 보고함에 남기고 편집과 git 변경만 막는다.
 herdr-usage --audit가 같은 규칙(classify_*)으로 지난 대화 기록을 센다. 규칙은 이 파일 한 곳에만 둔다.
 
 Orchestrator가 직접 써도 되는 곳(references/orchestrator.md 첫 문단):
@@ -336,13 +337,37 @@ def guard_off():
         return False
 
 
+def report_broken(source, exc, raw):
+    """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
+    import traceback
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "herdr-harness-report")
+    detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
+    try:
+        subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
 def main():
     if os.environ.get("HERDR_ROLE") != "orchestrator" or guard_off():
         return 0
+    raw = sys.stdin.read()
     try:
-        data = json.load(sys.stdin)
-    except ValueError:
+        return judge(json.loads(raw))
+    except Exception as e:
+        # 고장 나면 지키던 동작(편집, 커밋·병합·이력 변경)만 막고 나머지는 통과시킨다. 고장은 보고함으로 하네스 원본에 알린다
+        report_broken("role-guard", e, raw)
+        if re.search(r'"tool_name"\s*:\s*"(Edit|Write|MultiEdit|NotebookEdit|apply_patch)"', raw) or \
+                re.search(r"\bgit\b.*\b(commit|merge|rebase|push|reset|worktree)\b", raw):
+            print("role-guard: hook이 고장 나 이 편집·git 변경을 확인하지 못했다. 고장은 하네스 보고함에 남겼다. "
+                  "하네스가 고쳐질 때까지 워커에게 맡기고, 꼭 필요하면 [차단]으로 Commander에 올린다.", file=sys.stderr)
+            return 2
         return 0
+
+
+def judge(data):
+    if not isinstance(data, dict):
+        raise ValueError("입력이 JSON 객체가 아니다")
     tool = data.get("tool_name") or ""
     ti = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()

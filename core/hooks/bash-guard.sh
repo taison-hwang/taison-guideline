@@ -8,7 +8,8 @@
 #   git merge·rebase 출력을 파이프로 넘긴 뒤 &&로 잇기: 파이프가 실패를 가려 다음 단계가 이어진다
 #   화면 평문(herdr pane read, --json 없는 hc read)을 jq로 파싱: 평문이라 jq가 실패한다(ohmystock Commander 2026-11-21)
 # 따옴표 안 글자와 히어독 본문은 보지 않는다. 명령을 읽지 못하면 막지 않는다.
-command -v jq >/dev/null || exit 0
+# jq가 없으면 이 hook은 아무것도 보지 못한다. 막지는 않고(뒤의 검사 관문이 다시 잡는다) 하네스 보고함에 남긴다
+command -v jq >/dev/null || { "$(dirname "$0")/../bin/herdr-harness-report" bash-guard "jq가 없어 hook이 동작하지 않는다" </dev/null >/dev/null 2>&1; exit 0; }
 input="$(cat)"
 tool="$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null)"
 # Codex는 셸 도구 이름을 확인하지 못해 matcher 없이 등록한다. patch 본문은 명령이 아니다.

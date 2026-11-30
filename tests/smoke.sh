@@ -7,6 +7,7 @@ export HERDR_SCOPE=0 HERDR_NOTIFY=0 HERDR_WATCH=0 HERDR_TESTING=1
 unset HERDR_TOOL # 이 시험을 돌린 세션의 도구 표지를 물려받지 않는다(워커 도구가 필요한 시험은 직접 넣는다)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
+export HERDR_HARNESS_INBOX="$WORK/harness-inbox" # 하네스 고장 보고는 시험 폴더에만 남긴다
 trap 'pkill -f "$WORK/demo/.agents/bin/herdr-watch" 2>/dev/null; [ -n "${KEEP:-}" ] || rm -rf "$WORK"' EXIT # 시험이 띄운 감시자 루프도 끈다
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }
@@ -178,6 +179,18 @@ echo '@AGENTS.md' >>"$A/CLAUDE.md"; out="$("$ROOT/bin/harness" sync "$A" 2>&1)"
 check "CLAUDE.md가 AGENTS.md를 불러오면 알리지 않고, sync해도 규칙 자리는 하나" "! printf '%s' \"\$out\" | grep -q 'CLAUDE.md가' && [ \"\$(grep -c 'harness:begin' '$A/AGENTS.md')\" = 1 ]"
 B="$WORK/half-marker"; mkdir -p "$B"; printf '<!-- harness:begin -->\n' >"$B/AGENTS.md"
 check "AGENTS.md에 표시가 한 줄만 있으면 스킬을 복사하기 전에 init 중단" "! '$ROOT/bin/harness' init '$B' >/dev/null 2>&1 && [ ! -e '$B/.agents/skills' ]"
+
+echo "== 하네스 고장 보고함(herdr-harness-report)"
+HR="$P/.agents/bin/herdr-harness-report"; HI="$WORK/hr-inbox"
+f1="$(printf 'Traceback x' | HERDR_HARNESS_INBOX="$HI" HERDR_PROJECT=demo HERDR_ROLE=worker-1 "$HR" role-guard 'KeyError: x')"; r1=$?
+f2="$(HERDR_HARNESS_INBOX="$HI" HERDR_PROJECT=demo "$HR" role-guard 'KeyError: x' </dev/null)"; r2=$?
+HERDR_HARNESS_INBOX="$HI" HERDR_PROJECT=demo "$HR" role-guard 'KeyError: y' </dev/null >/dev/null
+check "보고함: 처음 남기면 프로젝트·하네스 판·역할·요약·자세한 내용을 적은 파일 하나(끝 코드 0)" "[ $r1 = 0 ] && grep -qx -- '- 프로젝트: demo' '$f1' && grep -q -- '^- 하네스 판: [0-9a-f]' '$f1' && grep -q -- '^- 역할·도구: worker-1' '$f1' && grep -qx -- '- 요약: KeyError: x' '$f1' && grep -qx 'Traceback x' '$f1' && grep -qx -- '- 처리: 접수 전' '$f1'"
+check "보고함: 같은 고장은 같은 파일에 다시 남은 시각만 더하고(끝 코드 3), 다른 고장은 새 파일" "[ $r2 = 3 ] && [ '$f1' = '$f2' ] && [ \"\$(grep -c '^- 다시 남:' '$f1')\" = 1 ] && [ \"\$(ls '$HI' | wc -l | tr -d ' ')\" = 2 ]"
+check "보고함: 인자가 모자라면 사용법(끝 코드 2)" "{ '$HR' role-guard >/dev/null 2>&1; [ \$? = 2 ]; } && { '$HR' >/dev/null 2>&1; [ \$? = 2 ]; }"
+nojq="$(mask_path "$WORK/mask-jq" jq)"
+printf '{}' | PATH="$nojq" HERDR_ROLE=worker-1 HERDR_PROJECT=demo HERDR_HARNESS_INBOX="$HI" "$P/.agents/hooks/bash-guard.sh"; bg_rc=$?
+check "jq가 없으면 bash-guard는 막지 않고 보고함에 남김" "[ $bg_rc = 0 ] && grep -l 'jq가 없어' '$HI'/demo-bash-guard-*.md >/dev/null"
 
 echo "== 소프트 신호"
 export HOME="$WORK/home"; mkdir -p "$HOME"
@@ -1544,8 +1557,8 @@ date +%s >"$D/.commander.input"; pw --once
 check "상태 조회: 사용자 입력 뒤 무입력 시간이 안 찼으면 보내지 않음" "[ \"\$(sent)\" = 0 ]"
 echo $(($(date +%s) - 700)) >"$D/.commander.input"; pw --once
 check "상태 조회: 무입력 시간이 차면 Commander에 [상태 조회]를 보냄(Orchestrator 아님)" "[ \"\$(sent)\" = 1 ] && grep -q \$'^t7\t\\[상태 조회\\] 사용자 입력 없이 11분' '$PLOG' && grep -q '첫 조회' '$PLOG' && grep -q 'Orchestrator를 깨워 상태를 묻지 않는다' '$PLOG' && grep -q 'poll done' '$PLOG'"
-pw --once
-check "상태 조회: 지난 조회 뒤 변동이 없으면 보내지 않음" "[ \"\$(sent)\" = 1 ] && grep -q '변동 없음 — 보내지 않음' '$D/watch.log'"
+pw --once 2>"$WORK/poll.err"
+check "상태 조회: 지난 조회 뒤 변동이 없으면 보내지 않음(빈 변화 목록에서 bash 3.2 셸 오류 없음)" "[ \"\$(sent)\" = 1 ] && grep -q '변동 없음 — 보내지 않음' '$D/watch.log' && ! grep -q 'unbound variable' '$WORK/poll.err'"
 printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n1\tt\tworker-1\ts\t완료\tA-1\tabc\t\n' >"$D/reports.tsv"; echo done >"$PD/t9"; pw --once
 check "상태 조회: 바뀐 것(보고, 세션 상태)을 적어 보냄" "[ \"\$(sent)\" = 2 ] && tail -n 1 '$PLOG' | grep -q 'worker-1 \\[완료\\] A-1' && tail -n 1 '$PLOG' | grep -q 'worker-1(t9) working→done'"
 echo working >"$PD/t7"; printf '2\tt\torchestrator\ts\t차단\tB-1\t\t\n' >>"$D/reports.tsv"; pw --once; pw --once
@@ -1606,7 +1619,11 @@ check "통과: pkill -P <PID>(그 PID의 자식만)와 명령 안의 글자" "pa
 check "통과: 따옴표·heredoc 안의 글자(커밋 메시지, 검색어)" "passes '$GM' 'git commit -m \"stop; pkill -f vite\"' && passes '$GM' 'grep -rn \"kill \$(pgrep\" docs/' && passes '$GM' \"\$(printf 'git commit -F - <<EOF\\npkill -f x\\nEOF')\""
 check "막음: 래퍼·sh -c·kill -1·for 루프 우회" "blocked '$GM' 'timeout 5 pkill -f vite' && blocked '$GM' \"bash -c 'pkill -f vite'\" && blocked '$GM' 'kill -9 -1' && blocked '$GM' 'for p in \$(pgrep vite); do kill \$p; done'"
 check "역할이 없는 세션에는 적용하지 않음" "jq -n '{tool_name:\"Bash\",cwd:\"$GM\",tool_input:{command:\"pkill -f x\"}}' | env -u HERDR_ROLE '$GK'"
-check "입력이 깨졌거나 Bash가 아니면 조용히 넘어감" "echo 'not json' | HERDR_ROLE=worker-1 '$GK' && echo '{}' | HERDR_ROLE=worker-1 '$GK'"
+check "Bash가 아니면(명령 없음) 보고 없이 넘어감" "echo '{}' | HERDR_ROLE=worker-1 '$GK' && [ -z \"\$(ls '$HERDR_HARNESS_INBOX' 2>/dev/null | grep guard-kill)\" ]"
+echo 'not json' | HERDR_ROLE=worker-1 HERDR_PROJECT=demo "$GK" 2>"$WORK/gk.err"; gk_rc=$?
+echo 'not json; pkill -f vite' | HERDR_ROLE=worker-1 HERDR_PROJECT=demo "$GK" 2>"$WORK/gk2.err"; gk2_rc=$?
+check "고장(입력을 못 읽음): 하네스 보고함에 남기고 kill 없는 명령은 통과" "[ $gk_rc = 0 ] && grep -l 'not json' '$HERDR_HARNESS_INBOX'/demo-guard-kill-*.md >/dev/null && grep -q '^# 하네스 고장: guard-kill' '$HERDR_HARNESS_INBOX'/demo-guard-kill-*.md"
+check "고장(입력을 못 읽음): kill이 든 명령은 막고 보고함을 알려 줌" "[ $gk2_rc = 2 ] && grep -q 'guard-kill hook이 고장' '$WORK/gk2.err'"
 check "hook 설정: Claude Bash 사전 hook" "jq -e '.hooks.PreToolUse[] | select(.matcher == \"Bash\") | .hooks[] | select(.command | endswith(\"guard-kill.py\"))' '$P/.claude/settings.json' >/dev/null"
 check "hook 설정: Codex Bash 사전 hook" "jq -e '.hooks.PreToolUse[] | select(.matcher == \"^Bash\$\") | .hooks[] | select(.command | endswith(\"guard-kill.py\"))' '$P/.codex/hooks.json' >/dev/null"
 # herdr-queue cancel: 부른 세션의 프로젝트·역할 표만 멈춘다(가짜 프로세스, 시험 전용 대기열 디렉터리)
@@ -2165,6 +2182,9 @@ check "역할 경계: 검사·테스트·빌드 실행 막음" "rblocks Bash 'ma
 check "역할 경계: 병합·이력 변경과 상태 문서 밖 커밋 막음" "rblocks Bash 'git merge --ff-only b' && rblocks Bash 'git -C x rebase main' && rblocks Bash 'git push' && rblocks Bash 'git worktree remove docs/.worktrees/x' && rblocks Bash 'git add src/a.go && git commit -m x'"
 check "역할 경계: 상태 문서·세션 장부·임시 파일 편집과 그 커밋은 통과" "rg orchestrator Edit '$P/docs/status/status-board.md' && rg orchestrator Write '$P/docs/progress/2026-11-22--x.md' && rg orchestrator Write \"\$HOME/.claude/herdr/handoff/demo/session-ledger.md\" && rg orchestrator Bash 'git add docs/status/work-plan.md && git commit -q -m \"상태판\"' && rg orchestrator Bash 'H=~/.claude/herdr/handoff/demo; printf x >> \$H/received.tsv'"
 check "역할 경계: 조회, 지시 메시지 안의 명령 이름, 도움말은 통과" "rg orchestrator Bash 'herdr-check --status-of abc1234; herdr-verify --status A-01; git log -3; git merge-base --is-ancestor a main; git worktree list' && rg orchestrator Bash 'hc send t1 \"[병합] herdr-check --affected main 뒤 git merge --ff-only\"' && rg orchestrator Bash 'herdr-verify -h'"
+printf '%s' '{"tool_name":"Edit",' | HERDR_ROLE=orchestrator HERDR_PROJECT=demo python3 "$RG" 2>"$WORK/rg.err"; rg_edit=$?
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git log' | HERDR_ROLE=orchestrator HERDR_PROJECT=demo python3 "$RG" 2>/dev/null; rg_log=$?
+check "역할 경계 고장(입력을 못 읽음): 편집은 막고 조회는 통과, 하네스 보고함에 남김" "[ '$rg_edit $rg_log' = '2 0' ] && grep -q 'role-guard: hook이 고장' '$WORK/rg.err' && ls '$HERDR_HARNESS_INBOX'/demo-role-guard-*.md >/dev/null"
 check "역할 경계: 다른 역할은 보지 않음" "rg worker-1 Bash 'make check' && rg commander Edit '$P/src/a.go'"
 set_env 's/^HERDR_ROLE_GUARD=.*/HERDR_ROLE_GUARD=0/' "$P/.agents/harness.env"
 check "역할 경계: HERDR_ROLE_GUARD=0이면 막지 않음" "rg orchestrator Bash 'make check'"

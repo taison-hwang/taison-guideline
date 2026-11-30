@@ -225,7 +225,8 @@ poll_changes() { # 지난 조회 상태 파일, 지금 상태 → 사람이 읽�
   line="$(join -a1 -a2 -e '없음' -o '0,1.2,2.2' <(awk '$1 == "session" { print $2, $3 }' "$old" | sort) <(awk '$1 == "session" { print $2, $3 }' <<<"$new" | sort) |
     awk '$2 != $3 { printf "%s%s %s→%s", (n++ ? ", " : ""), $1, $2, $3 }')"
   [[ -n "$line" ]] && out+=("세션 $line")
-  local IFS=$'\x1f' s; s="${out[*]}"; echo "${s//$'\x1f'/; }"
+  # bash 3.2는 set -u에서 빈 배열의 ${out[*]}를 오류로 본다(kms-ingest watch.log 1413회)
+  local IFS=$'\x1f' s; s="${out[*]-}"; echo "${s//$'\x1f'/; }"
 }
 transcript_input() { # Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다
   local f line

@@ -4,7 +4,8 @@
 # 테스트는 돌리지 않는다(편집마다 돈다). 전체 검사는 [완료] 관문(herdr-report)이 맡는다.
 # 검사 명령이 없거나 hook 자체가 실패하면 조용히 넘어간다. 편집을 막는 것은 검사 실패뿐이다.
 case "${HERDR_ROLE:-}" in commander | orchestrator) exit 0 ;; esac
-command -v jq >/dev/null || exit 0
+# jq가 없으면 이 hook은 아무것도 보지 못한다. 막지는 않고(뒤의 검사 관문이 다시 잡는다) 하네스 보고함에 남긴다
+command -v jq >/dev/null || { "$(dirname "$0")/../bin/herdr-harness-report" check-edit "jq가 없어 hook이 동작하지 않는다" </dev/null >/dev/null 2>&1; exit 0; }
 
 input="$(cat)"
 tool="$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null)"

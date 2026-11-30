@@ -97,8 +97,10 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | 세션 정리·끝내기 | `herdr-clear [--send "<메시지>"] <role>`, `hc kill <t>` | 끝 코드 0 |
 | 검사·독립 검증 | `herdr-check`, `herdr-verify [--bg] <작업 ID>` | 기록(`herdr-check --status`, `herdr-verify --status <작업 ID>`) |
 | 사용자 알림·캐시 정리 | `herdr-notify "<제목>" "<본문>"`, `herdr-clean` | |
+| 하네스 고장 보고 | `herdr-harness-report <출처> "<요약>"`(자세한 내용은 표준 입력) | 출력된 보고함 파일 경로 |
 
 - 명령의 사용법은 실행기를 인자 없이 실행하거나(`herdr-session`, `herdr-tell`, `herdr-view`) 파일 머리 주석에서 본다. 표에 없는 `herdr`·`hc` 하위 명령을 부를 때는 먼저 `<명령> --help`로 인자와 출력 형식을 확인한다. 인자를 추측하지 않는다. 예: `herdr pane process-info`는 위치 인자를 받지 않고 `--pane <ID>`를 받는다. `herdr` 제어 명령과 `hc`의 출력은 JSON이지만, 화면 읽기(`herdr pane read`, `--json` 없는 `hc read`)는 평문이므로 jq로 파싱하지 않는다(hook이 막는다). 인자 없는 `herdr`는 TUI를 띄우므로 실행하지 않는다.
+- 하네스 자체가 고장 나면(hook이 고장이라며 막음, `herdr-*` 명령의 셸·파이썬 오류, 지침과 다른 동작) `.agents/`를 고치지 않는다. `herdr-harness-report`로 보고하고 그 고장과 무관한 일은 계속한다. 하네스 원본이 고친 뒤 수정판을 알린다(Commander의 `[하네스 수정판]`).
 - 명령이 실패하면 오류와 사용법을 읽고 같은 명령을 고쳐 다시 부른다. 그래도 안 되면 다른 도구로 돌아가지 않고 `[차단]`으로 올린다(Commander는 사용자에게 묻는다).
 - 보냄과 완료를 나눈다. `보냄`·끝 코드 0은 받는 세션의 입력창에 들어갔다는 뜻까지다. 받은 세션이 실행했는지와 성공했는지는 그 세션의 `[완료]`·`[차단]` 보고와 그 근거(커밋, 검사·판정 기록)로만 판단한다. 보낸 것만으로 작업이 됐다고 보고하지 않는다. 보고에는 "전달함"과 "완료 확인함"을 구분해 쓴다.
 
@@ -112,7 +114,8 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업이면 `독립 검증 PASS <SHA> <기록>`을 붙인다 |
 | `[병합완료]` | 워커 → Orchestrator | 작업 ID, 기본 브랜치에 들어간 SHA. `herdr-report`가 그 SHA가 들어갔는지와 검사 PASS 기록을 확인해 붙인다 |
 | `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건 |
-| `[답변]` | 워커 → Orchestrator | Orchestrator가 물은 것에 대한 답. 작업 상태를 바꾸지 않는다 |
+| `[답변]` | 워커 → Orchestrator, Orchestrator → Commander | Orchestrator가 물은 것에 대한 답. Orchestrator는 `[알림 요청]`이 풀렸을 때 `[답변] 알림: <작업 ID> 병합 <SHA>`를 보낸다. 작업 상태를 바꾸지 않는다 |
+| `[알림 요청]` | Commander → Orchestrator | 사용자가 끝나면 알려 달라고 한 작업 ID 또는 조건 |
 | `[승인요청]` | 워커 → Orchestrator, Orchestrator → Commander | 승인할 행동과 영향, 선택지, 추천안, 답을 기다리는 단계. 기다리는 동안 가능한 일은 계속한다 |
 | `[차단]` | 워커 → Orchestrator, Orchestrator → Commander | 실제 진행 불가 원인, 시도한 복구, 필요한 조치 |
 | `[미보고]` | hook → Orchestrator | 워커가 보고 없이 턴을 끝냈다 |
