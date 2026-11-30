@@ -878,11 +878,11 @@ for _ in $(seq 1 50); do grep -q "PASS $s45" "$D/.worker-13.check" 2>/dev/null &
 hold_hc "[판정] V-45 ISSUES" 0 1; touch "$V/gate.open"; wait_for "V-45 커밋 $s45 독립 검증 ISSUES" "$WORK/hc.log"; sleep 4
 check "[H-07] 첫 [판정] 전송이 실패해도 작성 세션은 판정을 한 번 받음" "[ \"\$(hcn 'FAILED send t13 [판정] V-45')\" = 1 ] && [ \"\$(hcl 't13 \\[판정\\] V-45 ISSUES')\" = 1 ]"
 # 3) 같은 작업의 다른 SHA에서 검증 도구가 판정 없이 끝나면 각각 알린다
-git -C "$VG" worktree add -q "$V/v46" -b v46 main; assign V-46 "$V/v46"; cd "$V/v46"
+git -C "$VG" worktree add -q "$V/h7-46" -b h7-46 main; assign H7-46 "$V/h7-46"; cd "$V/h7-46"
 echo n >n.txt; vcommit n; echo SILENT >"$V/verdict.next"; touch "$V/checkfail"; : >"$WORK/hc.log"
-"$R" --bg "[완료] V-46 x" >/dev/null 2>&1; wait_for "send t13 \\[판정\\] V-46" "$WORK/hc.log"; sleep 1
-echo n2 >>n.txt; vcommit n2; "$R" --bg "[완료] V-46 y" >/dev/null 2>&1; wait_n "send t13 [판정] V-46" 2; rm -f "$V/checkfail"
-check "[H-07] 다른 SHA의 판정 없음 알림은 각각 감" "[ \"\$(hcl 't13 \\[판정\\] V-46')\" = 2 ]"
+"$R" --bg "[완료] H7-46 x" >/dev/null 2>&1; wait_for "send t13 \\[판정\\] H7-46" "$WORK/hc.log"; sleep 1
+echo n2 >>n.txt; vcommit n2; "$R" --bg "[완료] H7-46 y" >/dev/null 2>&1; wait_n "send t13 [판정] H7-46" 2; rm -f "$V/checkfail"
+check "[H-07] 다른 SHA의 판정 없음 알림은 각각 감" "[ \"\$(hcl 't13 \\[판정\\] H7-46')\" = 2 ]"
 # 4) 같은 SHA를 실패 뒤 다시 검사하는 중이면 앞 FAIL 기록이 아니라 '검사 끝나지 않음 … 검사 기다림'
 git -C "$VG" worktree add -q "$V/v47" -b v47 main; assign V-47 "$V/v47"; cd "$V/v47"
 echo o >o.txt; vcommit o; s47="$(git rev-parse --short=12 HEAD)"; gate PASS; touch "$V/checkfail"; : >"$WORK/hc.log"
