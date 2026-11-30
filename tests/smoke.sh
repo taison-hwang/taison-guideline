@@ -893,6 +893,35 @@ for _ in $(seq 1 100); do [ "$(grep -c '이미 판정을 받았다' "$D"/.worker
 out="$("$R" "[완료] V-47 상태" 2>&1)"
 check "[H-07] 실패 뒤 같은 SHA를 다시 검사하는 중이면 '검사 끝나지 않음 · … 검사 기다림'" "printf '%s' \"\$out\" | grep -q '검사 끝나지 않음 · 독립 검증 끝(PASS), 검사 기다림' && [ \"\$(hcn '[완료] V-47')\" = 0 ]"
 rm -f "$V/check.hold"; wait_for "\\[완료\\] V-47 재시도" "$WORK/hc.log"
+# H-07 3회째 지적: 기다리던 쪽이 'sent 아님'을 읽은 뒤 쥔 쪽이 보내고 끝나면, 끝난 것을 보고 표를 지워 같은 판정을 다시 보냈다.
+# 그 순서를 고정한다: 첫 sent 읽기만 실패로 돌려주는 grep, 이미 끝난 쥔 쪽 pid와 sent가 적힌 표
+TA="$WORK/tell-once"; mkdir -p "$TA"; true & deadpid=$!; wait $deadpid
+( dir="$TA" HERDR_ROLE=worker-13 task=V-48 bg_sha=abc HC_TERMINAL_ID=t13
+  eval "$(sed -n '/^tell_author_once() {/,/^}/p' "$P/.agents/bin/herdr-report")"
+  f="$dir/.$HERDR_ROLE.sent-$(printf '%s %s %s' "$task" "$bg_sha" "ISSUES x r" | shasum | cut -c1-12).out"; printf '%s\nsent\n' "$deadpid" >"$f"
+  n=0; grep() { if [ "$1" = -qx ] && [ $n = 0 ]; then n=1; return 1; fi; command grep "$@"; }
+  : >"$WORK/hc.log"; tell_author_once "ISSUES x r" "[판정] V-48 ISSUES x r" )
+check "[H-07] 쥔 쪽이 보내고 끝난 뒤에는 같은 판정을 다시 보내지 않음" "[ \"\$(hcn '[판정] V-48')\" = 0 ]"
+# 같은 순서를 실제 두 게이트 경로로: 검사 FAIL 뒤 같은 SHA를 다시 보내 두 뒤 실행이 같은 ISSUES를 기다린다. 기다리던 쪽의 첫 sent 읽기는
+# 쥔 쪽이 [판정]을 보내고(sent) 끝날 때까지 붙잡혔다가 '없음'으로 돌아온다(읽은 뒤 끝나기까지 밀린 순서). 받는 쪽은 시험용 hc, 검증은 시험용 codex
+SG="$WORK/sentgrep"; mkdir -p "$SG/bin"; rg0="$(command -v grep)"
+cat >"$SG/bin/grep" <<SGR
+#!/usr/bin/env bash
+if [ "\$1" = -qx ] && [ "\$2" = sent ] && [ -n "\${3:-}" ] && mkdir "$SG/first" 2>/dev/null; then
+  for _ in \$(seq 1 150); do "$rg0" -qx sent "\$3" 2>/dev/null && ! kill -0 "\$(head -n 1 "\$3")" 2>/dev/null && break; sleep 0.2; done
+  touch "$SG/held"; exit 1
+fi
+exec "$rg0" "\$@"
+SGR
+chmod +x "$SG/bin/grep"
+git -C "$VG" worktree add -q "$V/v48b" -b v48b main; assign V-48b "$V/v48b"; cd "$V/v48b"
+echo p >p.txt; vcommit p; s48="$(git rev-parse --short=12 HEAD)"; gate ISSUES; touch "$V/checkfail"; n0="$(agents)"; : >"$WORK/hc.log"
+PATH="$SG/bin:$PATH" "$R" --bg "[완료] V-48b x" >/dev/null 2>&1; wait_for "V-48b 커밋 $s48 검사 FAIL, 작성 세션" "$WORK/hc.log"
+rm -f "$V/checkfail"; PATH="$SG/bin:$PATH" "$R" --bg "[완료] V-48b 재시도" >/dev/null 2>&1; wait_n "[진행] V-48b 커밋 $s48 검사·독립 검증 중(뒤에서)" 2
+for _ in $(seq 1 50); do grep -q "PASS $s48" "$D/.worker-13.check" 2>/dev/null && break; sleep 0.2; done
+hold_hc "[판정] V-48b ISSUES" 1 0; touch "$V/gate.open"
+for _ in $(seq 1 200); do [ -e "$SG/held" ] && break; sleep 0.2; done; sleep 3
+check "[H-07] 실제 두 게이트: 쥔 쪽이 [판정]을 보내고 끝난 뒤 기다리던 쪽은 다시 보내지 않음(검증 1회·원장 1행·작성 세션 [판정] 1번)" "[ -e '$SG/held' ] && [ \"\$(hcl 't13 \\[판정\\] V-48b ISSUES')\" = 1 ] && [ \"\$(agents)\" = $((n0 + 1)) ] && [ \"\$(awk -F'\t' '\$4==\"V-48b\"' '$D/verdicts.tsv' | wc -l | tr -d ' ')\" = 1 ]"
 set_env "s|^HERDR_CHECK_CMD=.*|HERDR_CHECK_CMD=\"echo full >>$V/full.log; test ! -e broken.txt\"|" "$P/.agents/harness.env"; rm -f "$V/bin/hc"
 echo PASS >"$V/verdict.next"
 # 판정 줄을 남기지 않으면 BLOCKED, [배정] 원문이 없으면 실행하지 않음

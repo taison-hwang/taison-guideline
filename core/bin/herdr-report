@@ -295,7 +295,11 @@ tell_author_once() { # 판정 상태("결과 SHA 기록") 메시지 → 작성 �
     fi
     grep -qx sent "$f" 2>/dev/null && return 0
     owner="$(head -n 1 "$f" 2>/dev/null)"
-    [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null && rm -f "$f"
+    if [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; then
+      # 쥔 쪽은 sent를 쓴 뒤에 끝난다: 끝난 것을 본 뒤 다시 읽어 sent면 이미 보냈다(위 읽기와 끝나기 사이에 보냈을 수 있다. H-07 3회째 지적)
+      grep -qx sent "$f" 2>/dev/null && return 0
+      rm -f "$f"
+    fi
     sleep 0.2
   done
 }
