@@ -1,1 +1,7 @@
 ts	작업	결정	이유	증거	결과
+2026-11-30T10:00:27+09:00	TGH-VERIFY-PREP-01	만료 후 관문 상태 확인 배정	완료 보고 없이 워커 idle	hc read t1ky; hc get t1ky --json	워커가 작업 공간에서 공식 기록 조사 중
+2026-11-30T10:09:54+09:00	TGH-VERIFY-PREP-01	독립 검증 PASS	준비 수용 기준 확인	~/.claude/herdr/handoff/myharness/verify/TGH-VERIFY-PREP-01-6d4fa6ee72b7-1.md	FIX에 포함하여 진행
+2026-11-30T10:53:43+09:00	TGH-VERIFY-FIX-01	독립 검증 ISSUES	세션 간 호출 ID 충돌과 wildcard 준비 판정	~/.claude/herdr/handoff/myharness/verify/TGH-VERIFY-FIX-01-4e010c9e4f13-1.md	f162ce1 보강 후 2회째 검증 중
+2026-11-30T11:13:39+09:00	TGH-VERIFY-FIX-01	2차 독립 검증 ISSUES	matcher 의미 해석 오판	verify/TGH-VERIFY-FIX-01-f162ce1348e7-2.md	6608e86 관리 등록 방식으로 보강, 3차 검증 중
+2026-11-30T11:24:01+09:00	TGH-VERIFY-FIX-01	3차 독립 검증 PASS	실제 클라이언트 실패 및 관리 hook 보존 재현	~/.claude/herdr/handoff/myharness/verify/TGH-VERIFY-FIX-01-6608e861a316-3.md	판정 SHA 병합 지시
+2026-11-30T11:26:31+09:00	TGH-VERIFY-FIX-01	미추적 충돌 보존 통합	main 설치·상태 6파일이 후보와 다름	~/.claude/herdr/handoff/myharness/TGH-VERIFY-FIX-01/merge-preflight/	별도 worktree 합집합 및 관문 후 병합 판단
