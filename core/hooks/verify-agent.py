@@ -10,6 +10,7 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
         주 세션(agent_id 없음)이 판정 기록·verdicts.tsv·요청·검증 worktree·서브에이전트 기록을 직접 쓰는 것을 막는다.
   stop  SubagentStop hook. herdr-verifier가 끝나면 마지막 메시지에서 판정 줄을 찾아 기록 파일과 verdicts.tsv 줄
         (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 판정 줄이 없거나 받은 프롬프트가 준비된 것과 다르면 ERROR.
+  fail  PostToolUseFailure hook. 주 세션의 Agent 호출 실패가 요청의 세션·tool_use_id와 맞으면 ERROR 한 줄로 끝낸다.
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
         같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다.
@@ -18,7 +19,8 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
 요청 상태 표 — 상태와 그것을 바꾸는 사건은 여기 한 곳에 적는다(README·정책 문서는 이 표를 가리킨다).
 검증은 작성 세션이 전경에서 herdr-verify를 부르는 것으로만 시작한다(--bg도 같다). 스크립트는 세션에 검증 요청을 보내지 않고,
 요청의 시작·종료를 기다리며 뒤에 남지 않는다(그래서 보내기·재알림·뒤에서 기다리기에 딸린 사건이 없다).
-상태: pending(만들고 부르기 전) · running(검증 에이전트 시작) · done · expired · superseded. 뒤의 셋은 끝 상태로 다시 바뀌지 않는다.
+상태: pending(만들고 부르기 전) · running(PreToolUse에서 Agent 호출을 접수함) · done · expired · superseded. 뒤의 셋은 끝 상태로 다시 바뀌지 않는다.
+running은 SubagentStart나 모델 응답을 보장하지 않는다. 호출 접수와 종료·실패는 별개 사건이다.
 수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX). 수명은 사용 기한이다: 지나도 저절로 바뀌지 않고,
 그 요청을 다음에 다루는 사건(S-B·S-D·S-E·S-J)이 닫는다. "닫기"는 pending이면 줄 없이 expired, running이면 ERROR 기록·
 verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 지운다(.herdr-owner가 그 요청일 때만).
@@ -33,6 +35,7 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
   S-C 다른 프롬프트·모르는 ID·서브에이전트 안(pre)  거부, 그대로                      거부, 그대로                      거부
   S-D 에이전트 종료(stop, tool_use_id 일치)      -                                done: 판정 줄(수명 밖·판정 줄 없음·  무시
                                                                                  프롬프트 다름은 ERROR 줄)
+  S-H Agent 호출 실패(fail, 세션·tool_use_id 일치) 무시                            done: ERROR 줄, 자기 worktree 정리   무시
   S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G             (새로 만든다: S-A)
       (pending)                                수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
   S-F herdr-verify 호출·패치나 [배정] 원문이       superseded(줄 없음) → S-A         그대로, 보류 rc 7(줄 없음.          (S-A)
@@ -42,7 +45,7 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
   S-J herdr-clean(reclaim)                     수명 안: KEEP. 밖: 닫기, FREE      수명 안: KEEP. 밖: 닫기, FREE     FREE
       (--dry-run이면 바꾸지 않고 수명 밖은 FREE)
 
-불변식: 시작한 요청은 그 에이전트의 종료(S-D)나 수명 상한(S-E·S-J의 '수명 밖', S-D의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에
+불변식: 접수한 요청은 그 에이전트의 종료(S-D), 호출 실패(S-H), 수명 상한(S-E·S-J의 '수명 밖', S-D의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에
 판정 또는 ERROR 줄이 꼭 하나 남는다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
 바뀌면 앞의 시작 전 요청을 다시 쓰지 않는다(S-F). herdr-verify는 [배정] 원문을 작업 잠금을 쥔 뒤에 읽어(S-A·S-E·S-F), 잠금을 기다리는
 사이 재배정되어도 옛 원문의 해시로 새 요청을 닫거나 옛 원문으로 요청을 만들지 않는다. 안내(S-G)는 그때의 상태 하나로 고른다. 다만 안내를 고른 뒤 다른 호출이
@@ -51,7 +54,8 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
 S-G를 뒤 실행(codex 실패로 넘어온 --bg 자식·[완료] 관문이 띄운 검증)이 만나면 pending·running이어도 Agent 호출문을 내지 않고
 보류(rc 7, 줄 없음)로 전경 호출을 안내한다(Agent는 작성 세션만 부른다).
 
-한계: 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다(문서: README 독립 검증).
+한계: 실패 이벤트 자체가 오지 않으면 수명 상한 전에는 닫지 않는다. SubagentStart·StopFailure에는 tool_use_id가 없어
+다른 요청의 실패로 추측해 닫지 않는다. 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다.
 """
 import contextlib
 import fcntl
@@ -153,7 +157,7 @@ def protected_path(p):
 
 
 PROTECTED_CMD = re.compile(r"verdicts\.tsv|agent-verify|\.herdr-verdict|herdr/verify/|handoff/[^ ]*/verify/|/subagents/")
-CALL_HOOK = re.compile(r"verify-agent\.py\S*\s+(pre|stop|pending|reclaim)\b")  # 주 세션이 hook을 직접 불러 판정을 만드는 것
+CALL_HOOK = re.compile(r"verify-agent\.py\S*\s+(pre|stop|fail|pending|reclaim)\b")  # 주 세션이 hook을 직접 불러 판정을 만드는 것
 WRITE_CMD = re.compile(r"(?<![0-9&])>(?!\s*/dev/null)(?!&)|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bln\b|\btouch\b|\btruncate\b|\bdd\b|"
                        r"\binstall\b|\bpython[0-9.]*\b|\bperl\b|\bruby\b|\bnode\b|\bjq\b|\bawk\b.*-i")
 
@@ -278,6 +282,31 @@ def subagent_transcript(path):
     p = os.path.realpath(path) if path else ""
     root = os.path.realpath(os.path.join(os.path.expanduser("~"), ".claude", "projects")) + os.sep
     return p.startswith(root) and "/subagents/agent-" in p and p.endswith(".jsonl") and os.path.isfile(p)
+
+
+def fail(d):
+    if d.get("hook_event_name") != "PostToolUseFailure" or d.get("tool_name") != "Agent" or d.get("agent_id"):
+        return
+    event, tuid = d["hook_event_name"], d.get("tool_use_id")
+    if not tuid or not d.get("session_id"):
+        return
+    for path in request_files():
+        with locked(os.path.dirname(path)):
+            req = load(path)
+            if not req or req.get("status") != "running" or req.get("tool_use_id") != tuid or req.get("session_id") != d["session_id"]:
+                continue
+            secs = time.time() - req.get("started", time.time())
+            why = str(d.get("error") or "검증 Agent 호출 실패")
+            with open(req["record"], "w", encoding="utf-8") as f:
+                f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{event}: {why}\n")
+                if d.get("error_details"):
+                    f.write(str(d["error_details"]) + "\n")
+                f.write(f"\n요청: {req['id']}\n세션: {d['session_id']}\n도구 호출: {tuid}\n")
+            append_tsv(req, "ERROR", req["model"], req["effort"], secs)
+            req.update(status="done", result="ERROR", seconds=int(secs + 0.5), finished=time.time(), why=f"{event}: {why}")
+            save(path, req)
+            remove_worktree(req)
+            return
 
 
 def stop(d):
@@ -427,13 +456,14 @@ def reclaim(path, dry=""):
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd in ("pre", "stop"):
+    handlers = {"pre": pre, "stop": stop, "fail": fail}
+    if cmd in handlers:
         try:
             d = json.load(sys.stdin)
         except ValueError:
             return 0
         try:
-            (pre if cmd == "pre" else stop)(d)
+            handlers[cmd](d)
         except SystemExit:
             raise
         except Exception as e:  # hook 오류로 워커의 다른 도구 호출을 막지 않는다. 검증 요청이면 판정이 오지 않아 수명 상한에서 ERROR로 닫힌다

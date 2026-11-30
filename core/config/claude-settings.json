@@ -50,6 +50,14 @@
         ]
       }
     ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/verify-agent.py fail", "timeout": 60 }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [

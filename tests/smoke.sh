@@ -2225,6 +2225,7 @@ check "측정: 다른 역할도 잴 수 있음" "aud --audit worker-1 --tsv | gr
 check "Orchestrator는 완료 선언 때 역할 경계를 잰다" "grep -q 'herdr-usage --audit --since' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md'"
 rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
 
+check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 '$ROOT/tests/test_verify_agent_lifecycle.py'"
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
 check "설치된 docs 색인" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$P/docs' >/dev/null"
 

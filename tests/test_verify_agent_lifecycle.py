@@ -1,0 +1,157 @@
+"""격리한 상태 저장소에서 실패 이벤트의 소유권·단일성·자원 보존을 검증한다."""
+
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "core/hooks/verify-agent.py"
+spec = importlib.util.spec_from_file_location("verify_agent", SCRIPT)
+agent = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent)
+
+
+class FailureLifecycleTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.handoff = self.root / "handoff/demo"
+        self.requests = self.handoff / "agent-verify"
+        self.requests.mkdir(parents=True)
+        (self.handoff / "verify").mkdir()
+        self.env = patch.dict("os.environ", {"HERDR_PROJECT": "demo"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.home = patch.object(agent, "HANDOFF", str(self.root / "handoff"))
+        self.home.start()
+        self.addCleanup(self.home.stop)
+        self.req = self.request("current", "call-1")
+        self.other = self.request("other", "call-2")
+        self.event = {"hook_event_name": "PostToolUseFailure", "tool_name": "Agent",
+                      "tool_use_id": "call-1", "session_id": "session-1", "error": "HTTP 429 quota"}
+
+    def request(self, rid, tool):
+        wt = self.root / rid
+        wt.mkdir()
+        (wt / ".herdr-owner").write_text("agent:" + rid)
+        req = {"id": rid, "role": "worker-1", "task": rid, "base": "base", "sha": "same-sha",
+               "patch": "patch", "round": 1, "model": "fable", "effort": "medium", "status": "running",
+               "session_id": "session-1", "tool_use_id": tool, "created": time.time(), "max_age": 60,
+               "started": time.time(), "wt": str(wt), "common": str(self.root / "absent.git"),
+               "record": str(self.handoff / "verify" / (rid + ".md"))}
+        agent.save(self.requests / (rid + ".json"), req)
+        return req
+
+    def read(self, rid="current"):
+        return json.loads((self.requests / (rid + ".json")).read_text())
+
+    def rows(self):
+        tsv = self.handoff / "verdicts.tsv"
+        return tsv.read_text().splitlines()[1:] if tsv.exists() else []
+
+    def test_failure_is_terminal_error_and_leaves_other_request_and_lock(self):
+        other_bytes = (self.requests / "other.json").read_bytes()
+        lock = Path(self.other["wt"] + ".lockd")
+        lock.mkdir()
+        (lock / "pid").write_text("existing owner")
+        agent.fail(self.event)
+        self.assertEqual((self.read()["status"], self.read()["result"]), ("done", "ERROR"))
+        self.assertFalse(Path(self.req["wt"]).exists())
+        self.assertTrue(Path(self.other["wt"]).exists())
+        self.assertEqual((self.requests / "other.json").read_bytes(), other_bytes)
+        self.assertEqual((lock / "pid").read_text(), "existing owner")
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIn("PostToolUseFailure: HTTP 429 quota", Path(self.req["record"]).read_text())
+
+    def test_duplicate_and_concurrent_events_append_exactly_one_error(self):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(agent.fail, [self.event] * 12))
+        before = Path(self.req["record"]).read_bytes()
+        agent.fail(self.event)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(Path(self.req["record"]).read_bytes(), before)
+
+    def test_failure_cannot_overwrite_completed_verdict_or_old_counts(self):
+        agent.append_tsv(self.other, "ISSUES", "opus", "medium", 1)
+        old = (self.handoff / "verdicts.tsv").read_bytes()
+        Path(self.req["record"]).write_text("판정: PASS\n")
+        req = dict(self.req, status="done", result="PASS")
+        agent.save(self.requests / "current.json", req)
+        agent.fail(self.event)
+        self.assertEqual(self.read(), req)
+        self.assertEqual(Path(self.req["record"]).read_text(), "판정: PASS\n")
+        self.assertEqual((self.handoff / "verdicts.tsv").read_bytes(), old)
+
+    def test_existing_results_survive_when_new_failure_is_appended(self):
+        agent.append_tsv(self.other, "ISSUES", "opus", "medium", 1)
+        old = (self.handoff / "verdicts.tsv").read_bytes()
+        agent.fail(self.event)
+        self.assertTrue((self.handoff / "verdicts.tsv").read_bytes().startswith(old))
+        self.assertEqual([row.split("\t")[7] for row in self.rows()], ["ISSUES", "ERROR"])
+
+    def test_failed_request_cannot_remove_replaced_worktree(self):
+        (Path(self.req["wt"]) / ".herdr-owner").write_text("agent:replacement")
+        agent.fail(self.event)
+        self.assertEqual(self.read()["result"], "ERROR")
+        self.assertTrue(Path(self.req["wt"]).exists())
+
+    def test_only_the_matching_parent_tool_failure_can_close_a_request(self):
+        cases = [{"session_id": "other-session"}, {"tool_use_id": "other-call"}, {"tool_name": "Bash"},
+                 {"agent_id": "nested-agent"}, {"hook_event_name": "SubagentStart"},
+                 {"hook_event_name": "StopFailure"}, {"hook_event_name": "PreToolUse"},
+                 {"session_id": None}, {"tool_use_id": None}]
+        for change in cases:
+            with self.subTest(change=change):
+                agent.fail(dict(self.event, **change))
+                self.assertEqual(self.read()["status"], "running")
+                self.assertTrue(Path(self.req["wt"]).exists())
+                self.assertEqual(self.rows(), [])
+
+    def test_pending_and_expired_requests_remain_unchanged(self):
+        for status in ["pending", "expired", "superseded"]:
+            req = dict(self.req, status=status)
+            agent.save(self.requests / "current.json", req)
+            agent.fail(self.event)
+            self.assertEqual(self.read(), req)
+        self.assertEqual(self.rows(), [])
+
+    def test_failure_hook_invocation_remains_protected(self):
+        with self.assertRaises(SystemExit), patch("builtins.print"):
+            agent.pre({"tool_name": "Bash", "tool_input": {"command": "python3 verify-agent.py fail"}})
+
+    def test_expiry_and_late_failure_leave_one_error(self):
+        with patch.object(agent.time, "time", return_value=self.req["created"] + 61), patch("builtins.print"):
+            agent.pending(str(self.requests), "worker-1", "current", "patch")
+        self.assertEqual(self.read()["status"], "expired")
+        self.assertEqual(self.read()["result"], "ERROR")
+        agent.fail(self.event)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertTrue(Path(self.other["wt"]).exists())
+
+    def test_cleanup_dry_run_preserves_request_then_actual_cleanup_expires(self):
+        before = (self.requests / "current.json").read_bytes()
+        with patch.object(agent.time, "time", return_value=self.req["created"] + 61), patch("builtins.print"):
+            agent.reclaim(str(self.requests / "current.json"), "dry")
+            self.assertEqual((self.requests / "current.json").read_bytes(), before)
+            self.assertEqual(self.rows(), [])
+            agent.reclaim(str(self.requests / "current.json"))
+        self.assertEqual(self.read()["status"], "expired")
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_different_patch_waits_for_existing_running_request(self):
+        with patch("builtins.print") as printed:
+            agent.pending(str(self.requests), "worker-1", "current", "new-patch")
+        printed.assert_called_once_with("BUSY current")
+        self.assertEqual(self.read()["status"], "running")
+        self.assertTrue(Path(self.req["wt"]).exists())
+        self.assertEqual(self.rows(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

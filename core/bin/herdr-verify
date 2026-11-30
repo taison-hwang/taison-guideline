@@ -18,7 +18,7 @@
 #   claude(직접 또는 대체)면 claude -p를 띄우지 않는다. 요청(<handoff>/agent-verify/<요청 ID>.json: 프롬프트·모델·effort·검증
 #   worktree)을 만들고, 워커가 Agent 도구를 subagent_type "herdr-verifier", prompt "herdr-verify <요청 ID>"로 부른다.
 #   PreToolUse hook(.agents/hooks/verify-agent.py)이 prompt·model·effort를 요청 값으로 바꿔 넣고(덧붙이면 거부),
-#   SubagentStop hook이 에이전트의 마지막 메시지로 기록과 verdicts.tsv 줄(도구 칸 claude-agent)을 만든다.
+#   SubagentStop은 판정, PostToolUseFailure는 Agent 호출 실패를 기록과 verdicts.tsv 줄(도구 칸 claude-agent)로 남긴다.
 #   검증은 작성 세션이 전경에서 이 명령을 부르는 것으로만 시작한다: 요청을 준비하고 부를 방법을 찍고 끝 코드 8로 바로 끝난다.
 #   --bg도 같다(뒤로 떼지 않는다). 어떤 스크립트도 세션에 검증 요청을 보내거나 판정을 기다리며 뒤에 남지 않는다.
 #   herdr-report의 [완료] 관문은 판정이 없으면 이 명령을 먼저 부르라고 안내하고 거절한다.
@@ -219,8 +219,9 @@ agent_unready() { # 내장 Agent 검증을 쓸 수 없는 이유. 쓸 수 있으
   [[ -f "$AGENT_HOOK" && -x "$AGENT_HOOK" ]] || { echo "검증 hook(.agents/hooks/verify-agent.py)이 없거나 실행 권한이 없다"; return; }
   if ! jq -e '[.hooks.PreToolUse[]? | select((.matcher // "") | test("Agent")) | .hooks[]?.command | select(contains("verify-agent.py pre"))] | length > 0' \
       "$proj/.claude/settings.json" >/dev/null 2>&1 ||
-    ! jq -e '[.hooks.SubagentStop[]?.hooks[]?.command | select(contains("verify-agent.py stop"))] | length > 0' "$proj/.claude/settings.json" >/dev/null 2>&1; then
-    echo "검증 hook(PreToolUse Agent와 SubagentStop의 verify-agent.py)이 .claude/settings.json에 없다"; return
+    ! jq -e '[.hooks.SubagentStop[]?.hooks[]?.command | select(contains("verify-agent.py stop"))] | length > 0' "$proj/.claude/settings.json" >/dev/null 2>&1 ||
+    ! jq -e '[.hooks.PostToolUseFailure[]? | select((.matcher // "") | test("Agent")) | .hooks[]?.command | select(contains("verify-agent.py fail"))] | length > 0' "$proj/.claude/settings.json" >/dev/null 2>&1; then
+    echo "검증 hook(PreToolUse Agent·SubagentStop·PostToolUseFailure Agent의 verify-agent.py)이 .claude/settings.json에 없다"; return
   fi
   for f in "$proj/.claude/settings.json" "$proj/.claude/settings.local.json" "$HOME/.claude/settings.json"; do
     jq -e '.disableAllHooks == true' "$f" >/dev/null 2>&1 && { echo "hook이 꺼져 있다(${f}의 disableAllHooks)"; return; }
@@ -275,7 +276,7 @@ case "$result" in
   *) notify "[판정] $task BLOCKED ${sha:0:12} $record — 검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시, 아니면 herdr-report \"[차단] $task …\"로 올린다."; exit 4 ;;
 esac
 }
-agent_create() { # [codex 기록]. 요청 파일을 만들고 agent_stage로 넘긴다. 검증 worktree는 SubagentStop hook이 지운다
+agent_create() { # [codex 기록]. 요청 파일을 만들고 agent_stage로 넘긴다. 검증 worktree는 종료·호출 실패 hook이 지운다
   local id f
   if [[ -n "${HERDR_VERIFY_DETACHED:-}" ]]; then
     # 뒤에서(codex로 떼어 돈 --bg, 또는 herdr-report가 검사와 함께 띄운 검증이 codex 실패로 이 조합에 넘어옴) 돌고 있다:
