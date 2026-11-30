@@ -1449,7 +1449,7 @@ printf '{"terminals":[{"address":"t50","state":"finished","reason":"holder_lost"
 echo '{"argv":["env","HERDR_TOOL=claude","claude"]}' >"$WD/get.json"
 WT="$P/.agents/bin/herdr-watch"; rm -rf "$D/watch" "$D/watch.log" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; : >"$WLOG"; rm -f "$D/notify.log"
 : >"$WNL"
-wo() { PATH="$WORK/wstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --once; }
+wo() { env -u HERDR_VIEW_ANCHOR -u HERDR_PANE_ID PATH="$WORK/wstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --once; }
 date +%s >"$D/.orchestrator.clear-request" # 죽은 Orchestrator가 남긴 정리 요청
 wo
 check "재기동하면 이전 Orchestrator의 [CLEAR 요청]을 지움(재기동 메시지를 정리하지 않게)" "[ ! -f '$D/.orchestrator.clear-request' ]"
