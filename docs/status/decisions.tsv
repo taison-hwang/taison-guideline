@@ -6,3 +6,4 @@ ts	작업	결정	이유	증거	결과
 2026-11-30T11:24:01+09:00	TGH-VERIFY-FIX-01	3차 독립 검증 PASS	실제 클라이언트 실패 및 관리 hook 보존 재현	~/.claude/herdr/handoff/myharness/verify/TGH-VERIFY-FIX-01-6608e861a316-3.md	판정 SHA 병합 지시
 2026-11-30T11:26:31+09:00	TGH-VERIFY-FIX-01	미추적 충돌 보존 통합	main 설치·상태 6파일이 후보와 다름	~/.claude/herdr/handoff/myharness/TGH-VERIFY-FIX-01/merge-preflight/	별도 worktree 합집합 및 관문 후 병합 판단
 2026-11-30T11:36:08+09:00	TGH-VERIFY-MERGE-PREP-01	1차 독립 검증 ISSUES	미추적 심볼릭 링크 대상 보존 명세 누락	worker-2 11:36 보고	071476 보강, 2차 검증 중
+2026-11-30T12:00:04+09:00	TGH-VERIFY-MERGE-PREP-01	독립 검증 PASS 및 병합	통합 원문과 링크 보존 확인	~/.claude/herdr/handoff/myharness/verify/TGH-VERIFY-MERGE-PREP-01-f70169db60bc-1.md	f70169d main 반영
