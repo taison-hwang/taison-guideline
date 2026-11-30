@@ -45,7 +45,17 @@ class ClaudeLifecycleTest(unittest.TestCase):
     def test_missing_failure_hook_does_not_start_verification(self):
         self.exercise("missing-hook", None)
 
-    def exercise(self, mode, expected, resume=False):
+    @unittest.skipUnless(shutil.which("claude"), "실제 Claude Code CLI가 필요하다")
+    def test_matching_failure_hooks_remain_usable_after_sync(self):
+        for matcher in [None, "*", "^Agent$", "Agent|Bash", "Bash, Agent"]:
+            with self.subTest(matcher=matcher):
+                self.exercise("quota", "ERROR", matcher=matcher)
+
+    @unittest.skipUnless(shutil.which("claude"), "실제 Claude Code CLI가 필요하다")
+    def test_hook_for_other_agent_name_cannot_claim_readiness(self):
+        self.exercise("blocked-hook", None, matcher="^OtherAgent$")
+
+    def exercise(self, mode, expected, resume=False, matcher="Agent"):
         with tempfile.TemporaryDirectory(prefix="herdr-client-") as tmp:
             project = Path(tmp) / ("lifecycle-" + uuid.uuid4().hex[:12])
             project.mkdir()
@@ -69,6 +79,16 @@ class ClaudeLifecycleTest(unittest.TestCase):
             criteria = Path(tmp) / "criteria.txt"
             criteria.write_text("설치된 lifecycle fixture의 판정과 자원 정리를 확인한다.\n")
             verify = project / ".agents/bin/herdr-verify"
+            if matcher != "Agent":
+                settings_path = project / ".claude/settings.json"
+                settings_data = json.loads(settings_path.read_text())
+                hook = settings_data["hooks"]["PostToolUseFailure"][0]
+                if matcher is None:
+                    hook.pop("matcher")
+                else:
+                    hook["matcher"] = matcher
+                settings_path.write_text(json.dumps(settings_data))
+                subprocess.run([str(ROOT / "bin/harness"), "sync", str(project)], check=True, capture_output=True)
             if mode == "missing-hook":
                 settings_path = project / ".claude/settings.json"
                 settings_data = json.loads(settings_path.read_text())
@@ -76,7 +96,7 @@ class ClaudeLifecycleTest(unittest.TestCase):
                 settings_path.write_text(json.dumps(settings_data))
             result = subprocess.run([str(verify), "--criteria", str(criteria), "QUOTA"], cwd=project,
                                     env=env, text=True, capture_output=True, timeout=30)
-            if mode == "missing-hook":
+            if mode in ("missing-hook", "blocked-hook"):
                 self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
                 self.assertIn("PostToolUseFailure", result.stdout)
                 folder = Path.home() / ".claude/herdr/handoff" / project.name

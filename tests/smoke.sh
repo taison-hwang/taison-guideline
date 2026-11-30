@@ -1023,7 +1023,7 @@ fake_agent() { # 요청 ID, tool_use_id, 마지막 메시지[, 받은 프롬프�
   jq -nc --arg t "$3" '{type:"assistant",message:{model:"claude-fable-5-2",content:[{type:"text",text:$t}]}}' >>"$sd/agent-a1.jsonl"
   jq -nc --arg tu "$2" --arg e "$(jq -r .effort "$f")" '{agentType:"herdr-verifier",toolUseId:$tu,model:"fable",effort:$e}' >"$sd/agent-a1.meta.json"
   jq -nc --arg a "$sd/agent-a1.jsonl" --arg l "$3" \
-    '{hook_event_name:"SubagentStop",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,last_assistant_message:$l}' >"$sd/stop.json"
+    '{hook_event_name:"SubagentStop",session_id:"s1",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,last_assistant_message:$l}' >"$sd/stop.json"
   if [ -n "${FAKE_AGENT_SAVE:-}" ]; then cp "$sd/stop.json" "$FAKE_AGENT_SAVE"; else python3 "$AH" stop <"$sd/stop.json"; fi
 }
 cd "$V/v1"; echo ag1 >ag1.txt; vcommit ag1; ag1="$(git rev-parse HEAD)"; n0="$(wc -l <"$V/agent.log")"

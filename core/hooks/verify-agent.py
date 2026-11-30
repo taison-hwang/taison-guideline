@@ -33,7 +33,7 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
   S-B 맞는 Agent 호출(pre)                      수명 안: running, 바꿔 넣기       거부(이미 시작: 기다린다)          거부
                                                수명 밖: 닫기, 거부(다시 실행)
   S-C 다른 프롬프트·모르는 ID·서브에이전트 안(pre)  거부, 그대로                      거부, 그대로                      거부
-  S-D 에이전트 종료(stop, tool_use_id 일치)      -                                done: 판정 줄(수명 밖·판정 줄 없음·  무시
+  S-D 에이전트 종료(stop, 세션·tool_use_id 일치) -                                done: 판정 줄(수명 밖·판정 줄 없음·  무시
                                                                                  프롬프트 다름은 ERROR 줄)
   S-H Agent 호출 실패(fail, 세션·tool_use_id 일치) 무시                            done: ERROR 줄, 자기 worktree 정리   무시
   S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G             (새로 만든다: S-A)
@@ -317,14 +317,14 @@ def stop(d):
         return
     meta = load(re.sub(r"\.jsonl$", "", atp) + ".meta.json") or {}
     tuid = meta.get("toolUseId")
-    if not tuid:
+    if not tuid or not d.get("session_id"):
         return
     for p in request_files():
         r = load(p)
-        if r and r.get("tool_use_id") == tuid:
+        if r and r.get("tool_use_id") == tuid and r.get("session_id") == d["session_id"]:
             with locked(os.path.dirname(p)):  # 표 S-D: 잠금 안에서 다시 읽고 running일 때만 끝낸다
                 r = load(p)
-                if r and r.get("status") == "running" and r.get("tool_use_id") == tuid:
+                if r and r.get("status") == "running" and r.get("tool_use_id") == tuid and r.get("session_id") == d["session_id"]:
                     finish_stop(d, atp, meta, tuid, p, r)
             return
     # herdr-verify가 만들지 않은 호출이거나, 수명 상한으로 이미 닫힌 뒤 끝났다

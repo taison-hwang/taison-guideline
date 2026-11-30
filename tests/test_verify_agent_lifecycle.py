@@ -44,7 +44,7 @@ class FailureLifecycleTest(unittest.TestCase):
                "patch": "patch", "round": 1, "model": "fable", "effort": "medium", "status": "running",
                "session_id": "session-1", "tool_use_id": tool, "created": time.time(), "max_age": 60,
                "started": time.time(), "wt": str(wt), "common": str(self.root / "absent.git"),
-               "record": str(self.handoff / "verify" / (rid + ".md"))}
+               "record": str(self.handoff / "verify" / (rid + ".md")), "out_file": str(wt / ".herdr-verdict.md")}
         agent.save(self.requests / (rid + ".json"), req)
         return req
 
@@ -151,6 +151,28 @@ class FailureLifecycleTest(unittest.TestCase):
         self.assertEqual(self.read()["status"], "running")
         self.assertTrue(Path(self.req["wt"]).exists())
         self.assertEqual(self.rows(), [])
+
+    def test_stop_with_reused_tool_id_only_finishes_the_matching_session(self):
+        prompt = "verify fixture"
+        for req, session in [(self.other, "session-1"), (self.req, "session-2")]:
+            req.update(tool_use_id="shared-call", session_id=session, prompt=prompt, prompt_sha256=agent.sha256(prompt))
+            agent.save(self.requests / (req["id"] + ".json"), req)
+        old = (self.requests / "other.json").read_bytes()
+        folder = self.root / ".claude/projects/demo/session-2/subagents"
+        folder.mkdir(parents=True)
+        transcript = folder / "agent-child.jsonl"
+        transcript.write_text(json.dumps({"type": "user", "message": {"content": prompt}}) + "\n" +
+                              json.dumps({"type": "assistant", "message": {"content": "판정: PASS"}}) + "\n")
+        (folder / "agent-child.meta.json").write_text(json.dumps({"agentType": "herdr-verifier", "toolUseId": "shared-call"}))
+        event = {"agent_type": "herdr-verifier", "agent_id": "child", "session_id": "session-2",
+                 "agent_transcript_path": str(transcript), "last_assistant_message": "판정: PASS"}
+        with patch.object(agent.os.path, "expanduser", return_value=str(self.root)), patch.object(agent, "request_files",
+                return_value=[str(self.requests / "other.json"), str(self.requests / "current.json")]):
+            agent.stop(event)
+        self.assertEqual((self.requests / "other.json").read_bytes(), old)
+        self.assertEqual(self.read()["result"], "PASS")
+        self.assertTrue(Path(self.other["wt"]).exists())
+        self.assertEqual([row.split("\t")[3] for row in self.rows()], ["current"])
 
 
 if __name__ == "__main__":

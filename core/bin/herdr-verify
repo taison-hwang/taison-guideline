@@ -220,7 +220,13 @@ agent_unready() { # 내장 Agent 검증을 쓸 수 없는 이유. 쓸 수 있으
   if ! jq -e '[.hooks.PreToolUse[]? | select((.matcher // "") | test("Agent")) | .hooks[]?.command | select(contains("verify-agent.py pre"))] | length > 0' \
       "$proj/.claude/settings.json" >/dev/null 2>&1 ||
     ! jq -e '[.hooks.SubagentStop[]?.hooks[]?.command | select(contains("verify-agent.py stop"))] | length > 0' "$proj/.claude/settings.json" >/dev/null 2>&1 ||
-    ! jq -e '[.hooks.PostToolUseFailure[]? | select((.matcher // "") | test("Agent")) | .hooks[]?.command | select(contains("verify-agent.py fail"))] | length > 0' "$proj/.claude/settings.json" >/dev/null 2>&1; then
+    ! jq -e 'def matches_agent:
+      (.matcher // "") as $m |
+      if $m == "" or $m == "*" then true
+      elif ($m | test("^[A-Za-z0-9_ ,|-]+$")) then ($m | gsub(","; "|") | split("|") | map(gsub("^ +| +$"; "")) | index("Agent") != null)
+      else (try ("Agent" | test($m)) catch false) end;
+      [.hooks.PostToolUseFailure[]? | select(matches_agent)
+      | .hooks[]?.command | select(contains("verify-agent.py fail"))] | length > 0' "$proj/.claude/settings.json" >/dev/null 2>&1; then
     echo "검증 hook(PreToolUse Agent·SubagentStop·PostToolUseFailure Agent의 verify-agent.py)이 .claude/settings.json에 없다"; return
   fi
   for f in "$proj/.claude/settings.json" "$proj/.claude/settings.local.json" "$HOME/.claude/settings.json"; do
