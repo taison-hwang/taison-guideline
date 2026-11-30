@@ -99,13 +99,19 @@ merge_note() { # 원본 대상. 대상이 이미 있으면 하네스 hook 가운
     return 0
   fi
   tmp="$(mktemp)"
-  # 같은 이벤트의 어떤 명령이 하네스 명령을 품고 있으면(감싼 명령 포함) 이미 있는 것으로 본다. 대상의 다른 설정은 그대로 둔다
+  # 실패 회수는 정해진 적용 범위·명령을 보장한다. 다른 이벤트는 감싼 명령도 보존하며, 사용자 hook을 지우지 않는다.
   if ! jq --slurpfile src "$1" '
       .hooks //= {} |
       reduce ($src[0].hooks | to_entries[]) as $e (.;
-        [.hooks[$e.key][]?.hooks[]?.command] as $have |
-        .hooks[$e.key] = ((.hooks[$e.key] // []) + [$e.value[]
-          | .hooks |= map(select(.command as $c | any($have[]; contains($c)) | not))
+        (.hooks[$e.key] // []) as $groups |
+        [$groups[]?.hooks[]?.command] as $have |
+        .hooks[$e.key] = ($groups + [$e.value[] as $entry
+          | (if $e.key == "PostToolUseFailure" then
+               [$groups[] | select((.matcher // "") == ($entry.matcher // "")) | .hooks[]?]
+             else $have end) as $seen
+          | $entry | .hooks |= map(select(. as $hook |
+              if $e.key == "PostToolUseFailure" then ($seen | index($hook)) == null
+              else $hook.command as $c | any($seen[]; contains($c)) | not end))
           | select(.hooks | length > 0)]))' "$2" >"$tmp" 2>/dev/null; then
     rm -f "$tmp"
     say "확인 필요: ${2#"$TARGET"/}를 JSON으로 읽지 못해 하네스 hook을 넣지 않았다. $1 의 내용을 직접 합친다."

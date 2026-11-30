@@ -47,15 +47,19 @@ class ClaudeLifecycleTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("claude"), "실제 Claude Code CLI가 필요하다")
     def test_matching_failure_hooks_remain_usable_after_sync(self):
-        for matcher in [None, "*", "^Agent$", "Agent|Bash", "Bash, Agent"]:
+        for matcher in [None, "*", "^Agent$", "Agent|Bash", "Bash, Agent", "AgentX|Task", "(?i)^agent$", "[[:alpha:]]+"]:
             with self.subTest(matcher=matcher):
                 self.exercise("quota", "ERROR", matcher=matcher)
 
     @unittest.skipUnless(shutil.which("claude"), "실제 Claude Code CLI가 필요하다")
     def test_hook_for_other_agent_name_cannot_claim_readiness(self):
-        self.exercise("blocked-hook", None, matcher="^OtherAgent$")
+        self.exercise("blocked-hook", None, matcher="^OtherAgent$", sync_hooks=False)
 
-    def exercise(self, mode, expected, resume=False, matcher="Agent"):
+    @unittest.skipUnless(shutil.which("claude"), "실제 Claude Code CLI가 필요하다")
+    def test_sync_preserves_conditional_user_hook_and_adds_required_hook(self):
+        self.exercise("quota", "ERROR", hook_condition="Bash(false)")
+
+    def exercise(self, mode, expected, resume=False, matcher="Agent", sync_hooks=True, hook_condition=None):
         with tempfile.TemporaryDirectory(prefix="herdr-client-") as tmp:
             project = Path(tmp) / ("lifecycle-" + uuid.uuid4().hex[:12])
             project.mkdir()
@@ -79,7 +83,7 @@ class ClaudeLifecycleTest(unittest.TestCase):
             criteria = Path(tmp) / "criteria.txt"
             criteria.write_text("설치된 lifecycle fixture의 판정과 자원 정리를 확인한다.\n")
             verify = project / ".agents/bin/herdr-verify"
-            if matcher != "Agent":
+            if matcher != "Agent" or hook_condition is not None:
                 settings_path = project / ".claude/settings.json"
                 settings_data = json.loads(settings_path.read_text())
                 hook = settings_data["hooks"]["PostToolUseFailure"][0]
@@ -87,8 +91,19 @@ class ClaudeLifecycleTest(unittest.TestCase):
                     hook.pop("matcher")
                 else:
                     hook["matcher"] = matcher
+                if hook_condition is not None:
+                    hook["hooks"][0]["if"] = hook_condition
                 settings_path.write_text(json.dumps(settings_data))
-                subprocess.run([str(ROOT / "bin/harness"), "sync", str(project)], check=True, capture_output=True)
+                if sync_hooks:
+                    subprocess.run([str(ROOT / "bin/harness"), "sync", str(project)], check=True, capture_output=True)
+                    after = settings_path.read_bytes()
+                    groups = json.loads(after)["hooks"]["PostToolUseFailure"]
+                    self.assertIn(settings_data["hooks"]["PostToolUseFailure"][0], groups)
+                    required = {"type": "command", "command": '"$CLAUDE_PROJECT_DIR"/.agents/hooks/verify-agent.py fail', "timeout": 60}
+                    managed = [group for group in groups if group.get("matcher") == "Agent" and required in group.get("hooks", [])]
+                    self.assertEqual(len(managed), 1)
+                    subprocess.run([str(ROOT / "bin/harness"), "sync", str(project)], check=True, capture_output=True)
+                    self.assertEqual(settings_path.read_bytes(), after)
             if mode == "missing-hook":
                 settings_path = project / ".claude/settings.json"
                 settings_data = json.loads(settings_path.read_text())
