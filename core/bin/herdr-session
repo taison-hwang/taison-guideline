@@ -132,8 +132,9 @@ if [[ "$KIND" == orchestrator && -z "$REQUESTED_MODEL" ]]; then
     codex) STEP_DOWN=gpt-6.2-sol; read -r used resets <<<"$(codex_used_pct)" ;;
     claude) STEP_DOWN=opus; read -r used resets <<<"$(claude_used_pct)" ;;
   esac
-  if [[ -n "${used:-}" && "$used" -ge "$HERDR_ORCHESTRATOR_LIMIT_PCT" ]]; then
-    echo "$TOOL 한도 ${used}%(재설정 $resets) ≥ ${HERDR_ORCHESTRATOR_LIMIT_PCT}%라 Orchestrator를 $MODEL 대신 $STEP_DOWN/${REQUESTED_EFFORT:-high}로 띄운다." >&2
+  limit="${HERDR_ORCHESTRATOR_LIMIT_PCT:-95}"; [[ "$limit" =~ ^[0-9]+$ ]] || limit=95
+  if [[ -n "${used:-}" && "$used" -ge "$limit" ]]; then
+    echo "$TOOL 한도 ${used}%(재설정 $resets) ≥ ${limit}%라 Orchestrator를 $MODEL 대신 $STEP_DOWN/${REQUESTED_EFFORT:-high}로 띄운다." >&2
     MODEL="$STEP_DOWN" EFFORT="${REQUESTED_EFFORT:-high}"
   fi
 fi
