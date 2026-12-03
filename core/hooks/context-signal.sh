@@ -23,7 +23,9 @@ tokens=""
 for bytes in 1048576 8388608; do
   line="$(tail -c "$bytes" "$transcript" | grep -a '"type":"assistant"' | grep -a '"usage"' | tail -n 1)"
   [ -n "$line" ] || continue
-  tokens="$(printf '%s' "$line" | jq -r '.message.usage | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)' | head -n 1)"
+  # advisor 같은 서버 도구를 부른 메시지의 usage는 호출(iterations)마다의 입력을 더한 값이다. 맥락 크기는 마지막 본 호출이다
+  tokens="$(printf '%s' "$line" | jq -r '.message.usage | ([(.iterations // [])[] | select(.type == "message")] | last) // . |
+    (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)' | head -n 1)"
   break
 done
 case "$tokens" in '' | *[!0-9]*) exit 0 ;; esac

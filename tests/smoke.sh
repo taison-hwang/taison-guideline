@@ -431,6 +431,10 @@ orch="$(fire orchestrator)"
 check "Orchestrator 문구" "printf '%s' \"\$orch\" | grep -q 'CLEAR 요청'"
 check "Orchestrator는 정리 대기 중에도 같은 묶음 배정을 계속" "printf '%s' \"\$orch\" | grep -q '같은 묶음의 배정과 \[병합\] 지시는 계속한다'"
 check "role 없으면 무출력" "[ -z \"\$(printf '{\"session_id\":\"s2\",\"transcript_path\":\"$T\"}' | env -u HERDR_ROLE '$H')\" ]"
+# advisor 같은 서버 도구를 부른 메시지의 usage는 여러 호출(iterations)의 합이다. 맥락 크기는 마지막 본 호출이다(root-auth 2026-12-03 309k↔163k)
+rm -f "$HOME/.claude/herdr/ctx-signal/s1"
+printf '%s\n' '{"type":"assistant","message":{"usage":{"input_tokens":4,"cache_read_input_tokens":306396,"cache_creation_input_tokens":2798,"iterations":[{"type":"message","input_tokens":2,"cache_read_input_tokens":141214,"cache_creation_input_tokens":12524},{"type":"advisor_message","input_tokens":0,"cache_read_input_tokens":150583,"cache_creation_input_tokens":0},{"type":"message","input_tokens":2,"cache_read_input_tokens":154599,"cache_creation_input_tokens":857}]}}}' >"$T"
+check "advisor 호출이 섞인 메시지는 마지막 본 호출 크기로 재고 알리지 않음" "[ -z \"\$(HERDR_PROJECT=demo fire)\" ] && [ \"\$(cat '$HOME/.claude/herdr/handoff/demo/.worker-1.ctx')\" = 155458 ]"
 
 echo "== compact 복구"
 export HERDR_ROLE=worker-1 HERDR_PROJECT=demo
@@ -1466,6 +1470,16 @@ g4="$(jq -nc --arg f "$of" '{tool_name:"Write",agent_id:"a1",agent_type:"herdr-v
 g5="$(jq -nc --arg f "$of" '{tool_name:"Write",tool_input:{file_path:$f,content:"x"}}' | python3 "$AH" pre | dec)"
 g8="$(jq -nc --arg f "$of" '{tool_name:"Write",agent_id:"e1",agent_type:"Explore",tool_input:{file_path:$f,content:"x"}}' | python3 "$AH" pre | dec)"
 check "hook: 주 세션·다른 서브에이전트는 verdicts.tsv·검증 기록을 쓰지 못하고(읽기는 됨), 검증 에이전트만 검증 worktree에 기록을 씀" "[ '$g1 $g2 $g3 $g4 $g5 $g8' = 'deny deny none none deny deny' ]"
+vb() { jq -nc --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c}}' | python3 "$AH" pre | dec; }
+n1="$(vb 'cd ~/.claude/herdr/handoff/demo && echo "e=${CLAUDE_EFFORT:-<unset>}"; cat verdicts.tsv 2>/dev/null; ls -la verify agent-verify | head -60')"
+n2="$(vb "herdr-harness-report verify-agent.py 'x' <<'EOF'
+막힌 명령: cat verdicts.tsv 2>/dev/null, echo > verdicts.tsv
+EOF")"
+n3="$(vb "bash -c 'echo x > $D/verdicts.tsv'")"; n4="$(vb "tee -a $D/verdicts.tsv </dev/null")"
+n5="$(vb "cat > $D/verdicts.tsv <<'EOF'
+x
+EOF")"; n6="$(vb "echo '<x>' | grep -c . ; sed -i '' 's/a/b/' $D/verdicts.tsv")"
+check "hook: 따옴표 안의 >·heredoc 본문의 파일 이름은 쓰기로 보지 않고, 실제 쓰기(리다이렉트·bash -c·tee·sed -i)는 막음(root-auth 보고)" "[ '$n1 $n2 $n3 $n4 $n5 $n6' = 'none none deny deny deny deny' ]"
 wt60="$(jq -r .wt "$rq")"; printf '판정: PASS\n\n- 저장 뒤 다시 읽힘: 확인\n' >"$of"
 fake_agent "$id" toolu_60 $'항목을 확인했다.\n판정: PASS'
 check "[S-D] SubagentStop: 하네스가 에이전트 출력으로 기록과 verdicts.tsv 줄(claude-agent, 실제 모델·effort)을 만들고 검증 worktree를 지움" "awk -F'\t' '\$4==\"V-60\" && \$8==\"PASS\" && \$10==\"claude-agent\" && \$11==\"claude-fable-5-2\" && \$12==\"medium\"' '$D/verdicts.tsv' | grep -q . && '$VF' --status V-60 | grep -q \"^PASS $ag1 \" && [ ! -e '$wt60' ] && [ \"\$(jq -r .status '$rq')\" = done ] && grep -q '저장 뒤 다시 읽힘' \"\$('$VF' --status V-60 | cut -d' ' -f3)\""

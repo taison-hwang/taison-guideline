@@ -158,8 +158,47 @@ def protected_path(p):
 
 PROTECTED_CMD = re.compile(r"verdicts\.tsv|agent-verify|\.herdr-verdict|herdr/verify/|handoff/[^ ]*/verify/|/subagents/")
 CALL_HOOK = re.compile(r"verify-agent\.py\S*\s+(pre|stop|fail|pending|reclaim)\b")  # 주 세션이 hook을 직접 불러 판정을 만드는 것
-WRITE_CMD = re.compile(r"(?<![0-9&])>(?!\s*/dev/null)(?!&)|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bln\b|\btouch\b|\btruncate\b|\bdd\b|"
-                       r"\binstall\b|\bpython[0-9.]*\b|\bperl\b|\bruby\b|\bnode\b|\bjq\b|\bawk\b.*-i")
+WRITERS = {"tee", "mv", "cp", "rm", "ln", "touch", "truncate", "dd", "install", "perl", "ruby", "node", "jq"}
+
+
+def _role_guard():
+    """명령 분해(heredoc 떼기, 따옴표를 아는 토큰 나누기)는 role-guard.py와 같은 것을 쓴다"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("herdr_role_guard", os.path.join(os.path.dirname(os.path.abspath(__file__)), "role-guard.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True  # 설치된 프로젝트의 .agents/hooks에 __pycache__를 남기지 않는다
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def writes(cmd, depth=0):
+    """셸 명령이 파일을 쓰는가. 따옴표 안 글자와 heredoc 본문(명령에 넘기는 글)은 명령으로 보지 않는다"""
+    rg = _role_guard()
+    try:
+        toks = rg.tokens_of(rg.strip_heredocs(cmd)[0])
+    except ValueError:
+        return True  # 나누지 못하는 명령은 지키는 쪽으로 본다
+    for seg in rg.segments(toks):
+        for i, t in enumerate(seg):
+            if t in rg.REDIRECTS and i + 1 < len(seg) and seg[i + 1] != "/dev/null" and not re.fullmatch(r"&?\d", seg[i + 1]):
+                return True
+        words = [w for w in seg if not re.match(r"^[A-Za-z_]\w*=", w)]
+        while words and os.path.basename(words[0]) in rg.WRAPPERS:
+            words = words[1:]
+        if not words:
+            continue
+        name, args = os.path.basename(words[0]), words[1:]
+        if name in WRITERS or re.fullmatch(r"python[0-9.]*", name):
+            return True
+        if name == "sed" and any(x.startswith("-i") or x == "--in-place" for x in args):
+            return True
+        if name in ("awk", "gawk") and "-i" in args:
+            return True
+        if name in ("bash", "sh", "zsh", "eval") and depth < 3:
+            inner = args[args.index("-c") + 1:args.index("-c") + 2] if "-c" in args else (args if name == "eval" else [])
+            if any(writes(x, depth + 1) for x in inner):
+                return True
+    return False
 
 
 def pre(d):
@@ -214,7 +253,7 @@ def pre(d):
             deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다. 판정은 herdr-verify로 받는다.")
     elif tool == "Bash":
         cmd = ti.get("command") or ""
-        if CALL_HOOK.search(cmd) or (PROTECTED_CMD.search(cmd) and WRITE_CMD.search(cmd)):
+        if CALL_HOOK.search(cmd) or (PROTECTED_CMD.search(cmd) and writes(cmd)):
             deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다(읽기만 한다). 판정은 herdr-verify로 받는다.")
 
 
