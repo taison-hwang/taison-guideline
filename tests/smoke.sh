@@ -2432,6 +2432,7 @@ guard() { jq -nc --arg c "$2" --argjson bg "${3:-false}" --arg t "${4:-Bash}" '{
 blocks() { guard "$@"; [ $? -eq 2 ]; }
 check "주석·이스케이프의 짝 없는 작은따옴표 뒤의 커밋 검사 건너뛰기도 막음" "blocks /bin/bash \"\$(printf '# don%st skip\ngit commit --no-verify -m %sx%s' \"'\" \"'\" \"'\")\" && blocks /bin/bash \"echo it\\\\'s; git commit --no-verify -m x\" && blocks /bin/bash \"\$(printf 'echo \$%sa\\\\%sb%s; git commit -n -m x' \"'\" \"'\" \"'\")\""
 check "commit 밖의 -n과 -u<모드>의 n은 막지 않음" "guard /bin/zsh 'git log --grep=commit -n 5' && guard /bin/zsh 'git commit -uno -m x' && blocks /bin/zsh 'git -C x commit -qn -m y'"
+check "따옴표로 감싼 -C 경로·--no-pager 뒤의 commit -n도 막음" "blocks /bin/zsh 'git -C \"\$wt\" commit -n -m x' && blocks /bin/zsh \"git -C 'my dir' commit -n -m x\" && blocks /bin/zsh 'git --no-pager commit -n -m x' && guard /bin/zsh 'echo \"a\"=b' && guard /bin/zsh 'echo \"====\"'"
 TT="$P/.agents/bin/herdr-timeout"
 check "herdr-timeout: 0초는 제한 없음, 30s·1m 같은 단위를 받음" "'$TT' 0 true && '$TT' 30s true && '$TT' 1m true"
 
