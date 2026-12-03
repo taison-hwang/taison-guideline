@@ -41,7 +41,7 @@ sync_managed() {
   rsync -a --delete --exclude __pycache__ --delete-excluded "$HARNESS/core/hooks/" "$TARGET/.agents/hooks/"
   cp "$HARNESS/core/config/claude-slim-settings.json" "$HARNESS/core/config/usage-prices.tsv" "$TARGET/.agents/config/"
   chmod +x "$TARGET"/.agents/bin/* "$TARGET"/.agents/hooks/*
-  [[ -e "$TARGET/.claude/skills" ]] || ln -s ../.agents/skills "$TARGET/.claude/skills"
+  link_skills
   place_agents
   update_agents_block
   place_project
@@ -51,6 +51,21 @@ sync_managed() {
   merge_env
   harness_version >"$TARGET/.agents/harness.version"
   say "동기화: 스킬 ${#MANAGED_SKILLS[@]}개, 실행기, hook, AGENTS.md 표시 블록"
+}
+
+link_skills() { # Claude Code는 .claude/skills만 스킬로 찾는다. 프로젝트가 그 폴더를 쓰고 있으면 하네스 스킬을 하나씩 잇는다
+  local dir="$TARGET/.claude/skills" s linked=() kept=()
+  if [[ -L "$dir" || ! -e "$dir" ]]; then
+    [[ -e "$dir" ]] || ln -s ../.agents/skills "$dir"
+    return 0
+  fi
+  for s in "${MANAGED_SKILLS[@]}"; do
+    if [[ -L "$dir/$s" ]]; then continue
+    elif [[ -e "$dir/$s" ]]; then kept+=("$s")
+    else ln -s "../../.agents/skills/$s" "$dir/$s"; linked+=("$s"); fi
+  done
+  [[ ${#linked[@]} -eq 0 ]] || say "링크: .claude/skills에 하네스 스킬 ${linked[*]} (.claude/skills가 프로젝트 폴더라 하나씩 잇는다)"
+  [[ ${#kept[@]} -eq 0 ]] || say "확인 필요: .claude/skills의 ${kept[*]}는 프로젝트 것이라 하네스 스킬로 바꾸지 않았다. Claude Code가 하네스 스킬 대신 그것을 쓴다"
 }
 
 place_agents() { # Claude Code 서브에이전트 정의(내장 Agent 독립 검증). 없으면 놓고, 같으면 두고, 사용자가 고쳤으면 덮어쓰지 않고 알린다

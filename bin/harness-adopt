@@ -81,6 +81,41 @@ def sub_instructions(root):
     return found
 
 
+def frontmatter(path):
+    text = read(path) or ""
+    m = re.match(r"---\n(.*?)\n---", text, re.S)
+    meta = dict(re.findall(r"^(name|description):\s*(.*)$", m.group(1), re.M)) if m else {}
+    return meta.get("description", "").strip()
+
+
+def assets(root):
+    """하네스 밖의 Claude·Codex 자산(.claude 스킬·에이전트, 등록된 hook). 하네스가 놓은 링크·hook·검증 에이전트는 뺀다"""
+    lines = []
+    skills = os.path.join(root, ".claude/skills")
+    if os.path.isdir(skills) and not os.path.islink(skills):
+        for name in sorted(os.listdir(skills)):
+            d = os.path.join(skills, name)
+            if os.path.isdir(d) and not os.path.islink(d):
+                lines.append(f"- 스킬 `.claude/skills/{name}` (프로젝트 스킬): {frontmatter(os.path.join(d, 'SKILL.md'))}")
+    agents = os.path.join(root, ".claude/agents")
+    if os.path.isdir(agents):
+        for name in sorted(os.listdir(agents)):
+            if name.endswith(".md") and name != "herdr-verifier.md":
+                lines.append(f"- 에이전트 `.claude/agents/{name}`: {frontmatter(os.path.join(agents, name))}")
+    for cfg in (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json"):
+        try:
+            hooks = json.loads(read(os.path.join(root, cfg)) or "{}").get("hooks", {})
+        except (ValueError, AttributeError):
+            continue
+        for event, groups in hooks.items() if isinstance(hooks, dict) else []:
+            for g in groups if isinstance(groups, list) else []:
+                for h in (g.get("hooks") or []) if isinstance(g, dict) else []:
+                    cmd = h.get("command", "") if isinstance(h, dict) else ""
+                    if cmd and ".agents/hooks/" not in cmd:
+                        lines.append(f"- hook `{cfg}` {event}: `{cmd}`")
+    return lines
+
+
 def allowed(path, sources):
     if path in sources or path == "intent.md":
         return True
@@ -108,7 +143,8 @@ def prompt(root, harness, sources, subs):
 - `.agents/project/instructions.md`는 아래 템플릿 모양을 따르고, 템플릿의 `<...>` 자리 가운데 원문으로 채울 수 없는 것은 그대로 둔다.
 - 바꿀 파일만 files에 넣는다. 쓸 수 있는 경로: 아래 원문 파일, intent.md, .agents/project/{{{",".join(ROLE_FILES)}}}, docs/design/<이름>.md(새 파일).
 - 하위 폴더 지침은 옮기지 않는다. 하네스 규칙과 부딪히는 줄만 충돌 표에 넣는다.
-- report에는 "옮긴 것" 표(원문 위치, 옮긴 곳), "지운 것"(하네스와 같은 말), 충돌 표, "확인할 것"을 쓴다.
+- 아래 "하네스 밖 자산"(프로젝트 스킬·에이전트·hook)은 바꾸지 않는다. 하네스 규칙·하네스 hook(컨텍스트 알림, compact 복구, 상태 기록)·하네스 스킬과 같은 일을 하거나 부딪히는 것은 report의 "겹치는 자산" 표(자산, 겹치는 하네스 규칙·hook·스킬, 추천, 이유)에 넣는다. 글로 쓴 우선순위로는 hook과 스킬 호출을 막지 못하므로 지침 충돌과 따로 적는다.
+- report에는 "옮긴 것" 표(원문 위치, 옮긴 곳), "지운 것"(하네스와 같은 말), 충돌 표, "겹치는 자산" 표, "확인할 것"을 쓴다.
 
 ## 옮길 곳 정책
 
@@ -125,6 +161,8 @@ def prompt(root, harness, sources, subs):
         text = read(os.path.join(root, path))
         if text is not None:
             parts.append(f"## 지금 있는 파일: {path}\n\n````\n{text}\n````\n")
+    found = assets(root)
+    parts.append("## 하네스 밖 자산(바꾸지 않는다. 겹치는 자산 표에만 쓴다)\n\n" + ("\n".join(found) if found else "- 없음") + "\n")
     for path in subs:
         parts.append(f"## 하위 폴더 지침(충돌만 본다): {path}\n\n````\n{read(os.path.join(root, path))}\n````\n")
     if not block(agents):

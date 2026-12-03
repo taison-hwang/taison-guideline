@@ -326,6 +326,24 @@ check "UTF-8이 아닌 원문은 오류 메시지로 멈춤(traceback 없음)" "
 rm -f "$AD/GEMINI.md"
 out="$(PATH="$(mask_path "$WORK/mask-llm" claude codex)" "$ROOT/bin/harness" sync --adopt "$AD" 2>&1)"; rc=$?
 check "LLM 명령이 없으면 알리고 실패" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'LLM 명령이 없다'"
+echo "== .claude의 hook·스킬·에이전트 겹침과 실제 스킬 폴더"
+AA="$WORK/adopt-assets"; mkdir -p "$AA/.claude/skills/dev-flow" "$AA/.claude/agents" "$AA/.claude/hooks"; git -C "$AA" init -q
+printf -- '---\nname: dev-flow\ndescription: 구현 요청이 오면 서브에이전트에 맡기는 오케스트레이션\n---\n본문\n' >"$AA/.claude/skills/dev-flow/SKILL.md"
+printf -- '---\nname: implementer\ndescription: 작업 패키지를 구현한다\n---\n' >"$AA/.claude/agents/implementer.md"
+printf '#!/bin/sh\n' >"$AA/.claude/hooks/ctx-guard.py"
+printf '{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"python3 .claude/hooks/ctx-guard.py"}]}]}}\n' >"$AA/.claude/settings.json"
+printf '# 옛 지침\n' >"$AA/CLAUDE.md"
+out="$("$ROOT/bin/harness" init "$AA" 2>&1)"
+check "실제 .claude/skills 폴더면 하네스 스킬을 하나씩 링크(Claude Code가 하네스 스킬을 찾게)" "[ -L '$AA/.claude/skills/running-herdr-autopilot' ] && [ -f '$AA/.claude/skills/running-herdr-autopilot/SKILL.md' ] && [ -d '$AA/.claude/skills/dev-flow' ] && [ ! -L '$AA/.claude/skills' ]"
+check "init이 스킬 링크를 알림" "printf '%s' \"\$out\" | grep -q '링크: .claude/skills'"
+rm "$AA/.claude/skills/implementing-with-tdd"; "$ROOT/bin/harness" sync "$AA" >/dev/null 2>&1
+check "sync도 빠진 스킬 링크를 다시 놓음" "[ -L '$AA/.claude/skills/implementing-with-tdd' ]"
+rm "$AA/.claude/skills/writing-project-docs"; mkdir "$AA/.claude/skills/writing-project-docs"; out="$("$ROOT/bin/harness" sync "$AA" 2>&1)"
+check "같은 이름의 프로젝트 스킬 폴더는 덮어쓰지 않고 알림" "[ ! -L '$AA/.claude/skills/writing-project-docs' ] && printf '%s' \"\$out\" | grep -q 'writing-project-docs'"
+rmdir "$AA/.claude/skills/writing-project-docs"; "$ROOT/bin/harness" sync "$AA" >/dev/null 2>&1
+ans '{}'; out="$(ADOPT_PROMPT="$WORK/adopt-prompt2.txt" ADOPT_ANSWER="$WORK/adopt-answer.json" HARNESS_ADOPT_CMD="$LLM" "$ROOT/bin/harness" sync --adopt "$AA" 2>&1)"
+check "--adopt 프롬프트에 .claude의 스킬·에이전트·hook 등록과 겹침 표 요구" "grep -q 'dev-flow' '$WORK/adopt-prompt2.txt' && grep -q '서브에이전트에 맡기는 오케스트레이션' '$WORK/adopt-prompt2.txt' && grep -q 'implementer' '$WORK/adopt-prompt2.txt' && grep -q 'ctx-guard.py' '$WORK/adopt-prompt2.txt' && grep -q '겹치는 자산' '$WORK/adopt-prompt2.txt'"
+check "하네스가 놓은 스킬 링크·hook은 겹침 후보로 넘기지 않음" "! grep -q 'running-herdr-autopilot (프로젝트 스킬)' '$WORK/adopt-prompt2.txt' && ! grep -q 'agents/hooks/context-signal.sh' '$WORK/adopt-prompt2.txt'"
 echo "== 뒤 작업 떼기(herdr-detach)"
 # 명령 실행 도구(Codex)가 명령이 끝나자마자 그 프로세스 그룹을 죽이는 상황을 흉내 낸다. 떼어 띄운 뒤 작업은 살아남아야 한다
 detach_survives() { # 띄우는 셸 명령 → 그룹을 죽인 뒤 그 명령이 pid 파일에 적은 프로세스가 살아 있으면 0
