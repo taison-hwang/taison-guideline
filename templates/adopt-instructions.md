@@ -16,10 +16,10 @@
 | --- | --- |
 | 하네스 기본 규칙과 같은 말 | 지운다 |
 | 하네스 기본 규칙과 부딪히는 말 | 충돌 표. 사용자가 정한다 |
-| 빌드·테스트·린트 명령 | `AGENTS.md` "프로젝트 규칙"의 검사 명령, `.agents/harness.env`의 `HERDR_CHECK_CMD`·`HERDR_CHECK_FILE_CMD` |
+| 빌드·테스트·린트 명령 | `.agents/project/instructions.md` "프로젝트 규칙"의 검사 명령, `.agents/harness.env`의 `HERDR_CHECK_CMD`·`HERDR_CHECK_FILE_CMD` |
 | 서비스 목적, 하지 않을 것, 승인이 필요한 것 | `intent.md`의 목적·경계·사용자 승인 |
 | 구조 설명, 긴 배경 지식 | `docs/design/` 등. 지침에는 링크만 둔다 |
-| 코드 스타일, 폴더 규약, 도메인 규칙 | `AGENTS.md`의 "프로젝트 규칙" |
+| 코드 스타일, 폴더 규약, 도메인 규칙 | `.agents/project/instructions.md`. 역할 하나에만 해당하면 같은 폴더의 `<역할>.md`, 독립 검증이 볼 항목은 `verifier.md` |
 | Claude에만 해당하는 것 | `CLAUDE.md`의 `@AGENTS.md` 아래 |
 
 ## 찾은 파일

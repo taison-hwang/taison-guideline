@@ -418,6 +418,9 @@ make_prompt() { # 지금 $agent 기준의 검증 프롬프트(내장 Agent로 �
 - 기록: ${out_file} 에 쓴다. 첫 줄은 정확히 "판정: PASS", "판정: ISSUES", "판정: BLOCKED" 중 하나다. 이어서 항목별 결과, 실행한 명령과 출력, 차단 결함(재현 명령과 출력), 후속 제안을 적는다. BLOCKED는 실행할 수 없었던 이유를 적는다.
 - 끝나면 마지막 메시지에 판정 줄을 한 번 더 쓴다.
 EOF
+  # 검증 위치의 사본은 검증받는 변경이 고쳤을 수 있어, 그 저장소의 메인 체크아웃 파일을 가리킨다
+  [[ -s "$main/.agents/project/instructions.md" ]] && echo "- 프로젝트 공통 지침: $main/.agents/project/instructions.md 를 읽고 그 규약·검사 명령을 기준으로 삼는다. 이 위치 안의 사본이 아니라 그 경로의 파일을 본다."
+  [[ -s "$main/.agents/project/verifier.md" ]] && echo "- 프로젝트 검증 지침: $main/.agents/project/verifier.md 를 읽고 그 항목도 확인한다. 이 위치 안의 사본이 아니라 그 경로의 파일을 본다."
   [[ -n "$agent" ]] && echo "- 너는 작성 세션 안의 서브에이전트(herdr-verifier)로 돈다. 작업 폴더가 위 위치가 아니므로 명령은 모두 cd $wt && … 로 실행한다. 판정은 하네스가 네 마지막 메시지의 판정 줄로 기록한다. herdr-report·hc로 보고하지 않는다."
   if [[ -n "$last" ]]; then
     IFS=$'\t' read -r lr ls lp <<<"$last"

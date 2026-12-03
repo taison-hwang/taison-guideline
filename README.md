@@ -11,7 +11,7 @@ herdr로 개발을 자율주행하는 기본 동작만 담은 하네스다. 사�
 | `writing-project-docs`     | 방향 문서, 개발 과정 기록, 작업 계획·상태판, 문서 분할·색인                             |
 | `implementing-with-tdd`    | 실패 테스트 먼저 쓰는 TDD 절차, 뮤테이션 확인, 테스트 작성 규칙                          |
 
-그 밖에 세션 실행기·보고 명령·검사 실행기·사용량 집계(`core/bin/`), 역할 주입·컨텍스트·보고 누락 방지·편집 직후 검사 hook(`core/hooks/`), 프로젝트 템플릿(`templates/`)이 있다. 검사 관문과 TDD 절차·뮤테이션 확인 기준은 담지만, 검사 명령 자체(린트 도구, 테스트 러너, 뮤테이션 도구)와 언어별 설정은 담지 않는다. 프로젝트가 `harness.env`의 검사 명령, `AGENTS.md`의 "뮤테이션", 전용 스킬로 더한다.
+그 밖에 세션 실행기·보고 명령·검사 실행기·사용량 집계(`core/bin/`), 역할 주입·컨텍스트·보고 누락 방지·편집 직후 검사 hook(`core/hooks/`), 프로젝트 템플릿(`templates/`)이 있다. 검사 관문과 TDD 절차·뮤테이션 확인 기준은 담지만, 검사 명령 자체(린트 도구, 테스트 러너, 뮤테이션 도구)와 언어별 설정은 담지 않는다. 프로젝트가 `harness.env`의 검사 명령, 프로젝트 지침(`.agents/project/`)의 "뮤테이션", 전용 스킬로 더한다.
 
 컨텍스트 정책의 근거와 검증 결과는 [docs/policy/context-policy.md](docs/policy/context-policy.md), 규칙별 강제 수단과 전제, 독립 검증 시험은 [docs/policy/rules-and-enforcement.md](docs/policy/rules-and-enforcement.md)에 있다.
 
@@ -19,7 +19,7 @@ herdr로 개발을 자율주행하는 기본 동작만 담은 하네스다. 사�
 
 ### 1. 필요한 도구 설치
 
-필요한 것: `hc`(herdr-core), `jq`, `git`, `rsync`, `python3`(문서 링크 검사·사용량 집계), `claude` 또는 `codex`.
+필요한 것: `hc`(herdr-core), `jq`, `git`, `rsync`, `python3`(문서 링크 검사·사용량 집계), `perl`(macOS·대부분의 Linux에 기본으로 있다. 설치기와 뒤 작업 떼기가 쓴다), `claude` 또는 `codex`.
 
 `hc`는 herdr 앱과 따로 설치한다. herdr 앱은 hc(herdr-core) 위의 클라이언트 중 하나일 뿐이라, herdr 앱만 있으면 `hc` 명령이 없다. 실행기·보고 명령·스킬의 세션 띄우기, 라벨, 메시지가 모두 `hc`를 쓴다.
 
@@ -37,19 +37,33 @@ bin/harness init <프로젝트 경로>    # 처음 설치
 bin/harness sync <프로젝트 경로>    # 이미 설치한 프로젝트 갱신
 ```
 
-이미 개발 중인 프로젝트에 `init`해도 있는 파일은 덮어쓰지 않는다. `AGENTS.md`는 내용을 그대로 두고, 하네스 규칙은 `<!-- harness:begin -->`·`<!-- harness:end -->` 두 줄 사이에만 넣는다. 두 줄이 없으면 파일 끝에 붙이니, 다른 곳에 두려면 옮긴다. `sync`는 이 사이만 고친다. `CLAUDE.md`도 그대로 둔다. Claude Code는 `AGENTS.md`를 직접 읽지 않으므로, `CLAUDE.md`에 `@AGENTS.md` 줄이 없으면 하네스가 알려 준다. 그 줄을 넣는다.
+이미 개발 중인 프로젝트에 `init`해도 있는 파일은 덮어쓰지 않는다. `AGENTS.md`는 내용을 그대로 두고, 하네스 규칙은 `<!-- harness:begin -->`·`<!-- harness:end -->` 두 줄 사이에만 넣는다. 두 줄이 없으면 파일 끝에 붙이니, 다른 곳에 두려면 옮긴다. `sync`는 이 사이만 고친다. 예외는 하나다. `.agents/project/instructions.md`가 없을 때 `## 프로젝트 규칙` 절이 있으면, `init`·`sync`가 그 본문을 그 파일로 한 번 옮긴다(아래 "프로젝트 고유 지침"). `CLAUDE.md`도 그대로 둔다. Claude Code는 `AGENTS.md`를 직접 읽지 않으므로, `CLAUDE.md`에 `@AGENTS.md` 줄이 없으면 하네스가 알려 준다. 그 줄을 넣는다.
 
 하네스 전부터 있던 지침 파일(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, 하위 폴더의 지침 등)이 있으면, `init`이 그 목록과 통합 절차를 `docs/status/adopt-instructions.md`에 남긴다. `package.json`·`Makefile`에서 찾은 검사 명령 후보도 함께 적는다. Commander는 사용자의 첫 요청과 함께 이 통합을 Orchestrator에 넘긴다. 겹치는 말은 지우고, 명령·목적·규약은 하네스의 자리로 옮긴다. 하네스 규칙과 부딪히는 줄은 사용자가 정한다. 통합 전에는 진행 방식은 하네스 규칙을, 도메인·코드 규약은 프로젝트 지침을 따른다.
 
 설치한 뒤 다음을 채운다.
 
-- `intent.md`와 `AGENTS.md`의 "프로젝트 규칙"
+- `intent.md`와 `.agents/project/instructions.md`의 "프로젝트 규칙"(아래 "프로젝트 고유 지침")
 - `.agents/harness.env`: `HERDR_AUTONOMOUS=1`은 권한 확인 없이 도는 모드다. 운영 자원이나 비밀에 닿는 프로젝트는 0으로 둔다.
 - `.agents/harness.env`의 역할별 에이전트·모델(아래)
 
+#### 프로젝트 고유 지침
+
+하네스는 어느 프로젝트에나 같은 동작(역할, 관문, 보고)을 정한다. 그 프로젝트에만 해당하는 지침은 `.agents/project/` 폴더에 쓴다. 이 폴더는 프로젝트의 것이라 `sync`가 고치지 않으므로, 하네스를 갱신해도 프로젝트 지침은 그대로다.
+
+| 파일 | 읽는 쪽 | 내용 |
+| --- | --- | --- |
+| `instructions.md` | 모든 역할 | 주업무, 검사 명령, 뮤테이션, 실제 동작 확인, 코드·도메인 규약 |
+| `commander.md`·`orchestrator.md`·`worker.md` | 그 역할만 | 역할 하나에만 해당하는 지침. 필요할 때만 만든다 |
+| `verifier.md` | 독립 검증 | 이 프로젝트에서 검증이 더 볼 항목. 필요할 때만 만든다 |
+
+- 읽히는 길: `AGENTS.md`의 하네스 블록이 이 폴더를 가리키고, 세션 시작 hook(`session-start.sh`)이 `instructions.md`와 자기 역할 파일의 경로를 주입한다. 워커 이름(`worker-1` 등)은 모두 `worker.md`를 읽는다. 독립 검증은 hook을 타지 않으므로 `herdr-verify`가 `instructions.md`와 `verifier.md`의 경로를 검증 프롬프트에 넣는다. 검증받는 변경이 그 파일을 고쳤을 수 있어 그 저장소의 메인 체크아웃 파일을 가리킨다.
+- `init`·`sync`는 `instructions.md`가 없을 때 한 번만 만든다. 그때 `AGENTS.md`에 `## 프로젝트 규칙` 절이 있으면(옛 판이 프로젝트 지침을 두던 자리) 그 절의 본문을 `instructions.md`로 옮기고, `AGENTS.md`의 그 절에는 옮긴 곳을 가리키는 한 줄만 남긴다. 절은 다음 1·2단계 제목이나 하네스 표시 앞까지이고, 코드 블록 안의 줄은 제목으로 보지 않는다. 옮긴 본문의 상대 링크(`[설계](docs/design/index.md)`)는 새 위치에서도 맞게 `../../`를 붙인다. 옮긴 내용은 출력으로 알리므로 커밋 전에 `git diff`로 확인한다. 절 이름이 다르면 옮기지 않고 틀만 만드니 직접 옮긴다.
+- 하네스 사본(`.agents/skills/`의 하네스 스킬, `.agents/bin/`, `.agents/hooks/`)을 프로젝트에 맞게 고치지 않는다. 다음 `sync`에 지워진다. 바꾸고 싶은 것은 이 폴더에 쓴다. 하네스 규칙과 다르면 진행 방식(역할, 세션, 검사·검증 관문, 보고, 커밋)은 하네스 규칙을, 도메인·코드 규약과 검사 명령은 프로젝트 지침을 따른다.
+
 #### 검사 명령
 
-워커가 고친 코드는 두 관문에서 검사한다. 명령은 프로젝트가 `.agents/harness.env`에 정한다(`AGENTS.md`의 "검사 명령"과 맞춘다).
+워커가 고친 코드는 두 관문에서 검사한다. 명령은 프로젝트가 `.agents/harness.env`에 정한다(프로젝트 지침의 "검사 명령"과 맞춘다).
 
 ```bash
 HERDR_CHECK_CMD="npm run lint && npm run typecheck"               # 전체 검사의 가벼운 단계(잠금 없음)
@@ -309,7 +323,7 @@ systemd 사용자 관리자가 없는 환경(macOS 등)에서는 cgroup을 나�
 bin/harness sync <프로젝트>
 ```
 
-스킬 4개, 실행기, hook, 단가표, `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
+스킬 4개, 실행기, hook, 단가표, `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 지침 폴더(`.agents/project/`), 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 옛 판으로 설치한 프로젝트는 첫 `sync` 때 `AGENTS.md`의 "프로젝트 규칙" 절이 `.agents/project/instructions.md`로 옮겨진다(위 "프로젝트 고유 지침"). 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
 
 ### 하네스 고장 보고와 수정판 전달
 
@@ -379,7 +393,7 @@ core/                 프로젝트에 복사되는 원본
   bin/herdr-clean     하네스 캐시 정리(쓰지 않는 검사·검증 worktree, 오래된 로그)
   hooks/              역할 주입·compact 복구, 소프트 신호, compact 직전 스냅샷, 보고 누락 방지, 편집 직후 검사, 셸 명령 막기, 내장 Agent 검증(verify-agent.py)
   config/             Claude·Codex hook 설정, 사용량 단가표
-templates/            init 때 한 번만 넣는 파일
+templates/            init 때 한 번만 넣는 파일(project/: 프로젝트 고유 지침의 틀. sync도 없을 때 한 번 넣는다)
 bin/harness           init, sync
 tests/smoke.sh        설치·hook·실행기의 기계적 확인
 ```
