@@ -2788,12 +2788,24 @@ check "approve: 받은 [병합]에 승인 줄이 없으면 [병합완료]를 보
 printf '%s\n' '{"prompt":"[병합] M-01 순서 1\n승인: 사용자 12-03 10:00 Commander 전달"}' | HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start
 out="$(mm "$M" "[병합완료] M-01 ${m2:0:12} x")"; rc=$?
 check "approve: 승인 줄이 있는 [병합] 뒤의 [병합완료]는 보냄" "[ $rc = 0 ] && grep -q \"send t9 \\[병합완료\\] M-01 ${m2:0:12} x\" '$WORK/hcm.log'"
+out="$(mm "$M" "[병합완료] M-01, ${m2:0:12} x")"; rc=$?
+check "approve: 작업 ID 뒤 쉼표가 붙어도 같은 작업의 승인 줄을 찾음" "[ $rc = 0 ]"
+echo d >"$M/d.txt"; git -C "$M" add d.txt; git -C "$M" -c user.email=t@t -c user.name=t commit -q -m d
+out="$(mm "$M" "[완료] M-04 x")"; rc=$?
+check "approve: 메인 체크아웃(기본 브랜치)의 [완료]는 받지 않음(승인 없이 들어감)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '작업 브랜치'"
+git -C "$M" reset -q --hard HEAD~1
+mm_env user; printf 'MM_X="${MM_UNSET_X}"\n' >"$WORK/mm-env.tmp"; cat "$P/.agents/harness.env" >>"$WORK/mm-env.tmp"; cp "$P/.agents/harness.env" "$WORK/mm-env.keep"; cp "$WORK/mm-env.tmp" "$P/.agents/harness.env"
+out="$(mm "$M" "[병합완료] M-01 ${m2:0:12} x")"; rc=$?
+check "harness.env에 정의 안 된 변수가 앞에 있어도 user를 auto로 잘못 읽지 않음" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '병합대기'"
+cp "$WORK/mm-env.keep" "$P/.agents/harness.env"
 mm_env ''
 check "역할 경계 auto: 상태판 커밋과 [병합] 지시는 통과" "rg orchestrator Bash 'git add docs/status/work-plan.md && git commit -q -m s' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1\"'"
 mm_env approve
 check "역할 경계 approve: 승인 줄 없는 [병합] 지시를 막고, 있으면 통과" "rblocks Bash 'hc send t1 \"[병합] A-01 순서 1\"' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1 승인: 사용자 12-03 10:00\"'"
+check "역할 경계 approve: [병합]으로 시작하지 않는 메시지는 통과, 읽을 수 없는 메시지(변수·명령 치환)의 hc send는 막음" "rg orchestrator Bash 'hc send w1 \"[진행] [병합]은 내일\"' && rblocks Bash 'm=\"[병합] A-01\"; hc send w1 \"\$m\"' && rblocks Bash 'hc send w1 \"\$(cat f)\"'"
 mm_env user
 check "역할 경계 user: 상태판도 커밋하지 않음([병합] 지시는 통과)" "rblocks Bash 'git add docs/status/work-plan.md && git commit -q -m s' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1\"'"
+check "역할 경계 user: 커밋이 아닌 git 명령과 메시지 안의 'git commit' 글은 통과" "rg orchestrator Bash 'git log --grep commit -3' && rg orchestrator Bash 'hc send w1 \"[배정] A-01 git commit 후 보고\"'"
 mm_env bogus
 check "역할 경계: 모르는 병합 방식이면 커밋과 [병합] 지시를 막음" "rblocks Bash 'git commit -q -m s' && rblocks Bash 'hc send t1 \"[병합] A-01\"'"
 mm_env ''

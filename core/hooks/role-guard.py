@@ -339,27 +339,56 @@ def guard_off():
 
 
 def merge_mode():
-    """병합 방식(herdr-merge-mode.sh와 같은 규칙). 모르는 값이면 None"""
+    """병합 방식(herdr-merge-mode.sh와 같은 규칙). 모르는 값이거나 읽지 못하면 None"""
     here = os.path.dirname(os.path.abspath(__file__))
     lib, env = os.path.join(here, "..", "bin", "herdr-merge-mode.sh"), os.path.join(here, "..", "harness.env")
-    out = subprocess.run(["bash", "-c", '. "$1" && merge_mode "$2"', "_", lib, env],
-                         capture_output=True, text=True, timeout=5)
+    try:
+        out = subprocess.run(["bash", "-c", '. "$1" && merge_mode "$2"', "_", lib, env],
+                             capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
     return out.stdout.strip() if out.returncode == 0 else None
+
+
+def merge_acts(cmd):
+    """명령 → (git commit이 있나, [병합] 지시가 있나, 읽을 수 없는 hc send가 있나)"""
+    commit = order = unreadable = False
+    try:
+        toks = tokens_of(strip_heredocs(cmd)[0])
+    except ValueError:
+        return False, False, False
+    for seg in segments(toks):
+        words = [w for w in seg if not re.match(r"^[A-Za-z_]\w*=", w)] or [""]
+        while words and os.path.basename(words[0]) in WRAPPERS:
+            words = words[1:] or [""]
+        name, args = os.path.basename(words[0]), words[1:]
+        if name == "git":
+            a = list(args)
+            while a and a[0].startswith("-"):
+                a = a[2:] if a[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else a[1:]
+            commit = commit or (bool(a) and a[0] == "commit")
+        elif (name == "hc" and args[:1] == ["send"]) or name == "herdr-tell" or (name == "xargs" and "hc" in args):
+            msgs = [x for x in args[1:] if not x.startswith("-")] if name != "xargs" else ["$"]
+            order = order or any(x.lstrip().startswith("[병합]") for x in msgs)
+            unreadable = unreadable or any("$" in x or "`" in x for x in msgs)
+    return commit, order, unreadable
 
 
 def merge_rule(cmd):
     """병합 방식이 막는 Orchestrator 명령 → 막는 이유, 없으면 None"""
-    commit = re.search(r"\bgit\b.*\bcommit\b", cmd)
-    order = re.search(r"(\bhc\s+send\b|herdr-tell).*\[병합\]", cmd, re.S)
-    if not (commit or order):
+    commit, order, unreadable = merge_acts(cmd)
+    if not (commit or order or unreadable):
         return None
     mode = merge_mode()
     if mode is None:
-        return "harness.env의 HERDR_MERGE_MODE가 모르는 값이라 커밋과 [병합] 지시를 막는다. auto·approve·user 중 하나로 고친다."
+        return "harness.env의 HERDR_MERGE_MODE가 모르는 값이라 커밋과 [병합] 지시를 막는다. auto·approve·user 중 하나로 고친다." \
+            if (commit or order) else None
     if mode == "user" and commit:
         return "병합 방식이 user라 하네스는 기본 브랜치에 커밋하지 않는다. 상태 문서는 고치기만 하고 커밋은 사용자가 정한다."
     if mode == "approve" and order and "승인:" not in cmd:
         return "병합 방식이 approve라 [병합]에 \"승인: <사용자 승인 근거>\" 줄이 있어야 한다. 먼저 [승인요청]으로 사용자 승인을 받는다."
+    if mode == "approve" and unreadable:
+        return "병합 방식이 approve라 hc send의 메시지를 변수·명령 치환 없이 글로 적는다([병합]에 승인 줄이 있는지 봐야 한다)."
     return None
 
 

@@ -7,7 +7,8 @@
 #   herdr-report "[병합대기] A-01 <PR 또는 브랜치> <요약>"   병합 방식 user에서 사용자에게 병합을 넘긴다. 작업 worktree에서,
 #                                                원격에 올린 HEAD만 보낸다. 전체 검사 PASS 기록이 없으면 뒤에서 전체 검사하고 PASS면 보낸다
 # 병합 방식(HERDR_MERGE_MODE, herdr-merge-mode.sh): user면 워커의 [병합완료]와 메인 체크아웃의 [완료]를 받지 않고,
-# approve면 받은 [병합]에 "승인:" 줄이 있어야 [병합완료]를 보낸다. 모르는 값이면 병합 보고를 보내지 않는다.
+# approve면 받은 [병합]에 "승인:" 줄이 있어야 [병합완료]를 보내고, user처럼 메인 체크아웃의 [완료]를 받지 않는다.
+# 모르는 값이면 워커의 [완료]·[병합완료]·[병합대기]를 보내지 않는다.
 # 보고 대상: 워커 → Orchestrator, Orchestrator → Commander. 찾지 못하면 실패로 끝낸다.
 # Orchestrator의 보고는 Commander가 없거나 보낼 수 없으면 <handoff>/pending-decisions.md에 남기고 사용자에게 알린다
 # (herdr-notify). Commander가 있어도 [승인요청]과 HERDR_NOTIFY_TAGS(기본 "승인요청 차단 완료")의 말머리는 사용자에게도 알린다. 사용자가 화면 앞에
@@ -213,7 +214,7 @@ task_key() { # 작업 ID → 파일 이름 조각. 바꾼 글자가 겹쳐도(X+
   printf '%s-%s' "$(safe_of "$1")" "$(printf '%s' "$1" | shasum | cut -c1-8)"
 }
 run_mark() { # 작업 SHA → 표지 경로
-  local kind=c; [[ "$message" == "[병합완료]"* ]] && kind=m
+  local kind=c; [[ "$message" == "[병합완료]"* ]] && kind=m; [[ "$message" == "[병합대기]"* ]] && kind=w
   printf '%s/.%s.bg-%s-%s-%s.run' "$dir" "$HERDR_ROLE" "$kind" "$(task_key "$1")" "${2:0:12}"
 }
 run_state() { # 표지 → none|starting(표지를 쥐고 띄우는 중)|running|stale
@@ -468,10 +469,11 @@ if [[ $gated -eq 1 ]]; then
     user:"[병합완료]")
       echo "병합 방식이 user라 워커는 기본 브랜치에 병합하지 않는다. 작업 브랜치를 원격에 올리고 [병합대기] <작업 ID> <PR 또는 브랜치>를 보낸다. 이미 병합했으면 되돌리지 말고 [차단]으로 알린다." >&2
       exit 2 ;;
-    user:"[완료]")
-      [[ $linked -eq 1 ]] || { echo "병합 방식이 user라 기본 브랜치(메인 체크아웃)에 커밋하지 않는다. 작업 브랜치(docs/.worktrees/<이름>)에서 커밋하고 보낸다. 이미 커밋했으면 [차단]으로 알린다." >&2; exit 2; } ;;
+    user:"[완료]" | approve:"[완료]")
+      [[ $linked -eq 1 ]] || { echo "병합 방식이 ${merge}라 기본 브랜치(메인 체크아웃)에 커밋하지 않는다. 작업 브랜치(docs/.worktrees/<이름>)에서 커밋하고 보낸다. 이미 커밋했으면 [차단]으로 알린다." >&2; exit 2; } ;;
     approve:"[병합완료]")
-      grep -q '승인:' "$dir/assign/$HERDR_ROLE/$(task_of "$message" | tr -c 'A-Za-z0-9._-' '_').merge.txt" 2>/dev/null || {
+      t="$(task_of "$message")"; t="${t%%[,.:;—)(]*}" # worker-turn이 [병합]에서 작업 ID를 자르는 규칙과 같다
+      grep -q '승인:' "$dir/assign/$HERDR_ROLE/$(printf '%s' "$t" | tr -c 'A-Za-z0-9._-' '_').merge.txt" 2>/dev/null || {
         echo "병합 방식이 approve인데 받은 [병합]에 \"승인:\" 줄(사용자 승인 근거)이 없다. 병합하지 않았으면 Orchestrator에 승인 줄이 있는 [병합]을 요청하고, 이미 병합했으면 되돌리지 말고 [차단]으로 알린다." >&2
         exit 2; } ;;
     auto:"[병합대기]" | approve:"[병합대기]")
