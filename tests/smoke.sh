@@ -327,6 +327,12 @@ out="$(PATH="$nott" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_PROJECT=demo /bin/bash 
 check "timeout 명령이 없는 bash 3.2에서도 HERDR_NOTIFY_CMD 알림이 나가고 끝 코드 0" "[ $rc -eq 0 ] && grep -q '승인' '$WORK/push.log' && grep -q 'cmd' '$D/notify.log'"
 set_env 's/^HERDR_NOTIFY_CMD=.*/HERDR_NOTIFY_CMD=/' "$P/.agents/harness.env"
 
+echo "== 캐시 정리의 인자"
+mkdir -p "$WORK/cache/herdr/check/demo/worker-x"
+for a in --help -n '--dry-run extra'; do XDG_CACHE_HOME="$WORK/cache" HERDR_PROJECT=demo "$P/.agents/bin/herdr-clean" $a >/dev/null 2>&1; echo $? >>"$WORK/clean.rc"; done
+check "herdr-clean: 모르는 인자는 지우지 않고 끝 코드 2" "[ \"\$(sort -u '$WORK/clean.rc')\" = 2 ] && [ -d '$WORK/cache/herdr/check/demo/worker-x' ]"
+rm -rf "$WORK/cache/herdr/check/demo/worker-x"
+
 echo "== 보고와 보고 누락 방지"
 mkdir -p "$WORK/stub2"
 cat >"$WORK/stub2/hc" <<EOF
@@ -1034,7 +1040,7 @@ for _ in $(seq 1 200); do [ -e "$SG/held" ] && break; sleep 0.2; done; sleep 3
 check "[H-07] 실제 두 게이트: 쥔 쪽이 [판정]을 보내고 끝난 뒤 기다리던 쪽은 다시 보내지 않음(검증 1회·원장 1행·작성 세션 [판정] 1번)" "[ -e '$SG/held' ] && [ \"\$(hcl 't13 \\[판정\\] V-48b ISSUES')\" = 1 ] && [ \"\$(agents)\" = $((n0 + 1)) ] && [ \"\$(awk -F'\t' '\$4==\"V-48b\"' '$D/verdicts.tsv' | wc -l | tr -d ' ')\" = 1 ]"
 set_env "s|^HERDR_CHECK_CMD=.*|HERDR_CHECK_CMD=\"echo full >>$V/full.log; test ! -e broken.txt\"|" "$P/.agents/harness.env"; rm -f "$V/bin/hc"
 echo PASS >"$V/verdict.next"
-# 판정 줄을 남기지 않으면 BLOCKED, [배정] 원문이 없으면 실행하지 않음
+# 판정 줄을 남기지 않으면 ERROR, [배정] 원문이 없으면 실행하지 않음
 cd "$V/v1"; echo SILENT >"$V/verdict.next"; printf '목표: x\n' >"$V/crit.txt"; echo d >d.txt; vcommit d
 "$VF" --criteria "$V/crit.txt" V-05 >/dev/null 2>&1; rc=$?
 check "판정 줄이 없으면 ERROR로 기록하고 판정·횟수에 넣지 않음" "[ $rc -eq 6 ] && grep -q '판정 줄을 남기지 않았다' \"\$(ls '$D'/verify/V-05-*-1.md)\" && awk -F'\t' '\$4==\"V-05\" && \$8==\"ERROR\"' '$D/verdicts.tsv' | grep -q . && [ \"\$('$VF' --status V-05)\" = NONE ]"
@@ -2404,6 +2410,16 @@ check "JSON 출력·평문 그대로 읽기는 통과" "guard /bin/zsh 'hc read 
 check "apply_patch 본문은 보지 않음" "guard /bin/zsh '*** Add File: x\n+git commit --no-verify' false apply_patch"
 check "Claude·Codex 설정에 PreToolUse 등록" "jq -e '.hooks.PreToolUse[] | select(.matcher == \"Bash\") | .hooks[] | select(.command | endswith(\"bash-guard.sh\"))' '$P/.claude/settings.json' >/dev/null && jq -e '.hooks.PreToolUse[].hooks[] | select(.command | endswith(\"bash-guard.sh\"))' '$P/.codex/hooks.json' >/dev/null"
 
+echo "== 셸 명령 hook의 잘못 막기·못 막기"
+BG="$P/.agents/hooks/bash-guard.sh"
+guard() { jq -nc --arg c "$2" --argjson bg "${3:-false}" --arg t "${4:-Bash}" '{tool_name:$t,tool_input:{command:$c,run_in_background:$bg}}' | SHELL="$1" "$BG" 2>/dev/null; }
+blocks() { guard "$@"; [ $? -eq 2 ]; }
+check "zsh: 여러 줄 따옴표 안의 ==는 통과(awk, python3 -c)" "guard /bin/zsh \"\$(printf 'awk %s\n\$1 == \"x\" { print }\n%s f.txt' \"'\" \"'\")\" && guard /bin/zsh \"\$(printf 'python3 -c %s\nif a == 1:\n    print(a)\n%s' \"'\" \"'\")\" && blocks /bin/zsh \"\$(printf 'echo %sa%s\necho ====' \"'\" \"'\")\""
+check "git commit -n(--no-verify의 짧은 꼴)도 막고 git push -n(dry-run)은 통과" "blocks /bin/zsh 'git commit -n -m x' && blocks /bin/zsh 'git commit -anm x' && guard /bin/zsh 'git push -n origin main' && guard /bin/zsh 'git commit -m \"-n 옵션 설명\"'"
+GK="$P/.agents/hooks/guard-kill.py"
+gk() { jq -n --arg c "$2" --arg d "$1" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | HERDR_ROLE=worker-1 "$GK" >/dev/null 2>&1; }
+check "kill -1 <PID>(SIGHUP)는 통과하고, PID 자리의 -1은 막음" "gk '$P' 'kill -1 12345' && gk '$P' 'kill -HUP 12345' && ! gk '$P' 'kill -9 -1' && ! gk '$P' 'kill -s KILL -1' && ! gk '$P' 'kill -- -1' && ! gk '$P' 'kill -1'"
+
 echo "== 작업별 호출 계약"
 SK="$P/.agents/skills/running-herdr-autopilot/SKILL.md"
 calls="$(awk '/^## 작업별 호출/{f=1;next} /^## /{f=0} f && /^\|/' "$SK" | grep -o '`[^`]*`' | tr -d '`[]')"
@@ -2463,6 +2479,8 @@ rg() {
   printf '%s' "$j" | HERDR_ROLE="$1" python3 "$RG" 2>/dev/null
 }
 rblocks() { rg orchestrator "$@"; [ $? -eq 2 ]; }
+check "역할 경계: docs/status/../.. 로 상태 문서 밖을 고치거나 쓰지 못함" "rblocks Edit 'docs/status/../../core/bin/x.sh' && rblocks Bash 'echo x > docs/status/../../src/a.ts' && rg orchestrator Edit 'docs/status/../progress/x.md'"
+check "역할 경계: git 전역 옵션(--no-pager 등) 뒤의 병합·이력 변경도 막음" "rblocks Bash 'git --no-pager merge --ff-only b' && rblocks Bash 'git -C . --no-pager rebase main' && rg orchestrator Bash 'git --no-pager log -3'"
 check "역할 경계: 코드·방향 문서 편집 막음(Claude 편집, Codex patch, 셸 쓰기)" "rblocks Edit '$P/src/a.go' && rblocks Write '$P/docs/design/x.md' && rblocks apply_patch \$'*** Begin Patch\n*** Update File: app/main.dart\n*** End Patch' && rblocks Bash \"sed -i 's/a/b/' src/a.go\" && rblocks Bash 'echo x > src/a.ts'"
 check "역할 경계: 검사·테스트·빌드 실행 막음" "rblocks Bash 'make check' && rblocks Bash 'cd docs/.worktrees/x && go test ./...' && rblocks Bash 'npx vitest run' && rblocks Bash '.agents/bin/herdr-check --affected main' && rblocks Bash 'herdr-verify A-01' && rblocks Bash \"bash -c 'npm test'\""
 check "역할 경계: 병합·이력 변경과 상태 문서 밖 커밋 막음" "rblocks Bash 'git merge --ff-only b' && rblocks Bash 'git -C x rebase main' && rblocks Bash 'git push' && rblocks Bash 'git worktree remove docs/.worktrees/x' && rblocks Bash 'git add src/a.go && git commit -m x'"

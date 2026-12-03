@@ -11,7 +11,7 @@ herdr로 개발을 자율주행하는 기본 동작만 담은 하네스다. 사�
 | `writing-project-docs`     | 방향 문서, 개발 과정 기록, 작업 계획·상태판, 문서 분할·색인                             |
 | `implementing-with-tdd`    | 실패 테스트 먼저 쓰는 TDD 절차, 뮤테이션 확인, 테스트 작성 규칙                          |
 
-그 밖에 세션 실행기·보고 명령·검사 실행기·사용량 집계(`core/bin/`), 역할 주입·컨텍스트·보고 누락 방지·편집 직후 검사 hook(`core/hooks/`), 프로젝트 템플릿(`templates/`)이 있다. 검사를 돌리는 관문은 담지만 TDD 절차와 뮤테이션 확인 기준은 담지만, 검사 명령 자체(린트 도구, 테스트 러너, 뮤테이션 도구)와 언어별 설정은 담지 않는다. 프로젝트가 `harness.env`의 검사 명령, `AGENTS.md`의 "뮤테이션", 전용 스킬로 더한다.
+그 밖에 세션 실행기·보고 명령·검사 실행기·사용량 집계(`core/bin/`), 역할 주입·컨텍스트·보고 누락 방지·편집 직후 검사 hook(`core/hooks/`), 프로젝트 템플릿(`templates/`)이 있다. 검사 관문과 TDD 절차·뮤테이션 확인 기준은 담지만, 검사 명령 자체(린트 도구, 테스트 러너, 뮤테이션 도구)와 언어별 설정은 담지 않는다. 프로젝트가 `harness.env`의 검사 명령, `AGENTS.md`의 "뮤테이션", 전용 스킬로 더한다.
 
 컨텍스트 정책의 근거와 검증 결과는 [docs/policy/context-policy.md](docs/policy/context-policy.md), 규칙별 강제 수단과 전제, 독립 검증 시험은 [docs/policy/rules-and-enforcement.md](docs/policy/rules-and-enforcement.md)에 있다.
 
@@ -141,7 +141,7 @@ HERDR_ENDREPORT_GRACE=300          # 종료 보고가 Commander에 전달될 때
   - 쓸 수 없으면(에이전트 정의 `.claude/agents/herdr-verifier.md`나 hook이 없음, `disableAllHooks`) `claude -p`로 돌아가지 않고 `[판정] … 검증 보류`(끝 코드 7, 횟수·오류에 세지 않음)다. `harness sync`가 정의와 hook을 놓는다(고친 정의는 덮어쓰지 않고, 빠진 hook만 합친다).
   - 한계: 검증 에이전트는 워커와 같은 Claude Code 프로세스·사용 한도·권한 모드를 쓰고, 도는 동안 워커 세션이 기다린다. 환경 변수 `CLAUDE_CODE_EFFORT_LEVEL`이 있으면 effort가 그 값으로 바뀔 수 있다(기록의 effort 칸에 드러난다). Bash 막기는 명령 문자열 검사라 돌려 쓰면 빠져나갈 수 있고, 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 하네스는 구분하지 못한다. 헤드리스 세션(`codex`·`claude -p`)의 판정 줄은 이 막기에만 기댄다. 실행 시간과 대기열 대기를 나눠 재지 못해 요청 수명은 `HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX`다(넘겨 끝난 에이전트의 판정은 채택하지 않고 ERROR. 헤드리스 세션의 시간 초과와 같다). 워커가 그 안에 Agent를 부르지 않으면 요청은 다음에 다루는 호출이 줄 없이 닫는다. 실제 계정 quota를 소진하는 시험은 하지 않는다. 로컬 API fixture로 실제 Claude Code가 실패 이벤트를 내는 경로를 별도로 확인한다.
 - 독립 검증은 `timeout` 명령이 없는 기계(macOS 기본 bash 3.2)에서도 돈다. 실행·대기 상한은 `herdr-verify`의 감시 루프가 재어 검증 세션을 묶음째 끊고, `timeout`이 있으면 바깥 안전판으로 함께 쓴다. 검사 시간 제한(`HERDR_CHECK_TIMEOUT`)과 알림 명령(`HERDR_NOTIFY_CMD`, 20초)은 `timeout` 대신 `herdr-timeout`이 명령의 프로세스 묶음째 끊는다.
-- 기본 표: codex는 Commander `gpt-6.1-sol`/high, Orchestrator `gpt-6.1-terra`/medium, 워커 `gpt-6.1-sol`/high, 검증 `gpt-6.2-astra`/high. claude는 Commander `sonnet`/medium, Orchestrator `fable`/high, 워커 `opus`/medium, 검증 `fable`/high. codex를 쓰지 못할 때의 대체 검증은 claude `fable`/medium.
+- 기본 표: codex는 Commander `gpt-6.1-sol`/high, Orchestrator `gpt-6.2-sol`/high, 워커 `gpt-6.1-sol`/high, 검증 `gpt-6.2-astra`/high. claude는 Commander `sonnet`/medium, Orchestrator `fable`/high, 워커 `opus`/medium, 검증 `fable`/high. codex를 쓰지 못할 때의 대체 검증은 claude `fable`/medium.
 - 이미 떠 있는 세션에는 적용되지 않는다. 바꾼 뒤 새로 띄우는 세션부터 쓴다.
 - 어떤 명령이 나가는지는 `.agents/bin/herdr-session --dry-run worker-1`처럼 확인한다.
 

@@ -70,7 +70,7 @@ def allowed_path(path, cwd=None):
         return None
     p = os.path.expanduser(path)
     if not os.path.isabs(p):
-        if re.match(r"^(\./)?docs/(status|progress)(/|$)", p):
+        if re.match(r"^docs/(status|progress)(/|$)", os.path.normpath(p)):  # `..`를 먼저 풀어야 docs/status/../../ 로 넘지 못한다
             return True
         if not cwd:
             return None
@@ -223,8 +223,8 @@ def classify_command(cmd, cwd=None, staged=None, depth=0, changed=None):
             found.append(("check", "python -m pytest"))
         elif name == "git":
             a = list(args)
-            while a and a[0] in ("-C", "-c"):
-                a = a[2:]
+            while a and a[0].startswith("-"):  # 하위 명령 앞의 전역 옵션(--no-pager, -C <폴더> 등)은 건너뛴다
+                a = a[2:] if a[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else a[1:]
             if not a:
                 continue
             sub, rest = a[0], a[1:]

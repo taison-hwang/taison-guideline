@@ -546,7 +546,7 @@ run_agent() { # 지금 tool·model·effort로 검증 세션을 돌리고 rc, sec
     *) [[ "$rc" == 124 ]] && why="끝 코드 124: 바깥 시간 제한(실행 ${HERDR_VERIFY_TIMEOUT}초 + 대기 ${HERDR_VERIFY_WAIT_MAX}초)이 끝났거나 도구가 124로 끝났다" || why="" ;;
   esac
 
-  # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지. 판정 줄이 없으면 BLOCKED
+  # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지. 판정 줄이 없으면 ERROR(아래)
   if [[ -s "$out_file" ]]; then cp "$out_file" "$record"
   elif [[ -s "$last_msg" ]]; then cp "$last_msg" "$record"
   else cp "$wt/.herdr-stdout" "$record" 2>/dev/null || : >"$record"

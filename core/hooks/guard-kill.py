@@ -93,6 +93,20 @@ def pkill_verdict(words, text, cwd, root):
     return "패턴이 다른 세션의 프로세스나 세션 자체의 명령줄(첫 임무 원문 포함)에도 맞을 수 있다"
 
 
+def kill_pids(args):
+    """kill의 인자에서 신호 자리를 뺀 PID 목록. 첫 인자의 -1은 신호(SIGHUP)다. 인자가 `-1` 하나뿐이면 PID로 본다."""
+    a = list(args)
+    if a == ["-1"]:
+        return a
+    if a and a[0] in ("-s", "-n"):
+        a = a[2:]
+    elif a and a[0].startswith("-") and a[0] != "--":
+        a = a[1:]
+    if a and a[0] == "--":
+        a = a[1:]
+    return a
+
+
 def verdict(command, cwd, depth=0):
     root = linked_worktree_root(cwd)
     plain = mask(command)
@@ -110,7 +124,7 @@ def verdict(command, cwd, depth=0):
             why = pkill_verdict(orig, " ".join(orig), cwd, root) if name != "killall5" else "killall5는 모든 프로세스를 죽인다"
             if why:
                 return f"{name}: {why}"
-        if name == "kill" and re.search(r"(^|\s)-?-?\s*-1(\s|$)", " ".join(words[1:])):
+        if name == "kill" and "-1" in kill_pids(words[1:]):
             return "kill -1(PID -1)은 이 사용자의 모든 프로세스를 죽인다"
     # pgrep·pidof·ps로 고른 PID를 kill에 넘기는 명령
     lookup = r"\b(pgrep|pidof|ps)\b"

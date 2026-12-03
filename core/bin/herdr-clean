@@ -10,7 +10,12 @@
 # 지우지 않는 것: 작업 worktree(docs/.worktrees), 기록(tsv, md), Docker·패키지 캐시. 그 밖의 정리는 사용자 승인 대상이다.
 set -uo pipefail
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-dry=0; [[ "${1:-}" == --dry-run ]] && dry=1
+dry=0
+case "$#:${1:-}" in
+  0:) ;;
+  1:--dry-run) dry=1 ;;
+  *) sed -n '3,4p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2 ;; # 모르는 인자(오타·--help)로 실제 정리를 돌리지 않는다
+esac
 if common="$(git -C "$BIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then ROOT="$(dirname "$common")"; else ROOT="$(cd "$BIN/../.." && pwd)"; fi
 project="${HERDR_PROJECT:-$(basename "$ROOT")}"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/herdr"

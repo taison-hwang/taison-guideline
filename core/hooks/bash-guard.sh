@@ -4,7 +4,7 @@
 #   zsh에서 따옴표 없는 '='로 시작하는 낱말(echo ====, [ a == b ]): zsh가 명령 경로로 바꾸려다 "not found"로 실패
 #   timeout으로 감싼 herdr-report: 관문 검사 도중 죽어 보고가 가지 않는다
 #   백그라운드 herdr-report(도구의 run_in_background, 끝의 &): 보고 시각이 다음 턴으로 밀려 Stop hook이 미보고로 본다
-#   커밋 검사 건너뛰기(core.hooksPath=/dev/null, --no-verify)
+#   커밋 검사 건너뛰기(core.hooksPath=/dev/null, --no-verify, commit -n. push의 -n은 dry-run이라 막지 않는다)
 #   git merge·rebase 출력을 파이프로 넘긴 뒤 &&로 잇기: 파이프가 실패를 가려 다음 단계가 이어진다
 #   화면 평문(herdr pane read, --json 없는 hc read)을 jq로 파싱: 평문이라 jq가 실패한다(ohmystock Commander 2026-11-21)
 # 따옴표 안 글자와 히어독 본문은 보지 않는다. 명령을 읽지 못하면 막지 않는다.
@@ -19,8 +19,9 @@ cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // "" | if type == "arr
 bg="$(printf '%s' "$input" | jq -r '.tool_input.run_in_background // false' 2>/dev/null)"
 
 # shortcut: 히어독이 있으면 그 줄 뒤는 보지 않는다. 히어독 뒤의 명령까지 봐야 하면 종료 표지를 찾아 건너뛴다.
+# 따옴표 지우기는 명령 전체에 한 번에 한다: 줄마다 하면 여러 줄에 걸친 '…' 안의 글자(awk의 $1 == "x")가 따옴표 밖으로 보인다
 plain="$(printf '%s\n' "$cmd" | awk '{print} /<</{exit}' |
-  sed -E -e "s/'[^']*'|\"([^\"\\\\]|\\\\.)*\"//g" -e 's/\$?\(\([^)]*\)\)//g' -e 's/\[\[[^]]*\]\]//g')"
+  perl -0777 -pe 's/\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*"//g; s/\$?\(\([^)]*\)\)//g; s/\[\[[^\]]*\]\]//g')"
 
 deny() { printf '%s\n' "bash-guard: $1" >&2; exit 2; }
 
@@ -34,7 +35,7 @@ if printf '%s\n' "$plain" | grep -Eq 'herdr-report' &&
   { [[ "$bg" == true ]] || printf '%s\n' "$plain" | grep -Eq 'herdr-report[^;|&]*[^>&]&([^&>]|$)'; }; then
   deny "herdr-report를 백그라운드로 돌리지 않는다. 보고 시각이 다음 턴으로 밀려 Stop hook이 보고 없는 턴으로 본다. 앞에서 실행하고, 검사가 오래 걸리면 herdr-report --bg \"[완료] …\"를 쓴다."
 fi
-if printf '%s\n' "$plain" | grep -Eq 'core\.hooksPath=/dev/null|git[[:space:]][^;|&]*(commit|push)[^;|&]*[[:space:]]--no-verify'; then
+if printf '%s\n' "$plain" | grep -Eq 'core\.hooksPath=/dev/null|git[[:space:]][^;|&]*(commit|push)[^;|&]*[[:space:]]--no-verify|git[[:space:]][^;|&]*commit[^;|&]*[[:space:]]-[a-zA-Z]*n[a-zA-Z]*([[:space:]]|$)'; then
   deny "커밋 검사(pre-commit 등)를 건너뛰지 않는다. 중간(WIP) 커밋이라도 검사를 통과시킨다. 실패 테스트만 따로 커밋하지 말고 고친 코드와 함께 커밋한다. 검사가 틀렸다고 보면 [차단]으로 올린다."
 fi
 if printf '%s\n' "$plain" | grep -Eq 'git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(merge|rebase)([[:space:]]([^;&|]|[0-9]?>&[0-9])*)?\|[^|;&][^;&|]*&&'; then
