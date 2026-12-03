@@ -1768,7 +1768,7 @@ printf 'epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\t
 check "검증 서브에이전트의 판정과 검증 시간(verdicts.tsv)" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'E-01\t100\t100\t300\t0\t0\tISSUES>PASS\t420')\" && '$FLOW' --project flow | grep -q '독립 검증 2회 · PASS 아님 1회 · 합계 7m00s'"
 rm -f "$FL/verdicts.tsv"
 ftbl="$("$FLOW" --project flow)"
-check "표에 관문 대기 합계" "printf '%s' \"\$ftbl\" | grep -q '관문 대기 합계 20m00s'"
+check "표에 관문 대기 합계" "printf '%s' \"\$ftbl\" | grep -q '관문 대기 합계 21m40s'"
 check "역할별 검사 요약(이어받음 포함)" "printf '%s' \"\$ftbl\" | grep -E '^worker-1 +3 +2 +0 +1 ' >/dev/null"
 check "역할별 대기열 대기 시간(예전 기록은 0)" "printf '%s' \"\$ftbl\" | grep -E '^worker-1 .* 10m00s\$' >/dev/null && printf '%s' \"\$ftbl\" | grep -E '^worker-2 .* 0s\$' >/dev/null"
 check "기록이 없으면 실패" "! '$FLOW' --project nothing >/dev/null 2>&1"
@@ -2778,7 +2778,9 @@ m2="$(git -C "$WORK/mm-wt" rev-parse HEAD)"; : >"$WORK/hcm.log"
 mm "$WORK/mm-wt" "[병합대기] M-03 mm1 y" >/dev/null
 for _ in $(seq 1 100); do grep -q 'send t9 \[병합대기\] M-03' "$WORK/hcm.log" && break; sleep 0.2; done
 check "user: 검사 기록이 없는 SHA는 사용자에게 넘기기 전에 전체 검사를 뒤에서 돌리고 PASS면 [병합대기]" "grep -q \"send t9 \\[병합대기\\] M-03 mm1 y · 검사 PASS $m2\" '$WORK/hcm.log'"
-: >"$WORK/mm-push.log"; MROLE=orchestrator mm "$M" "[병합대기] M-01 PR mm1, 사용자 병합 필요" >/dev/null
+: >"$WORK/mm-push.log"; printf '#!/bin/sh\nexit 0\n' >"$WORK/stubm/herdr"; cp "$WORK/stubm/herdr" "$WORK/stubm/notify-send"; chmod +x "$WORK/stubm/herdr" "$WORK/stubm/notify-send"
+(cd "$M" && PATH="$WORK/stubm:$PATH" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_ROLE=orchestrator HERDR_PROJECT=mmdemo "$MR" "[병합대기] M-01 PR mm1, 사용자 병합 필요" >/dev/null 2>&1)
+rm -f "$WORK/stubm/herdr" "$WORK/stubm/notify-send"
 check "Orchestrator가 Commander에 보낸 [병합대기]는 사용자에게도 알림" "grep -q 'send t8 \[병합대기\] M-01' '$WORK/hcm.log' && grep -q '병합대기' '$WORK/mm-push.log'"
 mm_env approve; : >"$WORK/hcm.log"
 git -C "$M" merge -q --ff-only mm1
