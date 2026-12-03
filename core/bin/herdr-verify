@@ -360,22 +360,10 @@ record="$dir/verify/$safe-${sha:0:12}-$n.md"
 wt="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/$HERDR_PROJECT/$HERDR_ROLE-$safe"
 mkdir -p "$(dirname "$wt")"
 # 잠금: 같은 역할·같은 작업의 검증은 한 번에 하나만 돈다. 뒤 것은 앞 것이 끝날 때까지 기다리고 앞 것의 폴더를 지우지 않는다.
-# 폴더 만들기(mkdir)는 맥·리눅스 모두 한 번에 하나만 성공하므로 flock 이 없는 기계에서도 걸린다(flock 이 있어도 이 방법 하나만 쓴다).
-# 잠금 폴더에 쥔 프로세스 번호를 적는다. 그 프로세스가 없으면(죽음) 버려진 잠금으로 보고 걷은 뒤 넘어간다.
-lk="$wt.lockd" waited=""
-while ! mkdir "$lk" 2>/dev/null; do
-  holder="$(cat "$lk/pid" 2>/dev/null)"
-  # 번호가 없으면 막 만든 중이거나 적기 전에 죽은 것이다. 1분이 지나도 없으면 버려진 것으로 본다
-  if { [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; } || { [[ -z "$holder" && -n "$(find "$lk" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; }; then
-    echo "버려진 잠금을 걷는다(쥔 프로세스 ${holder:-번호 없음}이 없다): $lk" >&2
-    mv "$lk" "$lk.stale.$$" 2>/dev/null && rm -rf "$lk.stale.$$"
-    continue
-  fi
-  [[ -z "$waited" ]] && { waited=1; echo "같은 작업의 검증(프로세스 ${holder:-?})이 돌고 있어 끝나기를 기다린다: $lk" >&2; }
-  sleep 2
-done
-echo $$ >"$lk/pid"
-release() { [[ "$(cat "$lk/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$lk"; return 0; }
+# herdr-report가 잠금 폴더(<worktree>.lockd)의 pid로 실행과 차례 대기를 가른다.
+. "$BIN/herdr-lock.sh"
+herdr_lock "$wt"
+release() { herdr_unlock "$wt"; }
 trap release EXIT
 # 기다리는 동안 앞 검증이 같은 패치의 판정을 냈을 수 있다. 잠금을 쥔 뒤 다시 본다(같은 패치를 두 번 검증하지 않게)
 reuse_verdict

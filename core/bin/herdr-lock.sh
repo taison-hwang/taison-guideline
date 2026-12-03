@@ -1,16 +1,29 @@
 # shellcheck shell=bash
 # 하네스 잠금(source 해서 쓴다). flock 이 없는 맥에서도 걸리게 폴더 만들기(mkdir — 한 번에 하나만 성공)로 잠근다.
 # 잠금 = <경로>.lockd 폴더, 안의 pid 에 쥔 프로세스 번호($$). 그 프로세스가 없으면 버려진 잠금으로 보고 걷는다.
+# 걷기는 <경로>.lockd.reap 폴더를 쥔 한 프로세스만 하고, 쥔 뒤 다시 확인한다: 여럿이 같은 버려진 잠금을 보고 차례로 걷으면
+# 앞 프로세스가 걷고 새로 쥔 잠금을 뒤 프로세스가 치워 둘이 함께 쥔다.
 # herdr_lock <경로> [try]  쥘 때까지 기다린다(try 면 못 쥐면 바로 1). herdr_unlock <경로>  자기 것일 때만 푼다.
 # herdr_lock_busy <경로>   살아 있는 프로세스가 쥐고 있으면 0.
+herdr_lock_abandoned() { # <잠금 폴더> <읽은 번호>. 번호가 없으면 막 만든 중이거나 적기 전에 죽은 것이다. 1분이 지나도 없으면 버려진 것으로 본다
+  { [[ -n "$2" ]] && ! kill -0 "$2" 2>/dev/null; } || { [[ -z "$2" && -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; }
+}
 herdr_lock() {
   local lk="$1.lockd" holder said=""
   while ! mkdir "$lk" 2>/dev/null; do
     holder="$(cat "$lk/pid" 2>/dev/null)"
-    # 번호가 없으면 막 만든 중이거나 적기 전에 죽은 것이다. 1분이 지나도 없으면 버려진 것으로 본다
-    if { [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; } || { [[ -z "$holder" && -n "$(find "$lk" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; }; then
-      echo "버려진 잠금을 걷는다(쥔 프로세스 ${holder:-번호 없음}이 없다): $lk" >&2
-      mv "$lk" "$lk.stale.$$" 2>/dev/null && rm -rf "$lk.stale.$$"
+    if herdr_lock_abandoned "$lk" "$holder"; then
+      if mkdir "$lk.reap" 2>/dev/null; then
+        if [[ "$(cat "$lk/pid" 2>/dev/null)" == "$holder" ]] && herdr_lock_abandoned "$lk" "$holder"; then
+          echo "버려진 잠금을 걷는다(쥔 프로세스 ${holder:-번호 없음}이 없다): $lk" >&2
+          mv "$lk" "$lk.stale.$$" 2>/dev/null && rm -rf "$lk.stale.$$"
+        fi
+        rmdir "$lk.reap" 2>/dev/null
+      else
+        # 걷던 프로세스가 죽어 남은 걷기 잠금(1분 넘음)은 치운다
+        [[ -n "$(find "$lk.reap" -maxdepth 0 -mmin +1 2>/dev/null)" ]] && rmdir "$lk.reap" 2>/dev/null
+        sleep 0.1
+      fi
       continue
     fi
     [[ "${2:-}" == try ]] && return 1

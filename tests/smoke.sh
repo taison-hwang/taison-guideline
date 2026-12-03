@@ -157,6 +157,18 @@ mkdir "$L.lockd"; echo 999999 >"$L.lockd/pid"
 check "잠금: 죽은 프로세스의 잠금은 걷고 쥠" "herdr_lock '$L' try 2>/dev/null && [ \"\$(cat '$L.lockd/pid')\" = $$ ]"
 herdr_unlock "$L"
 check "flock에 기대는 잠금 없음" "! grep -n 'flock [-0-9]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/*"
+# 여럿이 같은 버려진 잠금을 동시에 걷어도 하나만 쥔다(걷는 사이 다른 쪽이 새로 쥔 잠금을 치우지 않는다)
+L2="$WORK/lkrace"; over=0
+for i in $(seq 1 15); do
+  mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"; : >"$WORK/lkrace.in"
+  for j in 1 2 3 4 5 6 7 8; do bash -c '. "$1"; herdr_lock "$2" try 2>/dev/null && { echo $$ >>"$3"; sleep 0.5; }' _ "$ROOT/core/bin/herdr-lock.sh" "$L2" "$WORK/lkrace.in" & done; wait
+  [ "$(wc -l <"$WORK/lkrace.in")" -le 1 ] || over=$((over + 1)); rm -rf "$L2.lockd" "$L2.lockd.reap"
+done
+check "잠금: 여럿이 동시에 버려진 잠금을 걷어도 둘이 함께 쥐지 않음(15회)" "[ $over -eq 0 ]"
+mkdir -p "$L2.lockd.reap"; touch -t 202001010000 "$L2.lockd.reap"; mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"
+check "잠금: 걷기 잠금이 버려져 있어도(1분 넘음) 결국 걷고 쥠" "bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock \"$L2\" try' 2>/dev/null"
+rm -rf "$L2.lockd" "$L2.lockd.reap"
+check "herdr-verify는 잠금을 herdr-lock.sh로 쥔다(걷기 코드를 따로 두지 않음)" "grep -q 'herdr-lock.sh' '$ROOT/core/bin/herdr-verify' && ! grep -q '[.]stale[.]' '$ROOT/core/bin/herdr-verify'"
 
 echo "== 변수 이름 뒤에 한글이 붙지 않음(bash 3.2·UTF-8에서 변수 이름으로 읽힌다)"
 check "\$이름한글 꼴 없음" "! LC_ALL=en_US.UTF-8 grep -nE '\\\$[A-Za-z_][A-Za-z0-9_]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness'"
