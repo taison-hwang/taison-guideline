@@ -39,7 +39,7 @@ record="$dir/.$role.check"
 log="${HERDR_CHECK_LOG:-$dir/.$role.check.log}" # 뒤에서 도는 검사는 SHA별 로그를 넘긴다
 
 run_limited() { # 명령 문자열 [제한초]. 시간 제한 안에서 돌린다
-  "$SELF_ROOT/.agents/bin/herdr-timeout" "${2:-$HERDR_CHECK_TIMEOUT}" bash -c "$1"
+  "$(dirname "${BASH_SOURCE[0]}")/herdr-timeout" "${2:-$HERDR_CHECK_TIMEOUT}" bash -c "$1"
 }
 
 # 기록 파일은 한 줄에 "결과 키 시각 [이어받은 키]"이고 뒤에 붙인다. 뒤에서 도는 검사와 앞의 검사가 함께 써도 된다.

@@ -26,7 +26,7 @@ freed=0 n=0
 
 for wt in "$cache/check/$project"/* "$cache/verify/$project"/*; do
   [[ -d "$wt" ]] || continue
-  case "$wt" in *.lockd | *.lockd.stale.*) continue ;; esac # 잠금 폴더는 검사 폴더가 아니다
+  case "$wt" in *.lockd | *.lockd.stale.* | *.lockd.reap) continue ;; esac # 잠금 폴더는 검사 폴더가 아니다
   # 잠금을 쥔 채 지운다(확인과 삭제 사이에 다른 검사가 잡지 못하게). 살아 있는 프로세스가 쥐고 있으면 쓰는 중이라 둔다
   herdr_lock "$wt" try || { echo "쓰는 중이라 둔다: ${wt#"$cache"/}"; continue; }
   # 내장 Agent 검증 요청이 쓰는 폴더는 herdr-verify가 끝난 뒤에도(잠금 없이) 그 요청이 쓴다. 요청이 열려 있고(대기·실행 중) 수명 안이면 둔다.
