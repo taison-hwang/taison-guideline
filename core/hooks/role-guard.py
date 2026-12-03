@@ -8,7 +8,7 @@ herdr-usage --audit가 같은 규칙(classify_*)으로 지난 대화 기록을 �
 
 Orchestrator가 직접 써도 되는 곳(references/orchestrator.md 첫 문단):
   <저장소>/docs/status/ (작업 계획·상태판·결정 기록, 그 커밋), docs/progress/ (개발 과정 기록),
-  ~/.claude/herdr/ (세션 장부·배정 원문), ~/.claude/projects/*/memory/ (세션 자신의 메모리), /tmp, /dev
+  ~/.claude/herdr/ (세션 장부·배정 원문), ~/.claude/projects/*/memory/ (세션 자신의 메모리), /tmp(macOS의 /private/tmp 포함), /dev
 HERDR_ROLE_GUARD=0(harness.env)이면 막지 않는다.
 """
 import json
@@ -80,7 +80,8 @@ def allowed_path(path, cwd=None):
     if root and (p + "/").startswith(root + "/"):  # 저장소 안은 그 위치(/tmp 등)와 상관없이 상태 문서만
         return bool(STATE_DOCS.search(p[len(root):])) and "/.worktrees/" not in p
     tmp = os.environ.get("TMPDIR", "/tmp").rstrip("/") or "/tmp"
-    if p.startswith(("/dev/", "/proc/", "/tmp/", tmp + "/")) or p in ("/dev/null",):
+    # macOS는 /tmp와 TMPDIR 폴더가 /private 아래로 가는 링크이고, Claude Code의 scratchpad는 /private/tmp/claude-<uid>/에 있다
+    if p.startswith(("/dev/", "/proc/", "/tmp/", "/private/tmp/", tmp + "/", os.path.realpath(tmp) + "/")) or p in ("/dev/null",):
         return True
     if p.startswith(os.path.join(home(), ".claude", "herdr") + "/"):
         return True
@@ -256,7 +257,7 @@ def classify_command(cmd, cwd=None, staged=None, depth=0, changed=None):
                     skip = False
                 elif x in ("-e", "-f", "--expression", "--file"):
                     scripted = skip = True
-                elif not x.startswith("-"):
+                elif x and not x.startswith("-"):  # BSD sed -i '' 의 빈 백업 접미사는 파일이 아니다
                     files.append(x)
             if not scripted:
                 files = files[1:]

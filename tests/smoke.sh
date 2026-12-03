@@ -2716,6 +2716,9 @@ check "역할 경계: 검사·테스트·빌드 실행 막음" "rblocks Bash 'ma
 check "역할 경계: 병합·이력 변경과 상태 문서 밖 커밋 막음" "rblocks Bash 'git merge --ff-only b' && rblocks Bash 'git -C x rebase main' && rblocks Bash 'git push' && rblocks Bash 'git worktree remove docs/.worktrees/x' && rblocks Bash 'git add src/a.go && git commit -m x'"
 check "역할 경계: 상태 문서·세션 장부·임시 파일 편집과 그 커밋은 통과" "rg orchestrator Edit '$P/docs/status/status-board.md' && rg orchestrator Write '$P/docs/progress/2026-11-22--x.md' && rg orchestrator Write \"\$HOME/.claude/herdr/handoff/demo/session-ledger.md\" && rg orchestrator Bash 'git add docs/status/work-plan.md && git commit -q -m \"상태판\"' && rg orchestrator Bash 'H=~/.claude/herdr/handoff/demo; printf x >> \$H/received.tsv'"
 check "역할 경계: 조회, 지시 메시지 안의 명령 이름, 도움말은 통과" "rg orchestrator Bash 'herdr-check --status-of abc1234; herdr-verify --status A-01; git log -3; git merge-base --is-ancestor a main; git worktree list' && rg orchestrator Bash 'hc send t1 \"[병합] herdr-check --affected main 뒤 git merge --ff-only\"' && rg orchestrator Bash 'herdr-verify -h'"
+check "역할 경계: macOS 임시 폴더(/private/tmp)와 BSD sed -i '' 로 고치는 세션 장부는 통과(root-auth 보고)" "rg orchestrator Bash \"cat > /private/tmp/claude-501/p/s/scratchpad/h1.txt <<'EOF'
+x
+EOF\" && rg orchestrator Bash \"sed -i '' 's/| worker-1 | (띄우는 중) |/| worker-1 | t1m5 |/' ~/.claude/herdr/handoff/demo/session-ledger.md\" && rblocks Bash \"sed -i '' 's/a/b/' src/a.go\""
 printf '%s' '{"tool_name":"Edit",' | HERDR_ROLE=orchestrator HERDR_PROJECT=demo python3 "$RG" 2>"$WORK/rg.err"; rg_edit=$?
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git log' | HERDR_ROLE=orchestrator HERDR_PROJECT=demo python3 "$RG" 2>/dev/null; rg_log=$?
 check "역할 경계 고장(입력을 못 읽음): 편집은 막고 조회는 통과, 하네스 보고함에 남김" "[ '$rg_edit $rg_log' = '2 0' ] && grep -q 'role-guard: hook이 고장' '$WORK/rg.err' && ls '$HERDR_HARNESS_INBOX'/demo-role-guard-*.md >/dev/null"
