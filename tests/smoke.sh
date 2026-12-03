@@ -126,6 +126,24 @@ set_env 's/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$E"
 # 관문 시험은 검증자 없이 .txt를 바꾸므로 코드 변경 검증(HERDR_VERIFY_CODE)을 끄고, 독립 검증 절에서만 켠다
 set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$E"
 
+echo "== AGENTS.md 표시가 어긋나면 sync가 멈추고 글을 지우지 않음"
+H3="$WORK/h3"; "$ROOT/bin/harness" init "$H3" >/dev/null
+printf '머리\n<!-- harness:end -->\n가운데\n<!-- harness:begin -->\n꼬리 글 KEEP\n' >"$H3/AGENTS.md"; cp "$H3/AGENTS.md" "$WORK/h3.before"
+"$ROOT/bin/harness" sync "$H3" >/dev/null 2>&1; rc=$?
+check "표시 순서가 뒤집혀 있으면 sync가 실패하고 AGENTS.md를 그대로 둠" "[ $rc -ne 0 ] && cmp -s '$WORK/h3.before' '$H3/AGENTS.md'"
+printf '머리\n<!-- harness:begin -->\n<!-- harness:end -->\n가운데 KEEP\n<!-- harness:begin -->\n꼬리 KEEP\n<!-- harness:end -->\n' >"$H3/AGENTS.md"; cp "$H3/AGENTS.md" "$WORK/h3.before"
+"$ROOT/bin/harness" sync "$H3" >/dev/null 2>&1; rc=$?
+check "표시가 두 번 나오면 sync가 실패하고 AGENTS.md를 그대로 둠" "[ $rc -ne 0 ] && cmp -s '$WORK/h3.before' '$H3/AGENTS.md'"
+echo "== 하네스 판 번호"
+HC="$WORK/harness-copy"; mkdir -p "$HC"; (cd "$ROOT" && git ls-files -z bin core templates | xargs -0 tar -cf - ) | tar -xf - -C "$HC"
+git -C "$HC" init -q; git -C "$HC" add -A; git -C "$HC" -c user.email=t@t -c user.name=t commit -q -m c
+"$HC/bin/harness" init "$WORK/hv1" >/dev/null; echo '# 고치는 중' >>"$HC/core/bin/herdr-notify"; "$HC/bin/harness" init "$WORK/hv2" >/dev/null
+check "하네스 원본에 커밋 안 된 변경이 있으면 판 번호에 +dirty" "grep -qx \"\$(git -C '$HC' rev-parse --short HEAD)\" '$WORK/hv1/.agents/harness.version' && grep -qx \"\$(git -C '$HC' rev-parse --short HEAD)+dirty\" '$WORK/hv2/.agents/harness.version'"
+echo "== 한 설명 묶음 아래 연달아 있는 새 칸도 설명과 함께"
+H5="$WORK/h5"; "$ROOT/bin/harness" init "$H5" >/dev/null
+set_env '/^HERDR_CHECK_FILE_CMD=/d' "$H5/.agents/harness.env"; "$ROOT/bin/harness" sync "$H5" >/dev/null
+check "묶음 둘째 칸(HERDR_CHECK_FILE_CMD)을 붙일 때도 그 묶음의 설명을 함께" "awk '/^HERDR_CHECK_FILE_CMD=/ { print prev } { prev = \$0 }' '$H5/.agents/harness.env' | grep -q '^#' && [ \"\$(grep -c 'HERDR_CHECK_FILE_CMD: 편집 직후' '$H5/.agents/harness.env')\" = 2 ]"
+
 echo "== 이미 있는 hook 설정에는 빠진 hook만 합침"
 R="$WORK/has-settings"; mkdir -p "$R/.claude" "$R/.codex"
 printf '%s' '{"permissions":{"deny":["Read(.env)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine.sh"}]}],"PostToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"[ -z \"${HERDR_ROLE:-}\" ] || exec \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/check-edit.sh"}]}]}}' >"$R/.claude/settings.json"

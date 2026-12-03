@@ -27,6 +27,7 @@ copy_if_absent() { # 원본 대상
 
 sync_managed() {
   local s
+  check_agents_markers
   mkdir -p "$TARGET/.agents/skills" "$TARGET/.agents/bin" "$TARGET/.agents/hooks" "$TARGET/.agents/config" "$TARGET/.claude"
   for s in "${MANAGED_SKILLS[@]}"; do
     rsync -a --delete --exclude '__pycache__' "$HARNESS/core/skills/$s/" "$TARGET/.agents/skills/$s/"
@@ -42,7 +43,7 @@ sync_managed() {
   [[ "$TARGET/CLAUDE.md" -ef "$TARGET/AGENTS.md" ]] || grep -qsF '@AGENTS.md' "$TARGET/CLAUDE.md" ||
     say "확인 필요: CLAUDE.md가 AGENTS.md를 불러오지 않는다. Claude 워커가 하네스 규칙을 못 읽으니 CLAUDE.md에 '@AGENTS.md' 한 줄을 넣는다"
   merge_env
-  git -C "$HARNESS" rev-parse --short HEAD 2>/dev/null >"$TARGET/.agents/harness.version" || echo uncommitted >"$TARGET/.agents/harness.version"
+  harness_version >"$TARGET/.agents/harness.version"
   say "동기화: 스킬 ${#MANAGED_SKILLS[@]}개, 실행기, hook, AGENTS.md 표시 블록"
 }
 
@@ -61,9 +62,13 @@ merge_env() { # 템플릿에 새로 생긴 설정 칸을 바로 위 설명과 �
   [[ -f "$env" ]] || return 0
   added="$(awk -F= '
     NR == FNR { if ($0 ~ /^[A-Z_]+=/) have[$1] = 1; next }
-    /^#/ { note = note $0 "\n"; next }
-    /^[A-Z_]+=/ && !($1 in have) { block = block "\n" note $0 "\n"; keys = keys " " $1 }
-    { note = "" }
+    /^#/ { if (afterkey) { note = ""; afterkey = 0 } note = note $0 "\n"; next }
+    /^[A-Z_]+=/ {
+      # 한 설명 묶음 아래 연달아 있는 칸은 그 묶음의 설명을 함께 쓴다(같은 묶음에서 여럿 붙이면 설명은 한 번만)
+      if (!($1 in have)) { block = block (note != "" && note == shown ? "" : "\n" note) $0 "\n"; shown = note; keys = keys " " $1 }
+      afterkey = 1; next
+    }
+    { note = ""; afterkey = 0 }
     END { if (keys != "") printf "%s\t%s", substr(keys, 2), block }
   ' "$env" "$template")"
   local key old=()
@@ -74,12 +79,26 @@ merge_env() { # 템플릿에 새로 생긴 설정 칸을 바로 위 설명과 �
   say "harness.env에 새 설정 추가: ${added%%$'\t'*} (기본값이다. 프로젝트에 맞게 고친다)"
 }
 
+harness_version() { # 하네스 원본의 커밋. 원본에 커밋 안 된 변경이 있으면 +dirty(고치던 원본으로 sync한 프로젝트를 가린다)
+  local v
+  v="$(git -C "$HARNESS" rev-parse --short HEAD 2>/dev/null)" || { echo uncommitted; return; }
+  [[ -z "$(git -C "$HARNESS" status --porcelain -- core templates bin 2>/dev/null)" ]] || v="$v+dirty"
+  echo "$v"
+}
+
+check_agents_markers() { # 두 표시가 한 번씩, begin이 end보다 앞에 있어야 한다. 아니면 표시 밖 글을 지울 수 있어 아무것도 바꾸기 전에 멈춘다
+  local why
+  why="$(awk -v begin="$BEGIN" -v end="$END" '
+    $0 == begin { nb++; if (!b) b = NR } $0 == end { ne++; if (!e) e = NR }
+    END { if (nb == 0 || ne == 0) print "표시가 없다"; else if (nb > 1 || ne > 1) print "표시가 두 번 이상 나온다"; else if (b > e) print "end 표시가 begin 표시보다 앞에 있다" }
+  ' "$TARGET/AGENTS.md")"
+  [[ -z "$why" ]] && return 0
+  say "오류: AGENTS.md의 '$BEGIN'·'$END' ${why}. 원하는 위치에 두 줄을 한 번씩, begin을 먼저 두고 다시 실행한다." >&2
+  exit 1
+}
+
 update_agents_block() {
   local file="$TARGET/AGENTS.md" tmp
-  grep -qF "$BEGIN" "$file" && grep -qF "$END" "$file" || {
-    say "오류: AGENTS.md에 '$BEGIN'·'$END' 표시가 없다. 원하는 위치에 두 줄을 넣고 다시 실행한다." >&2
-    exit 1
-  }
   tmp="$(mktemp)"
   awk -v begin="$BEGIN" -v end="$END" -v core="$HARNESS/core/AGENTS.core.md" '
     $0 == begin { print; while ((getline line < core) > 0) print line; skip = 1; next }
