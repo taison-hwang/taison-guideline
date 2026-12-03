@@ -31,10 +31,33 @@ def die(msg, code=1):
 
 def read(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", newline="") as f:
             return f.read()
     except FileNotFoundError:
         return None
+    except UnicodeDecodeError:
+        die(f"UTF-8 글이 아니라 읽지 못했다: {path}")
+    except IsADirectoryError:
+        die(f"파일이 아니라 폴더다: {path}")
+
+
+def write(root, path, text):
+    if linked(root, path):
+        die(f"링크를 거치는 경로에는 쓰지 않는다: {path}")
+    dest = os.path.join(root, path)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def linked(root, path):
+    """경로나 그 위 폴더 가운데 링크가 있으면 참. 링크를 따라 쓰면 다른 파일(AGENTS.md)이나 프로젝트 밖을 덮어쓴다"""
+    cur = root
+    for part in path.split("/"):
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return True
+    return False
 
 
 def sha(text):
@@ -96,7 +119,8 @@ def prompt(root, harness, sources, subs):
 {template}
 """]
     for path in sources:
-        parts.append(f"## 원문: {path}\n\n````\n{read(os.path.join(root, path))}\n````\n")
+        note = " (링크라 바꾸지 않는다. files에 넣지 않는다)" if linked(root, path) else ""
+        parts.append(f"## 원문: {path}{note}\n\n````\n{read(os.path.join(root, path))}\n````\n")
     for path in [f".agents/project/{n}" for n in ROLE_FILES] + ["intent.md"]:
         text = read(os.path.join(root, path))
         if text is not None:
@@ -148,6 +172,9 @@ def check_files(root, files, sources):
     bad = [p for p in files if not allowed(p, sources)]
     if bad:
         die(f"쓸 수 없는 경로를 바꾸려 했다: {', '.join(bad)}")
+    bad = [p for p in files if linked(root, p)]
+    if bad:
+        die(f"링크를 거치는 경로는 바꾸지 않는다: {', '.join(bad)}")
     for path, text in files.items():
         cur = read(os.path.join(root, path))
         if path.startswith("docs/design/") and cur is not None:
@@ -160,6 +187,8 @@ def check_files(root, files, sources):
 
 def propose(root, harness):
     out = os.path.join(root, PROPOSAL)
+    if linked(root, PROPOSAL):
+        die(f"초안 폴더 자리에 링크가 있다: {PROPOSAL}")
     if os.path.exists(out):
         die(f"앞 초안이 남아 있다: {PROPOSAL}. 반영(--adopt-apply)하거나 지운 뒤 다시 한다")
     sources = [p for p in ROOT_SOURCES if (read(os.path.join(root, p)) or "").strip()]
@@ -170,16 +199,10 @@ def propose(root, harness):
         print("옮길 것이 없다. 초안을 만들지 않았다.")
         print(obj["report"])
         return
-    os.makedirs(out)
-    with open(os.path.join(out, "base.tsv"), "w", encoding="utf-8") as f:
-        for path, text in sorted(files.items()):
-            dest = os.path.join(out, "files", path)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest, "w", encoding="utf-8") as g:
-                g.write(text)
-            f.write(f"{path}\t{sha(read(os.path.join(root, path)))}\n")
-    with open(os.path.join(out, "README.md"), "w", encoding="utf-8") as f:
-        f.write(f"# 지침 정리 초안\n\n`harness sync --adopt`가 LLM으로 만든 초안이다. 원문은 아직 바뀌지 않았다.\n"
+    for path, text in sorted(files.items()):
+        write(root, f"{PROPOSAL}/files/{path}", text)
+    write(root, f"{PROPOSAL}/base.tsv", "".join(f"{p}\t{sha(read(os.path.join(root, p)))}\n" for p in sorted(files)))
+    write(root, f"{PROPOSAL}/README.md", f"# 지침 정리 초안\n\n`harness sync --adopt`가 LLM으로 만든 초안이다. 원문은 아직 바뀌지 않았다.\n"
                 f"`files/` 아래가 바꿀 파일의 새 내용이다. 원문과 비교해 보고, 충돌 표는 사용자가 정한다.\n"
                 f"고칠 것이 있으면 `files/`를 직접 고친다. 반영: `harness sync --adopt-apply <프로젝트>`. 버리기: 이 폴더를 지운다.\n\n"
                 f"바꿀 파일: {', '.join(sorted(files))}\n\n{obj['report'].strip()}\n")
@@ -189,10 +212,14 @@ def propose(root, harness):
 
 def apply(root):
     out = os.path.join(root, PROPOSAL)
+    if linked(root, PROPOSAL):
+        die(f"초안 폴더 자리에 링크가 있다: {PROPOSAL}")
     base = read(os.path.join(out, "base.tsv"))
     if base is None:
         die(f"초안이 없다: {PROPOSAL}. 먼저 harness sync --adopt")
     entries = [line.split("\t") for line in base.splitlines() if line]
+    if not entries or any(len(e) != 2 for e in entries):
+        die(f"{PROPOSAL}/base.tsv 형식이 틀렸다(줄마다 '경로<탭>값'). 초안 폴더를 지우고 --adopt를 다시 한다")
     files = {p: read(os.path.join(out, "files", p)) for p, _ in entries}
     changed = [p for p, h in entries if sha(read(os.path.join(root, p))) != h]
     if changed:
@@ -200,12 +227,9 @@ def apply(root):
     missing = [p for p, t in files.items() if t is None]
     if missing:
         die(f"초안 파일이 없다: {', '.join(missing)}")
-    check_files(root, files, ROOT_SOURCES)
+    check_files(root, files, [p for p, h in entries if p in ROOT_SOURCES and h != "absent"])
     for path, text in files.items():
-        dest = os.path.join(root, path)
-        os.makedirs(os.path.dirname(dest) or root, exist_ok=True)
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write(text)
+        write(root, path, text)
         print(f"반영: {path}")
     shutil.rmtree(out)
     print("완료: 초안 폴더를 지웠다. git diff로 확인하고 커밋한다")

@@ -305,6 +305,25 @@ out="$(adopt --adopt)"; rc=$?
 check "하네스 표시 블록을 바꾸는 초안은 거부" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '표시 블록' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
 echo 'not json' >"$WORK/adopt-answer.json"; out="$(adopt --adopt)"; rc=$?
 check "LLM 답이 JSON이 아니면 초안 없이 실패" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'JSON이 아니다' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
+cp "$AD/AGENTS.md" "$WORK/adopt-agents.before"; mv "$AD/CLAUDE.md" "$WORK/adopt-claude.real"; ln -s AGENTS.md "$AD/CLAUDE.md"
+ans '{"CLAUDE.md": "@AGENTS.md\n\nmoved\n"}'; out="$(adopt --adopt)"; rc=$?
+check "링크인 CLAUDE.md(→AGENTS.md)는 바꾸지 않아 AGENTS.md를 지키고, 프롬프트에 링크라고 알림" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '링크' && cmp -s '$AD/AGENTS.md' '$WORK/adopt-agents.before' && [ ! -e '$AD/docs/status/adopt-proposal' ] && grep -q '링크라 바꾸지 않는다' '$WORK/adopt-prompt.txt'"
+rm "$AD/CLAUDE.md"; mv "$WORK/adopt-claude.real" "$AD/CLAUDE.md"
+mkdir -p "$WORK/outside"; mv "$AD/.agents/project" "$WORK/outside/project"; ln -s "$WORK/outside/project" "$AD/.agents/project"
+ans '{".agents/project/worker.md": "x\n"}'; out="$(adopt --adopt)"; rc=$?
+check "링크를 거쳐 프로젝트 밖에 쓰는 초안은 거부" "[ $rc != 0 ] && [ ! -e '$WORK/outside/project/worker.md' ] && [ ! -e '$AD/docs/status/adopt-proposal' ]"
+rm "$AD/.agents/project"; mv "$WORK/outside/project" "$AD/.agents/project"
+mv "$AD/docs/status" "$WORK/outside/status"; ln -s "$WORK/outside/status" "$AD/docs/status"
+ans '{".agents/project/worker.md": "x\n"}'; out="$(adopt --adopt)"; rc=$?
+check "초안 폴더 자리가 링크면 쓰지 않음" "[ $rc != 0 ] && [ ! -e '$WORK/outside/status/adopt-proposal' ]"
+rm "$AD/docs/status"; mv "$WORK/outside/status" "$AD/docs/status"
+ans '{".agents/project/worker.md": "x\n"}'; adopt --adopt >/dev/null; echo 'broken-line' >"$AD/docs/status/adopt-proposal/base.tsv"
+out="$(adopt --adopt-apply)"; rc=$?
+check "깨진 base.tsv는 오류 메시지로 거부(traceback 없음)" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'base.tsv' && ! printf '%s' \"\$out\" | grep -q Traceback"
+rm -rf "$AD/docs/status/adopt-proposal"
+printf '\xff\xfe bad\n' >"$AD/GEMINI.md"; out="$(adopt --adopt)"; rc=$?
+check "UTF-8이 아닌 원문은 오류 메시지로 멈춤(traceback 없음)" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'UTF-8' && ! printf '%s' \"\$out\" | grep -q Traceback"
+rm -f "$AD/GEMINI.md"
 out="$(PATH="$(mask_path "$WORK/mask-llm" claude codex)" "$ROOT/bin/harness" sync --adopt "$AD" 2>&1)"; rc=$?
 check "LLM 명령이 없으면 알리고 실패" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'LLM 명령이 없다'"
 echo "== 뒤 작업 떼기(herdr-detach)"
