@@ -165,27 +165,7 @@ esac
 effort_blank=""; [[ -z "$effort" ]] && effort_blank=1 # 내장 Agent는 effort를 비우면 medium(사용자 결정 2026-11-27)
 effort="${effort:-high}"
 
-codex_used_pct() { # codex 최근 rollout의 rate_limits에서 아직 재설정되지 않은 창의 쓴 비율 중 큰 값(정수). 모르면 빈 값
-  local f
-  f="$(ls -t "${CODEX_HOME:-$HOME/.codex}"/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 1)"
-  [[ -n "$f" ]] || return 0
-  grep -o '"rate_limits":{.*' "$f" 2>/dev/null | tail -n 1 | python3 -c '
-import json, re, sys, time
-line = sys.stdin.read()
-try:
-    obj, _ = json.JSONDecoder().raw_decode(line[len("\"rate_limits\":"):])
-except ValueError:
-    sys.exit(0)
-now, used = time.time(), []
-for k in ("primary", "secondary"):
-    w = obj.get(k) or {}
-    if w.get("used_percent") is not None and (w.get("resets_at") or now + 1) > now:
-        used.append((w["used_percent"], w.get("resets_at")))
-if used:
-    pct, at = max(used)
-    print(int(pct), time.strftime("%m-%d %H:%M", time.localtime(at)) if at else "?")
-' 2>/dev/null
-}
+. "$(dirname "${BASH_SOURCE[0]}")/herdr-usage.sh"
 fallback_why="" fallback_unusable=""
 use_fallback() { # codex를 쓰지 못할 때 대체 도구로 바꾼다. 바꾸지 못하면 1과 fallback_why(보류 안내에 붙일 이유).
   # 대체 도구를 정했는데 쓸 수 없으면(지원 밖, 실행 파일 없음) fallback_unusable=1
