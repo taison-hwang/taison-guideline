@@ -33,8 +33,7 @@ if [[ "$HERDR_NOTIFY" == 1 ]]; then
   if command -v herdr >/dev/null && herdr notification show "$title" --body "$body" --sound request >/dev/null 2>&1; then sent+=(herdr); fi
   if command -v notify-send >/dev/null && notify-send -u critical -a herdr "$title" "$body" >/dev/null 2>&1; then sent+=(desktop); fi
   if [[ -n "$HERDR_NOTIFY_CMD" ]]; then
-    limit=(); command -v timeout >/dev/null && limit=(timeout 20)
-    HERDR_NOTIFY_TITLE="$title" HERDR_NOTIFY_BODY="$body" "${limit[@]}" bash -c "$HERDR_NOTIFY_CMD" >/dev/null 2>&1 && sent+=(cmd)
+    HERDR_NOTIFY_TITLE="$title" HERDR_NOTIFY_BODY="$body" "$BIN/herdr-timeout" 20 bash -c "$HERDR_NOTIFY_CMD" >/dev/null 2>&1 && sent+=(cmd)
   fi
 fi
 printf '%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "${sent[*]:-없음}" "$title" "${body//$'\n'/ }" >>"$dir/notify.log" 2>/dev/null

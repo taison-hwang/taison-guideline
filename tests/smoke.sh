@@ -281,6 +281,22 @@ res="$(echo '{"source":"compact"}' | "$P/.agents/hooks/session-start.sh" | jq -r
 check "상태 파일 없을 때 안내" "printf '%s' \"\$res\" | grep -q '상태 파일 없음'"
 unset HERDR_ROLE HERDR_PROJECT
 
+echo "== timeout 명령이 없는 기계의 시간 제한(herdr-timeout)"
+nott="$(mask_path "$WORK/mask-tt" timeout gtimeout herdr notify-send)"
+TT="$P/.agents/bin/herdr-timeout"
+t0=$(date +%s); PATH="$nott" "$TT" 1 /bin/sh -c 'sleep 5 & sleep 6; exit 0' >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
+check "herdr-timeout: 제한을 넘으면 묶음째 끊고 끝 코드 124" "[ $rc -eq 124 ] && [ $el -lt 4 ] && ! pgrep -f 'sleep [56]$' >/dev/null"
+PATH="$nott" "$TT" 5 /bin/sh -c 'exit 3'; rc=$?
+check "herdr-timeout: 제한 안에 끝나면 명령의 끝 코드" "[ $rc -eq 3 ]"
+set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD="sleep 4; true"/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=1/' "$P/.agents/harness.env"
+echo x >"$WORK/tt.txt"; t0=$(date +%s); (cd "$P" && PATH="$nott" .agents/bin/herdr-check --files "$WORK/tt.txt" >/dev/null 2>&1); rc=$?; el=$(($(date +%s) - t0))
+check "timeout 명령이 없어도 HERDR_CHECK_TIMEOUT이 빠른 파일 검사에 걸려 실패" "[ $rc -eq 1 ] && [ $el -lt 4 ]"
+set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$P/.agents/harness.env"
+set_env "s|^HERDR_NOTIFY_CMD=.*|HERDR_NOTIFY_CMD='printf \"%s\\\\n\" \"\$HERDR_NOTIFY_TITLE\" >>$WORK/push.log'|" "$P/.agents/harness.env"
+out="$(PATH="$nott" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_PROJECT=demo /bin/bash "$P/.agents/bin/herdr-notify" 승인 본문 2>&1)"; rc=$?
+check "timeout 명령이 없는 bash 3.2에서도 HERDR_NOTIFY_CMD 알림이 나가고 끝 코드 0" "[ $rc -eq 0 ] && grep -q '승인' '$WORK/push.log' && grep -q 'cmd' '$D/notify.log'"
+set_env 's/^HERDR_NOTIFY_CMD=.*/HERDR_NOTIFY_CMD=/' "$P/.agents/harness.env"
+
 echo "== 보고와 보고 누락 방지"
 mkdir -p "$WORK/stub2"
 cat >"$WORK/stub2/hc" <<EOF
