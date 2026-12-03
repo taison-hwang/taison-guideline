@@ -82,7 +82,11 @@ def sub_instructions(root):
 
 
 def frontmatter(path):
-    text = read(path) or ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return "(읽지 못함)"
     m = re.match(r"---\n(.*?)\n---", text, re.S)
     meta = dict(re.findall(r"^(name|description):\s*(.*)$", m.group(1), re.M)) if m else {}
     return meta.get("description", "").strip()
@@ -102,16 +106,19 @@ def assets(root):
         for name in sorted(os.listdir(agents)):
             if name.endswith(".md") and name != "herdr-verifier.md":
                 lines.append(f"- 에이전트 `.claude/agents/{name}`: {frontmatter(os.path.join(agents, name))}")
-    for cfg in (".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json"):
+    # settings.local.json은 개인 설정이라 비밀값이 든 명령이 있을 수 있어 LLM에 넘기지 않는다
+    for cfg in (".claude/settings.json", ".codex/hooks.json"):
         try:
-            hooks = json.loads(read(os.path.join(root, cfg)) or "{}").get("hooks", {})
-        except (ValueError, AttributeError):
+            with open(os.path.join(root, cfg), encoding="utf-8") as f:
+                hooks = json.load(f).get("hooks", {})
+        except (OSError, ValueError, AttributeError):
             continue
         for event, groups in hooks.items() if isinstance(hooks, dict) else []:
             for g in groups if isinstance(groups, list) else []:
-                for h in (g.get("hooks") or []) if isinstance(g, dict) else []:
-                    cmd = h.get("command", "") if isinstance(h, dict) else ""
-                    if cmd and ".agents/hooks/" not in cmd:
+                hs = g.get("hooks") if isinstance(g, dict) else None
+                for h in hs if isinstance(hs, list) else []:
+                    cmd = h.get("command") if isinstance(h, dict) else None
+                    if isinstance(cmd, str) and cmd and ".agents/hooks/" not in cmd:
                         lines.append(f"- hook `{cfg}` {event}: `{cmd}`")
     return lines
 

@@ -343,7 +343,16 @@ check "같은 이름의 프로젝트 스킬 폴더는 덮어쓰지 않고 알림
 rmdir "$AA/.claude/skills/writing-project-docs"; "$ROOT/bin/harness" sync "$AA" >/dev/null 2>&1
 ans '{}'; out="$(ADOPT_PROMPT="$WORK/adopt-prompt2.txt" ADOPT_ANSWER="$WORK/adopt-answer.json" HARNESS_ADOPT_CMD="$LLM" "$ROOT/bin/harness" sync --adopt "$AA" 2>&1)"
 check "--adopt 프롬프트에 .claude의 스킬·에이전트·hook 등록과 겹침 표 요구" "grep -q 'dev-flow' '$WORK/adopt-prompt2.txt' && grep -q '서브에이전트에 맡기는 오케스트레이션' '$WORK/adopt-prompt2.txt' && grep -q 'implementer' '$WORK/adopt-prompt2.txt' && grep -q 'ctx-guard.py' '$WORK/adopt-prompt2.txt' && grep -q '겹치는 자산' '$WORK/adopt-prompt2.txt'"
-check "하네스가 놓은 스킬 링크·hook은 겹침 후보로 넘기지 않음" "! grep -q 'running-herdr-autopilot (프로젝트 스킬)' '$WORK/adopt-prompt2.txt' && ! grep -q 'agents/hooks/context-signal.sh' '$WORK/adopt-prompt2.txt'"
+check "하네스가 놓은 스킬 링크·hook은 겹침 후보로 넘기지 않음" "! grep -q '.claude/skills/running-herdr-autopilot' '$WORK/adopt-prompt2.txt' && ! grep -q 'agents/hooks/context-signal.sh' '$WORK/adopt-prompt2.txt'"
+printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"curl -H token-SECRET-LOCAL"}]}]}}\n' >"$AA/.claude/settings.local.json"
+printf '{"hooks":{"Stop":[{"hooks":5},{"hooks":[{"command":5}]},"x"],"Bad":7}}\n' >"$AA/.codex/hooks.json.bad"; cp "$AA/.codex/hooks.json" "$WORK/codex-hooks.keep"; cp "$AA/.codex/hooks.json.bad" "$AA/.codex/hooks.json"
+mkdir -p "$AA/.claude/skills/odd"; printf '\xff\xfe\n' >"$AA/.claude/skills/odd/SKILL.md"; mkdir -p "$AA/.claude/agents/dir.md"
+ans '{}'; out="$(ADOPT_PROMPT="$WORK/adopt-prompt3.txt" ADOPT_ANSWER="$WORK/adopt-answer.json" HARNESS_ADOPT_CMD="$LLM" python3 -I "$ROOT/bin/harness-adopt" propose "$AA" "$ROOT" 2>&1)"; rc=$?
+check "모양이 이상한 hook 설정·읽지 못하는 스킬·폴더인 에이전트가 있어도 adopt는 멈추지 않음" "[ $rc = 0 ] && ! printf '%s' \"\$out\" | grep -q Traceback && grep -q 'skills/odd' '$WORK/adopt-prompt3.txt'"
+check "개인 설정(settings.local.json)의 hook 명령은 LLM에 넘기지 않음" "! grep -q 'SECRET-LOCAL' '$WORK/adopt-prompt3.txt'"
+cp "$WORK/codex-hooks.keep" "$AA/.codex/hooks.json"; rm -f "$AA/.codex/hooks.json.bad" "$AA/.claude/settings.local.json"; rm -rf "$AA/.claude/skills/odd" "$AA/.claude/agents/dir.md"
+ln -s ../../.agents/skills/old-skill "$AA/.claude/skills/old-skill"; "$ROOT/bin/harness" sync "$AA" >/dev/null 2>&1
+check "하네스가 더 두지 않는 스킬의 깨진 링크는 sync가 치움" "[ ! -L '$AA/.claude/skills/old-skill' ] && [ -L '$AA/.claude/skills/running-herdr-autopilot' ]"
 echo "== 뒤 작업 떼기(herdr-detach)"
 # 명령 실행 도구(Codex)가 명령이 끝나자마자 그 프로세스 그룹을 죽이는 상황을 흉내 낸다. 떼어 띄운 뒤 작업은 살아남아야 한다
 detach_survives() { # 띄우는 셸 명령 → 그룹을 죽인 뒤 그 명령이 pid 파일에 적은 프로세스가 살아 있으면 0

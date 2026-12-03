@@ -59,6 +59,9 @@ link_skills() { # Claude Code는 .claude/skills만 스킬로 찾는다. 프로�
     [[ -e "$dir" ]] || ln -s ../.agents/skills "$dir"
     return 0
   fi
+  for s in "$dir"/*; do # 하네스가 더 두지 않는 스킬의 링크
+    [[ -L "$s" && ! -e "$s" && "$(readlink "$s")" == ../../.agents/skills/* ]] && rm -f "$s"
+  done
   for s in "${MANAGED_SKILLS[@]}"; do
     if [[ -L "$dir/$s" ]]; then continue
     elif [[ -e "$dir/$s" ]]; then kept+=("$s")
