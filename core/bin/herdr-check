@@ -25,6 +25,12 @@ HERDR_HEAVY_SLOTS=1 HERDR_HEAVY_MIN_MEM_GB=0 HERDR_HEAVY_MAX_LOAD=0 HERDR_HEAVY_
 [[ -f "$SELF_ROOT/.agents/harness.env" ]] && . "$SELF_ROOT/.agents/harness.env"
 export HERDR_HEAVY_SLOTS HERDR_HEAVY_MIN_MEM_GB HERDR_HEAVY_MAX_LOAD HERDR_HEAVY_MEM_MAX
 configured() { [[ -n "$HERDR_CHECK_CMD" || -n "$HERDR_CHECK_HEAVY_CMD" ]]; }
+same_repo() { # 하네스가 따로 깔린 다른 프로젝트 저장소에서는 이 프로젝트의 검사 명령을 돌리지 않는다
+  local own common; own="$(git -C "$SELF_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  common="$(git rev-parse --path-format=absolute --git-common-dir)"
+  [[ "$own" == "$common" || ! -f "$(dirname "$common")/.agents/harness.env" ]] && return 0
+  echo "지금 저장소($(dirname "$common"))는 자기 하네스가 있는 다른 프로젝트다. 이 프로젝트($SELF_ROOT)의 검사 명령을 돌리지 않는다. 그 저장소의 .agents/bin/herdr-check를 쓴다" >&2; exit 2
+}
 
 project="${HERDR_PROJECT:-$(basename "$SELF_ROOT")}"
 role="${HERDR_ROLE:-solo}"
@@ -63,6 +69,7 @@ partial() { # 종류(LIGHT|AFFECTED) 명령틀 기준. 바뀐 파일만 검사�
   local kind="$1" tmpl="$2" base="$3" top key mb st files=() f cmd started rc=0 name
   name=$([[ $kind == LIGHT ]] && echo 경량 || echo 영향)
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "git 작업 트리 안에서 실행한다" >&2; exit 1; }
+  same_repo
   cd "$top" || exit 1
   key="$(tree_key)"
   [[ "$key" != *+dirty ]] || { echo "커밋 안 된 변경이 있다. 커밋한 뒤 돌린다" >&2; exit 1; }
@@ -183,6 +190,7 @@ esac
 
 configured || { echo "검사 명령이 없다. .agents/harness.env에 HERDR_CHECK_CMD(와 HERDR_CHECK_HEAVY_CMD)를 둔다" >&2; exit 3; }
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "git 작업 트리 안에서 실행한다" >&2; exit 1; }
+same_repo
 cd "$top" || exit 1
 key="$(tree_key)"
 mkdir -p "$dir"

@@ -180,6 +180,50 @@ check "CLAUDE.md가 AGENTS.md를 불러오면 알리지 않고, sync해도 규�
 B="$WORK/half-marker"; mkdir -p "$B"; printf '<!-- harness:begin -->\n' >"$B/AGENTS.md"
 check "AGENTS.md에 표시가 한 줄만 있으면 스킬을 복사하기 전에 init 중단" "! '$ROOT/bin/harness' init '$B' >/dev/null 2>&1 && [ ! -e '$B/.agents/skills' ]"
 
+echo "== 뒤 작업 떼기(herdr-detach)"
+# 명령 실행 도구(Codex)가 명령이 끝나자마자 그 프로세스 그룹을 죽이는 상황을 흉내 낸다. 떼어 띄운 뒤 작업은 살아남아야 한다
+detach_survives() { # 띄우는 셸 명령 → 그룹을 죽인 뒤 그 명령이 pid 파일에 적은 프로세스가 살아 있으면 0
+  python3 -I - "$1" "$WORK/detach.pid" <<'PY'
+import os, signal, subprocess, sys, time
+p = subprocess.Popen(["bash", "-c", sys.argv[1]], start_new_session=True)
+p.wait()
+try:
+    os.killpg(p.pid, signal.SIGKILL)
+except ProcessLookupError:
+    pass
+time.sleep(0.3)
+pid = int(open(sys.argv[2]).read().split()[0])
+try:
+    os.kill(pid, 0)
+except ProcessLookupError:
+    sys.exit(1)
+os.kill(pid, signal.SIGKILL)
+PY
+}
+DT="$P/.agents/bin/herdr-detach"
+check "herdr-detach: 그룹을 바로 죽여도 뒤 작업이 살아남음(5회)" "n=0; for i in 1 2 3 4 5; do detach_survives \"'$DT' '$WORK/detach.log' sleep 30 >'$WORK/detach.pid'\" && n=\$((n + 1)); done; [ \$n = 5 ]"
+"$DT" --append "$WORK/detach2.log" sh -c 'echo out; echo err >&2; cat' >/dev/null; sleep 0.5
+check "herdr-detach: 출력·오류를 출력 파일에 덧붙이고 입력은 비움, 인자가 모자라면 끝 코드 2" "grep -qx out '$WORK/detach2.log' && grep -qx err '$WORK/detach2.log' && { '$DT' x >/dev/null 2>&1; [ \$? = 2 ]; }"
+check "뒤 작업은 모두 herdr-detach로 뗀다(setsid가 없는 macOS에서 nohup만으로 띄우지 않음)" "! grep -n 'setsid nohup\\|detach=(nohup)' '$ROOT'/core/bin/herdr-report '$ROOT'/core/bin/herdr-verify '$ROOT'/core/bin/herdr-watch"
+
+echo "== 다른 저장소에서는 이 프로젝트의 관문을 돌리지 않음"
+# 다른 프로젝트 저장소에서 일한 세션이 [병합완료]를 보내 자기 프로젝트의 검사 명령이 그 트리에서 돌았다(sm-analysis 2026-12-01 S-02)
+OWN="$WORK/own"; git init -q -b main "$OWN"; "$ROOT/bin/harness" init "$OWN" >/dev/null 2>&1
+set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="touch ..\/ran-check"/' "$OWN/.agents/harness.env"
+git -C "$OWN" add -A; git -C "$OWN" -c user.email=t@t -c user.name=t commit -q -m init
+FR="$WORK/foreign"; git init -q -b main "$FR"; "$ROOT/bin/harness" init "$FR" >/dev/null 2>&1
+set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="touch ..\/ran-foreign"/' "$FR/.agents/harness.env"
+git -C "$FR" add -A; git -C "$FR" -c user.email=t@t -c user.name=t commit -q -m init
+out="$(cd "$FR" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$OWN/.agents/bin/herdr-report" "[병합완료] X-01 $(git -C "$FR" rev-parse --short HEAD) x" 2>&1)"; rc=$?
+check "하네스가 따로 있는 다른 저장소의 [병합완료]는 이 프로젝트의 검사를 돌리지 않고 거절(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '자기 하네스가 있는 다른 프로젝트다' && [ ! -e '$WORK/ran-check' ]"
+out="$(cd "$FR" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$OWN/.agents/bin/herdr-check" 2>&1)"; rc=$?
+check "herdr-check도 다른 저장소에서는 검사하지 않고 거절(끝 코드 2)" "[ $rc = 2 ] && [ ! -e '$WORK/ran-check' ]"
+git -C "$OWN" worktree add -q "$OWN/docs/.worktrees/w" -b w
+(cd "$OWN/docs/.worktrees/w" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$OWN/.agents/bin/herdr-check" >/dev/null 2>&1)
+check "같은 저장소의 worktree에서는 그대로 검사" "[ -e '$OWN/docs/.worktrees/ran-check' ]"
+(cd "$FR" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$FR/.agents/bin/herdr-check" >/dev/null 2>&1)
+check "그 저장소의 herdr-check로는 그 저장소의 검사 명령을 돌림" "[ -e '$WORK/ran-foreign' ] && [ ! -e '$WORK/ran-check' ]"
+
 echo "== 하네스 고장 보고함(herdr-harness-report)"
 HR="$P/.agents/bin/herdr-harness-report"; HI="$WORK/hr-inbox"
 f1="$(printf 'Traceback x' | HERDR_HARNESS_INBOX="$HI" HERDR_PROJECT=demo HERDR_ROLE=worker-1 "$HR" role-guard 'KeyError: x')"; r1=$?

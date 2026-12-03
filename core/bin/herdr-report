@@ -135,10 +135,7 @@ state_label() { # 검사 기록 → 보고에 붙일 표시
 }
 
 after_merge() { # 병합한 SHA. 기본 브랜치의 전체 검사를 뒤에서 돌린다
-  local detach=(nohup)
-  command -v setsid >/dev/null && detach=(setsid nohup)
-  HERDR_BG_AFTER_MERGE=1 "${detach[@]}" "$BIN/herdr-report" --bg-run "$1" "$message" \
-    >"$dir/.$HERDR_ROLE.merged-${1:0:12}.out" 2>&1 </dev/null &
+  HERDR_BG_AFTER_MERGE=1 "$BIN/herdr-detach" "$dir/.$HERDR_ROLE.merged-${1:0:12}.out" "$BIN/herdr-report" --bg-run "$1" "$message" >/dev/null
 }
 
 verify_of() { # 작업 ID → 이 역할이 받은 마지막 [배정]이 독립 검증을 요구하면 "필요"
@@ -435,7 +432,7 @@ if [[ $mode == run ]]; then
 fi
 
 start_bg() { # SHA [영향 검사 기준] [verify]. 그 SHA를 뒤에서 검사(와 독립 검증)하고 결과대로 보낸다. 기준이 없으면 전체 검사
-  local sha="$1" task ahead detach what=검사 est mark
+  local sha="$1" task ahead what=검사 est mark
   task="$(task_of "$message")"
   mark="$(run_mark "$task" "$sha")"
   claim_run "$mark" || { running_note "$mark" "$task" "$sha"; exit; } # 같은 보고가 이미 뒤에서 돈다
@@ -444,9 +441,8 @@ start_bg() { # SHA [영향 검사 기준] [verify]. 그 SHA를 뒤에서 검사(
   printf '%s\n' "$what" >"$mark/what"
   ahead="$("$BIN/herdr-queue" ahead 2>/dev/null || echo 0)"
   send "[진행] $task 커밋 ${sha:0:12} ${what} 중(뒤에서) $est · 대기열 ${ahead}건" || { rm -rf "$mark"; exit 1; }
-  detach=(nohup); command -v setsid >/dev/null && detach=(setsid nohup) # 턴이 끝나도 검사가 살아 있게 한다
-  HERDR_BG_BASE="${2:-}" HERDR_BG_VERIFY="${3:-}" "${detach[@]}" "$BIN/herdr-report" --bg-run "$sha" "$message" >>"$dir/.$HERDR_ROLE.bg-$(task_key "$task")-${sha:0:12}.out" 2>&1 </dev/null &
-  echo $! >"$mark/spawn"
+  HERDR_BG_BASE="${2:-}" HERDR_BG_VERIFY="${3:-}" "$BIN/herdr-detach" --append "$dir/.$HERDR_ROLE.bg-$(task_key "$task")-${sha:0:12}.out" \
+    "$BIN/herdr-report" --bg-run "$sha" "$message" >"$mark/spawn" || { rm -rf "$mark"; exit 1; }
   echo "${what}를 뒤에서 돌린다(${sha:0:12}). 모두 PASS면 ${message%%\]*}]가 자동으로 가고, 아니면 이 세션에 알림이 온다."
 }
 
@@ -455,6 +451,11 @@ gated=0
 if [[ $gated -eq 1 ]]; then
   git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "${message%%\]*}]는 작업한 git 저장소 안에서 보낸다." >&2; exit 1; }
   common="$(git rev-parse --path-format=absolute --git-common-dir)"
+  own="$(git -C "$BIN/../.." rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+  if [[ -n "$own" && "$own" != "$common" && -f "$(dirname "$common")/.agents/harness.env" ]]; then # 하네스가 따로 깔린 저장소는 그 검사 명령을 쓴다
+    echo "지금 저장소($(dirname "$common"))는 자기 하네스가 있는 다른 프로젝트다. 이 세션 프로젝트(${own%/.git})의 검사가 맞지 않아 ${message%%\]*}]를 보내지 않았다. 그 저장소의 .agents/bin/herdr-report로 다시 보낸다." >&2
+    exit 2
+  fi
   linked=0
   [[ "$(git rev-parse --path-format=absolute --git-dir)" != "$common" ]] && linked=1
   if [[ $linked -eq 0 && "$message" == "[완료]"* && -z "$(git status --porcelain)" ]]; then

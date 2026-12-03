@@ -89,9 +89,8 @@ if [[ $mode == bg && "$(HERDR_VERIFY_NOTIFY="" "$BIN/herdr-verify" --probe --sha
 fi
 if [[ $mode == bg ]]; then
   args=(--sha "$sha"); [[ -n "$focus" ]] && args+=(--focus "$focus"); [[ -n "$criteria" ]] && args+=(--criteria "$criteria")
-  detach=(nohup); command -v setsid >/dev/null && detach=(setsid nohup)
   out="$dir/.$HERDR_ROLE.verify-$safe-${sha:0:12}.out"
-  HERDR_VERIFY_NOTIFY=1 HERDR_VERIFY_DETACHED=1 "${detach[@]}" "$BIN/herdr-verify" "${args[@]}" "$task" >"$out" 2>&1 </dev/null &
+  HERDR_VERIFY_NOTIFY=1 HERDR_VERIFY_DETACHED=1 "$BIN/herdr-detach" "$out" "$BIN/herdr-verify" "${args[@]}" "$task" >/dev/null || exit 1
   echo "독립 검증을 뒤에서 돌린다(${sha:0:12}). 끝나면 이 세션에 [판정]이 온다. 출력: $out"
   exit 0
 fi
