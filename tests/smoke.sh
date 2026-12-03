@@ -1786,9 +1786,9 @@ set_env 's/^HERDR_ORCHESTRATOR_TOOL=.*/HERDR_ORCHESTRATOR_TOOL=codex/; s/^HERDR_
 check "harness.env에 적은 모델은 한도가 차도 그대로" "CODEX_HOME='$CX' '$S' --dry-run orchestrator 2>/dev/null | grep -q -- '-m gpt-6.2-astra .*effort=\"medium\"'"
 set_env 's/^HERDR_ORCHESTRATOR_TOOL=.*/HERDR_ORCHESTRATOR_TOOL=/; s/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=/' "$P/.agents/harness.env"
 P9="$WORK/p9"; mkdir -p "$P9"; git -C "$P9" init -q; "$ROOT/bin/harness" init "$P9" >/dev/null 2>&1
-check "모델을 비운 설치는 sync가 한도 대체 알림을 내지 않음" "! '$ROOT/bin/harness' sync '$P9' 2>&1 | grep -q 'HERDR_ORCHESTRATOR_MODEL을 적어 두어'"
+check "모델을 비운 설치는 sync가 한도 대체 알림을 내지 않음" "out=\$('$ROOT/bin/harness' sync '$P9' 2>&1) && ! printf '%s' \"\$out\" | grep -q 'HERDR_ORCHESTRATOR_MODEL을 적어 두어'"
 set_env 's/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=fable/' "$P9/.agents/harness.env"
-check "옛 설치처럼 모델을 적어 두면 sync가 한도 대체를 쓰지 않는다고 알림" "'$ROOT/bin/harness' sync '$P9' 2>&1 | grep -q 'HERDR_ORCHESTRATOR_MODEL을 적어 두어'"
+check "옛 설치처럼 모델을 적어 두면 sync가 한도 대체를 쓰지 않는다고 알림" "out=\$('$ROOT/bin/harness' sync '$P9' 2>&1) && printf '%s' \"\$out\" | grep -q 'HERDR_ORCHESTRATOR_MODEL을 적어 두어'"
 cx_used 30 "$later"
 check "herdr-verify도 같은 한도 읽기를 씀" "grep -q 'herdr-usage.sh' '$P/.agents/bin/herdr-verify' && ! grep -q '^codex_used_pct()' '$P/.agents/bin/herdr-verify'"
 echo "== Claude Orchestrator 기본 Fable/medium, 한도가 차면 Opus/high"
