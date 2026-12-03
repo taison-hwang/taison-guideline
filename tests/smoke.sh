@@ -55,7 +55,7 @@ C_REF="$P/.agents/skills/managing-session-context/SKILL.md"
 check "검증 세션 대신 워커가 서브에이전트에 맡김" "grep -q '검증 세션은 띄우지 않는다' '$O_REF' && grep -q '^## 독립 검증' '$W_REF' && ! grep -q '\[검증\]을 받았을 때' '$W_REF'"
 check "검증 서브에이전트는 설정한 도구·모델로(워커 Claude Code + 검증 claude만 내장 Agent, 그 밖에는 도구 내 서브에이전트로 대신하지 않음)" "grep -q 'HERDR_VERIFIER_' '$W_REF' && grep -q '이 조합을 뺀 경우에는 도구 안의 서브에이전트 기능(Claude의 Agent 등)으로 대신하지 않는다' '$P/.agents/skills/running-herdr-autopilot/SKILL.md' && grep -q '내장 Agent 조합(워커가 Claude Code이고 검증 도구가 claude' '$W_REF' && grep -q 'subagent_type \"herdr-verifier\"' '$W_REF'"
 check "오탐은 근거를 넘겨 다시 판정받음" "grep -qF 'herdr-verify --bg --focus' '$W_REF'"
-check "rebase로 패치가 바뀌면 병합 중단" "grep -q '첫 값이 다르면(충돌 해결, 코드 수정, 바로 옆 줄이 바뀐 경우) 병합하지 않는다' '$W_REF'"
+check "rebase로 패치가 바뀌면 병합 중단" "grep -q '패치가 바뀐 것이므로(충돌 해결, 코드 수정, 바로 옆 줄이 바뀐 경우) 병합하지 않는다' '$W_REF'"
 check "PASS 없이 병합 금지" "grep -qF '판정 \`PASS\` 없이 독립 검증 작업의 \`[병합]\`을 보내지 않는다' '$O_REF'"
 check "판정을 직접 뒤집지 않음" "grep -q '판정을 직접 뒤집지 않는다' '$O_REF'"
 check "첫 묶음은 첫 [완료] 수용까지만 먼저" "grep -qF '첫 \`[완료]\`를 수용 기준과 대조해 받아들인 뒤 나머지 일반 코드 묶음을 배정한다' '$O_REF'"
@@ -1081,7 +1081,7 @@ echo LATE >"$V/verdict.next"; echo q6 >q6.txt; vcommit q6
 check "독립 검증: 실행 상한(4초)을 넘기는 검증은 PASS를 쓰기 전에 끊거나 채택하지 않아 ERROR, --status NONE(완료 관문이 열리지 않음)" "[ $rc -eq 6 ] && grep -q '실행 시간 제한 HERDR_VERIFY_TIMEOUT=4초를 넘었다' \"\$(vrec V-18)\" && [ \"\$('$VF' --status V-18)\" = NONE ]"
 # 감시 루프가 늦어도(멈춤) 끝난 때 다시 재어 상한 뒤의 PASS를 채택하지 않는다
 echo LATE >"$V/verdict.next"; echo q10 >q10.txt; vcommit q10
-"$VF" --criteria "$V/crit.txt" V-34 >/dev/null 2>&1 & vp=$!; sleep 1
+"$VF" V-34 >/dev/null 2>&1 & vp=$!; sleep 1
 wd="$(pgrep -P $vp -f 'herdr-verify' | head -n 1)"; [ -n "$wd" ] && kill -STOP "$wd"; sleep 6; [ -n "$wd" ] && kill -CONT "$wd"; wait $vp; rc=$?
 check "독립 검증: 감시 루프가 늦어 끊지 못해도 끝난 때 실행 시간을 다시 재어 상한 뒤 PASS를 채택하지 않음" "[ -n '$wd' ] && [ $rc -eq 6 ] && grep -q '판정(PASS)을 채택하지 않았다' \"\$(vrec V-34)\" && grep -q '실행 시간 제한 HERDR_VERIFY_TIMEOUT=4초를 넘었다' \"\$(vrec V-34)\" && [ \"\$('$VF' --status V-34)\" = NONE ]"
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=20/; s/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=3/' "$P/.agents/harness.env"
@@ -1090,7 +1090,7 @@ echo QUEUE >"$V/verdict.next"; echo q7 >q7.txt; vcommit q7; hold 5.5
 check "독립 검증: 대기 상한(3초)을 넘긴 뒤 끝난 PASS도 채택하지 않음" "[ $rc -eq 6 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=3초를 넘었다' \"\$(vrec V-19)\" && [ \"\$('$VF' --status V-19)\" = NONE ]"
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/; s/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=7200/' "$P/.agents/harness.env"
 echo PASS >"$V/verdict.next"; echo q8 >q8.txt; vcommit q8
-"$VF" --criteria "$V/crit.txt" V-32 >/dev/null 2>&1; rc=$?
+"$VF" V-32 >/dev/null 2>&1; rc=$?
 check "독립 검증: 상한 안에 끝난 PASS는 그대로(긴 감시 주기여도 기다리지 않고 끝남)" "[ $rc -eq 0 ] && [ \"\$('$VF' --status V-32 | cut -d' ' -f1)\" = PASS ]"
 # 자손 회수: herdr-verify에 이 시험만의 환경 표지를 붙여 띄우고, 끝난 바로 그때 표지를 가진 산 프로세스를 센다
 # (감시 루프의 sleep, 검증자가 띄운 대기열 명령). 다른 세션의 프로세스는 표지가 없어 세지 않는다
@@ -1116,7 +1116,7 @@ for c in left:
 print(rc, len(left), ' | '.join(left))
 PYR
 if [ -r /proc/self/task ]; then
-  echo PASS >"$V/verdict.next"; echo r1 >r1.txt; vcommit r1; r1="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-35)"
+  echo PASS >"$V/verdict.next"; echo r1 >r1.txt; vcommit r1; r1="$(python3 "$WORK/reap.py" 0 "$VF" V-35)"
   echo RUNLONG >"$V/verdict.next"; echo r2 >r2.txt; vcommit r2; r2="$(python3 "$WORK/reap.py" 2 "$VF" --criteria "$V/crit.txt" V-36)"
   echo SILENT >"$V/verdict.next"; echo r3 >r3.txt; vcommit r3; r3="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-37)"
   echo QLONG >"$V/verdict.next"; echo r4 >r4.txt; vcommit r4; r4="$(python3 "$WORK/reap.py" 2 "$VF" --criteria "$V/crit.txt" V-38)"
@@ -1129,11 +1129,11 @@ fi
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=2/; s/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=0.5/' "$P/.agents/harness.env"
 if [ -r /proc/self/task ]; then
   echo CLEANUP >"$V/verdict.next"; echo k1 >k1.txt; vcommit k1; t0=$(date +%s)
-  r7="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-40)"; el=$(($(date +%s) - t0))
+  r7="$(python3 "$WORK/reap.py" 0 "$VF" V-40)"; el=$(($(date +%s) - t0))
   check "독립 검증: 끝난 뒤 남은 자손을 거두는 데 상한보다 오래 걸려도 판정은 끝난 때 기준(PASS), 그 자손도 거둔 뒤 끝남: $r7" "[ '$r7' = '0 0 ' ] && [ $el -ge 3 ] && [ \"\$('$VF' --status V-40 | cut -d' ' -f1)\" = PASS ]"
 fi
 echo SHORT >"$V/verdict.next"; echo k2 >k2.txt; vcommit k2
-n0=$(wc -l <"$V/agent.log"); "$VF" --criteria "$V/crit.txt" V-41 >/dev/null 2>&1 & vp=$!
+n0=$(wc -l <"$V/agent.log"); "$VF" V-41 >/dev/null 2>&1 & vp=$!
 for _ in $(seq 100); do [ "$(wc -l <"$V/agent.log")" -gt "$n0" ] && break; sleep 0.05; done; kill -STOP $vp; sleep 3; kill -CONT $vp; wait $vp; rc=$?
 check "독립 검증: 실행기만 멈췄다 깨어나도 상한 안에 끝난 PASS는 그대로" "[ $rc -eq 0 ] && [ \"\$('$VF' --status V-41 | cut -d' ' -f1)\" = PASS ]"
 # timeout 명령이 없는 환경(macOS 기본 등)에서도 검증 세션의 프로세스 묶음을 거둔다
@@ -1145,12 +1145,12 @@ if [ -r /proc/self/task ]; then
   # 강제 종료(TERM을 무시해 40초 뒤 KILL)에서도 묶음째 거둔다
   echo STUBBORN >"$V/verdict.next"; echo k4 >k4.txt; vcommit k4
   set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=1/' "$P/.agents/harness.env"
-  r8="$(PATH="$V/bin:$WORK/stub2:$WORK/notimeout" python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-43)"
+  r8="$(PATH="$V/bin:$WORK/stub2:$WORK/notimeout" python3 "$WORK/reap.py" 0 "$VF" V-43)"
   check "독립 검증: timeout 없이 TERM을 무시하는 검증도 묶음째 KILL해 ERROR, 남은 자손 없음: $r8" "[ '$r8' = '6 0 ' ]"
   # 감시 루프가 대기 상한으로 끊었는데 대기열 프로세스가 끝 시각 없이 죽어도(HV-1 3회째 지적) 먼저 써 둔 PASS를 채택하지 않는다
   set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=12/; s/^HERDR_VERIFY_WAIT_MAX=.*/HERDR_VERIFY_WAIT_MAX=1/' "$P/.agents/harness.env"
   echo QKILL >"$V/verdict.next"; echo k5 >k5.txt; vcommit k5; hold 6
-  PATH="$V/bin:$WORK/stub2:$WORK/notimeout" "$VF" --criteria "$V/crit.txt" V-44 >/dev/null 2>&1; rc=$?; wait
+  PATH="$V/bin:$WORK/stub2:$WORK/notimeout" "$VF" V-44 >/dev/null 2>&1; rc=$?; wait
   if [ "$rc" -eq 6 ] && grep -q '대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=1초를 넘었다' "$(vrec V-44)" && [ "$("$VF" --status V-44)" = NONE ]; then
     ok
   else
@@ -1161,20 +1161,20 @@ fi
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=4/; s/^HERDR_VERIFY_POLL=.*/HERDR_VERIFY_POLL=7.7/' "$P/.agents/harness.env"
 # 기존 결함(기준판도 같음): PASS를 먼저 써 두고 상한을 넘겨 멈추면 그 PASS를 채택했다
 echo EARLY >"$V/verdict.next"; echo q9 >q9.txt; vcommit q9
-if [ -r /proc/self/task ]; then r9="$(python3 "$WORK/reap.py" 0 "$VF" --criteria "$V/crit.txt" V-33)"; else "$VF" --criteria "$V/crit.txt" V-33 >/dev/null 2>&1; r9="$? 0 "; fi
+if [ -r /proc/self/task ]; then r9="$(python3 "$WORK/reap.py" 0 "$VF" V-33)"; else "$VF" V-33 >/dev/null 2>&1; r9="$? 0 "; fi
 check "독립 검증: 먼저 써 둔 PASS도 상한을 넘겨 끝나면 채택하지 않음(기존 결함), 남은 자손 없음: $r9" "[ '$r9' = '6 0 ' ] && grep -q '판정(PASS)을 채택하지 않았다' \"\$(vrec V-33)\" && [ \"\$('$VF' --status V-33)\" = NONE ]"
 set_env 's/^HERDR_VERIFY_TIMEOUT=.*/HERDR_VERIFY_TIMEOUT=3600/; /^HERDR_VERIFY_POLL=/d' "$P/.agents/harness.env"; unset HERDR_HEAVY_DIR HERDR_HEAVY_POLL HERDR_HEAVY_FORCE_SLOTS
 # timeout 명령이 없는 기계(macOS 기본 bash 3.2 등)에서도 검증 도구를 띄워 판정을 낸다. 빈 TIMEOUT 배열을 펼치다
 # 'unbound variable'로 모든 검증이 ERROR가 되던 결함. 리눅스(bash 4.4 이상)에서는 이 결함이 드러나지 않는다
 notimeout="$(mask_path "$WORK/mask-timeout" timeout)"
 echo PASS >"$V/verdict.next"; echo nt1 >nt1.txt; vcommit nt1
-out="$(PATH="$notimeout" "$VF" --criteria "$V/crit.txt" V-45 2>&1)"; rc=$?
+out="$(PATH="$notimeout" "$VF" V-45 2>&1)"; rc=$?
 check "timeout이 없어도 codex 검증을 띄워 PASS" "[ $rc -eq 0 ] && ! on_path '$notimeout' timeout && on_path '$notimeout' git && ! printf '%s' \"\$out\" | grep -q 'unbound variable' && tail -n 1 '$V/agent.log' | grep -q '^exec ' && [ \"\$('$VF' --status V-45 | cut -d' ' -f1)\" = PASS ]"
 notimeout_codex="$(mask_path "$WORK/mask-timeout-codex" timeout codex)" # 대체 경로: codex도 없다(claude는 남는다)
 fbl="$(grep '^HERDR_VERIFIER_FALLBACK_TOOL=' "$P/.agents/harness.env")"
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/' "$P/.agents/harness.env"
 echo nt2 >nt2.txt; vcommit nt2
-out="$(PATH="$notimeout_codex" "$VF" --criteria "$V/crit.txt" V-47 2>&1)"; rc=$?
+out="$(PATH="$notimeout_codex" "$VF" V-47 2>&1)"; rc=$?
 set_env "s/^HERDR_VERIFIER_FALLBACK_TOOL=.*/$fbl/" "$P/.agents/harness.env"
 check "timeout이 없어도 codex 대신 claude(fable·medium)로 검증해 PASS" "[ $rc -eq 0 ] && ! printf '%s' \"\$out\" | grep -q 'unbound variable' && tail -n 1 '$V/agent.log' | grep -q -- '^-p .*--model fable --effort medium' && awk -F'\t' '\$4==\"V-47\" && \$8==\"PASS\" && \$10==\"claude\"' '$D/verdicts.tsv' | grep -q ."
 # timeout이 없어도 실행 상한을 넘긴 검증은 감시 루프가 묶음째 끊어 시간 초과(ERROR)로 남긴다
