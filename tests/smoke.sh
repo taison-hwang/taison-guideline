@@ -987,7 +987,7 @@ wait_for "\\[완료\\] V-44" "$WORK/hc.log"; sleep 3
 check "[H-07] 먼저 쥔 요청이 [진행]을 오래 보내도 같은 요청은 띄우지 않고 [완료]는 한 번" "printf '%s' \"\$out\" | grep -q '이미 뒤에서 돌고 있어' && [ \"\$(hcl 't9 \\[완료\\] V-44')\" = 1 ] && [ \"\$(agents)\" = $((n0 + 1)) ]"
 # 2) 같은 판정의 첫 [판정] 전송이 실패하면 기다리던 다른 실행이 대신 보낸다
 git -C "$VG" worktree add -q "$V/v45" -b v45 main; assign V-45 "$V/v45"; cd "$V/v45"
-echo m >m.txt; vcommit m; s45="$(git rev-parse --short=12 HEAD)"; gate ISSUES; touch "$V/checkfail"; : >"$WORK/hc.log"
+echo m45 >m45.txt; vcommit m45; s45="$(git rev-parse --short=12 HEAD)"; gate ISSUES; touch "$V/checkfail"; : >"$WORK/hc.log"
 "$R" --bg "[완료] V-45 x" >/dev/null 2>&1; wait_for "V-45 커밋 $s45 검사 FAIL, 작성 세션" "$WORK/hc.log"
 rm -f "$V/checkfail"; "$R" --bg "[완료] V-45 재시도" >/dev/null 2>&1; wait_n "[진행] V-45 커밋 $s45 검사·독립 검증 중(뒤에서)" 2
 for _ in $(seq 1 50); do grep -q "PASS $s45" "$D/.worker-13.check" 2>/dev/null && break; sleep 0.2; done
