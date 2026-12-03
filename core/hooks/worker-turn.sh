@@ -36,6 +36,10 @@ case "${1:-}" in
       [ -s "$tsv" ] || printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tgrade\tverify\n' >"$tsv"
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date +%Y-%m-%dT%H:%M:%S%z)" "$HERDR_ROLE" \
         "$(cat "$dir/.$HERDR_ROLE.session" 2>/dev/null)" "$tag" "$task" "$grade" "$verify" >>"$tsv"
+      if [[ "$tag" == 병합 ]]; then # approve 방식의 [병합완료] 관문이 승인 줄을 본다
+        mkdir -p "$dir/assign/$HERDR_ROLE"
+        printf '%s\n' "$full" >"$dir/assign/$HERDR_ROLE/$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_').merge.txt"
+      fi
       if [[ "$tag" == 배정 ]]; then
         mkdir -p "$dir/assign/$HERDR_ROLE"
         assignment="$dir/assign/$HERDR_ROLE/$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_').txt"
@@ -60,7 +64,7 @@ case "${1:-}" in
       date +%s >"$reported_file"
       exit 0
     fi
-    jq -nc --arg r '보고 없이 턴을 끝낼 수 없다. 화면에 쓴 글은 아무도 읽지 않는다. 작업을 끝냈으면 herdr-report "[완료] <작업 ID> <변경 파일, 커밋, 검증 결과, 위험>", 병합을 끝냈으면 "[병합완료] <작업 ID> <병합한 SHA>", 질문에 답하는 턴이면 "[답변] <내용>"을 보낸다. 끝나지 않았으면 [진행](기다릴 대상과 다시 움직일 조건), [승인요청](사용자 승인 대기), [차단](실제 진행 불가 원인) 중 상태에 맞게 보낸다. 다른 말머리로 대신하거나 hc send로 직접 보내지 않는다.' \
+    jq -nc --arg r '보고 없이 턴을 끝낼 수 없다. 화면에 쓴 글은 아무도 읽지 않는다. 작업을 끝냈으면 herdr-report "[완료] <작업 ID> <변경 파일, 커밋, 검증 결과, 위험>", 병합을 끝냈으면 "[병합완료] <작업 ID> <병합한 SHA>"(병합 방식 user면 브랜치를 올리고 "[병합대기] <작업 ID> <PR 또는 브랜치>"), 질문에 답하는 턴이면 "[답변] <내용>"을 보낸다. 끝나지 않았으면 [진행](기다릴 대상과 다시 움직일 조건), [승인요청](사용자 승인 대기), [차단](실제 진행 불가 원인) 중 상태에 맞게 보낸다. 다른 말머리로 대신하거나 hc send로 직접 보내지 않는다.' \
       '{decision: "block", reason: $r}'
     ;;
 esac

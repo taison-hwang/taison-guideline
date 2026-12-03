@@ -338,6 +338,31 @@ def guard_off():
         return False
 
 
+def merge_mode():
+    """병합 방식(herdr-merge-mode.sh와 같은 규칙). 모르는 값이면 None"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    lib, env = os.path.join(here, "..", "bin", "herdr-merge-mode.sh"), os.path.join(here, "..", "harness.env")
+    out = subprocess.run(["bash", "-c", '. "$1" && merge_mode "$2"', "_", lib, env],
+                         capture_output=True, text=True, timeout=5)
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def merge_rule(cmd):
+    """병합 방식이 막는 Orchestrator 명령 → 막는 이유, 없으면 None"""
+    commit = re.search(r"\bgit\b.*\bcommit\b", cmd)
+    order = re.search(r"(\bhc\s+send\b|herdr-tell).*\[병합\]", cmd, re.S)
+    if not (commit or order):
+        return None
+    mode = merge_mode()
+    if mode is None:
+        return "harness.env의 HERDR_MERGE_MODE가 모르는 값이라 커밋과 [병합] 지시를 막는다. auto·approve·user 중 하나로 고친다."
+    if mode == "user" and commit:
+        return "병합 방식이 user라 하네스는 기본 브랜치에 커밋하지 않는다. 상태 문서는 고치기만 하고 커밋은 사용자가 정한다."
+    if mode == "approve" and order and "승인:" not in cmd:
+        return "병합 방식이 approve라 [병합]에 \"승인: <사용자 승인 근거>\" 줄이 있어야 한다. 먼저 [승인요청]으로 사용자 승인을 받는다."
+    return None
+
+
 def report_broken(source, exc, raw):
     """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
     import traceback
@@ -383,6 +408,11 @@ def judge(data):
                 staged = git_files(cwd, "diff", "--cached", "--name-only")
                 changed = git_files(cwd, "ls-files", "--modified", "--others", "--exclude-standard") + staged
             found = classify_command(cmd, cwd, staged, changed=changed)
+            if not found:
+                why = merge_rule(cmd)
+                if why:
+                    print(f"role-guard: {why}", file=sys.stderr)
+                    return 2
     if not found:
         return 0
     kind, what = found[0]

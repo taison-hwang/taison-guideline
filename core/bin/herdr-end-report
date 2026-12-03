@@ -70,7 +70,7 @@ def main():
                 events.append((f"reassign:{number}:{reassigned_at}:{task}", task, reassigned_at,
                                f"{role} [완료] {task} 뒤 {reassigned.get('role')}에 재배정됨. 이전 완료는 최종 작업 완료가 아님",
                                "재배정 상태 확인"))
-        if tag in ("병합완료", "차단") and since <= when <= now - grace:
+        if tag in ("병합완료", "병합대기", "차단") and since <= when <= now - grace:
             detail = row.get("message") or f"[{tag}] {task} {row.get('sha', '')}"
             events.append((f"report:{number}:{when}:{role}:{task}:{tag}", task, when,
                            f"{role} [{tag}] {task}: {detail[:220]}", "Orchestrator 보고 확인"))
@@ -100,7 +100,7 @@ def main():
             own = [row for row in reports if row.get("role") == role and
                    (not session or row.get("session_id") == session) and epoch(row.get("epoch")) <= when]
             last = own[-1] if own else None
-            if last and last.get("tag") in ("병합완료", "차단") and when - epoch(last.get("epoch")) <= 300:
+            if last and last.get("tag") in ("병합완료", "병합대기", "차단") and when - epoch(last.get("epoch")) <= 300:
                 continue
             task = (last or {}).get("task") or next((row.get("task", "") for row in reversed(received)
                                                      if row.get("role") == role), "")

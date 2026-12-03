@@ -1760,6 +1760,9 @@ printf 'epoch\ttime\trole\tsession_id\tsha\tresult\tseconds\tqueue_s\n700\tx\two
 check "작업별: 작업·관문 대기·병합 시간, 검사, 판정(예전 검증 세션의 [판정])" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'B-01\t600\t1000\t600\t3\t400\tISSUES>PASS\t0')\""
 check "병합 지시 뒤 완료가 없으면 병합 칸은 비움" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'D-01\t100\t100\t\t0\t0\t\t0')\""
 check "병합 구간은 [병합완료]까지" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'E-01\t100\t100\t300\t0\t0\t\t0')\""
+printf '5000\tx\tworker-5\ts\t배정\tF-01\n5200\tx\tworker-5\ts\t병합\tF-01\n' >>"$FL/received.tsv"
+printf '5100\tx\tworker-5\ts\t완료\tF-01\t\t\n5600\tx\tworker-5\ts\t병합대기\tF-01\tshaF\t\n' >>"$FL/reports.tsv"
+check "user 방식의 병합 구간은 [병합대기]까지" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'F-01\t100\t100\t400\t0\t0\t\t0')\""
 check "배정 기록이 없으면 그 칸은 비움" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'C-01\t\t\t\t1\t50\t\t0')\""
 printf 'epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n4100\tx\tworker-4\tE-01\tb\tshaE1\tp1\tISSUES\tr1\tcodex\tm\thigh\t300\n4150\tx\tworker-4\tE-01\tb\tshaE2\tp2\tPASS\tr2\tcodex\tm\thigh\t120\n' >"$FL/verdicts.tsv"
 check "검증 서브에이전트의 판정과 검증 시간(verdicts.tsv)" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'E-01\t100\t100\t300\t0\t0\tISSUES>PASS\t420')\" && '$FLOW' --project flow | grep -q '독립 검증 2회 · PASS 아님 1회 · 합계 7m00s'"
@@ -2727,6 +2730,74 @@ set_env 's/^HERDR_ROLE_GUARD=.*/HERDR_ROLE_GUARD=0/' "$P/.agents/harness.env"
 check "역할 경계: HERDR_ROLE_GUARD=0이면 막지 않음" "rg orchestrator Bash 'make check'"
 set_env 's/^HERDR_ROLE_GUARD=.*/HERDR_ROLE_GUARD=1/' "$P/.agents/harness.env"
 check "역할 경계: Claude·Codex 설정에 등록" "jq -e '.hooks.PreToolUse[] | select(.matcher | test(\"Edit\") and test(\"Bash\")) | .hooks[] | select(.command | endswith(\"role-guard.py\"))' '$P/.claude/settings.json' >/dev/null && jq -e '.hooks.PreToolUse[] | select(.matcher == null) | .hooks[] | select(.command | endswith(\"role-guard.py\"))' '$P/.codex/hooks.json' >/dev/null"
+
+echo "== 병합 방식(HERDR_MERGE_MODE: auto·approve·user)"
+mkdir -p "$WORK/stubm"
+cat >"$WORK/stubm/hc" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$WORK/hcm.log"
+case "\$1" in
+  ls) case "\$*" in *role=orchestrator*) echo '{"terminals":[{"address":"t9"}]}' ;; *role=commander*) echo '{"terminals":[{"address":"t8"}]}' ;; *) echo '{"terminals":[]}' ;; esac ;;
+  get) echo '{}' ;;
+esac
+EOF
+chmod +x "$WORK/stubm/hc"
+MR="$P/.agents/bin/herdr-report"; MC="$P/.agents/bin/herdr-check"; MT="$P/.agents/hooks/worker-turn.sh"
+MD="$HOME/.claude/herdr/handoff/mmdemo"; rm -rf "$MD"
+M="$WORK/mm"; MB="$WORK/mm-remote.git"
+git init -q -b main "$M"; git -C "$M" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git init -q --bare "$MB"; git -C "$M" remote add origin "$MB"; git -C "$M" push -q origin main 2>/dev/null
+mm_env() { set_env "s/^HERDR_MERGE_MODE=.*/HERDR_MERGE_MODE=$1/" "$P/.agents/harness.env"; }
+mm() { (cd "$1" && PATH="$WORK/stubm:$PATH" HERDR_ROLE="${MROLE:-worker-1}" HERDR_PROJECT=mmdemo "$MR" "$2" 2>&1); }
+mm_old="$(grep '^HERDR_CHECK_CMD=\|^HERDR_VERIFY_CODE=\|^HERDR_NOTIFY_CMD=' "$P/.agents/harness.env")"
+set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="echo run >>..\/mm-check.log"/; s/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
+set_env "s|^HERDR_NOTIFY_CMD=.*|HERDR_NOTIFY_CMD='printf \"%s\\\\n\" \"\$HERDR_NOTIFY_TITLE\" >>$WORK/mm-push.log'|" "$P/.agents/harness.env"
+check "병합 방식 설정 칸이 있고 기본은 비움(auto)" "grep -q '^HERDR_MERGE_MODE=$' '$ROOT/templates/harness.env' && grep -q '^HERDR_MERGE_MODE=$' '$P/.agents/harness.env'"
+git -C "$M" worktree add -q "$WORK/mm-wt" -b mm1; echo a >"$WORK/mm-wt/a.txt"; git -C "$WORK/mm-wt" add -A; git -C "$WORK/mm-wt" -c user.email=t@t -c user.name=t commit -q -m a
+m1="$(git -C "$WORK/mm-wt" rev-parse HEAD)"; (cd "$WORK/mm-wt" && HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MC" >/dev/null 2>&1)
+mm_env usr; : >"$WORK/hcm.log"
+out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
+check "모르는 병합 방식이면 [병합대기]·[병합완료]를 보내지 않음(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q 'HERDR_MERGE_MODE=usr' && ! grep -q 'send' '$WORK/hcm.log'"
+mm_env ''; out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
+check "auto(빈 값)에서는 [병합대기]를 받지 않음(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '병합완료' && ! grep -q 'send' '$WORK/hcm.log'"
+mm_env user
+git -C "$M" merge -q --ff-only mm1; out="$(mm "$M" "[병합완료] M-01 ${m1:0:12} x")"; rc=$?
+check "user에서는 워커의 [병합완료]를 받지 않음(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '병합대기' && ! grep -q 'send' '$WORK/hcm.log'"
+git -C "$M" reset -q --hard HEAD~1
+echo b >"$M/b.txt"; git -C "$M" add b.txt; git -C "$M" -c user.email=t@t -c user.name=t commit -q -m b
+out="$(mm "$M" "[완료] M-02 x")"; rc=$?
+check "user에서는 메인 체크아웃(기본 브랜치)의 [완료]를 받지 않음" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '작업 브랜치' && ! grep -q 'send' '$WORK/hcm.log'"
+git -C "$M" reset -q --hard HEAD~1
+out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
+check "user: 원격에 올리지 않은 브랜치는 [병합대기]를 보내지 않음" "[ $rc = 1 ] && printf '%s' \"\$out\" | grep -q 'git push -u origin mm1' && ! grep -q 'send' '$WORK/hcm.log'"
+git -C "$WORK/mm-wt" push -q -u origin mm1 2>/dev/null
+out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
+check "user: 올린 브랜치의 [병합대기]는 그 SHA의 전체 검사 PASS를 붙여 보냄" "[ $rc = 0 ] && grep -q \"send t9 \\[병합대기\\] M-01 mm1 x · 검사 PASS $m1\" '$WORK/hcm.log'"
+echo c >"$WORK/mm-wt/c.txt"; git -C "$WORK/mm-wt" add -A; git -C "$WORK/mm-wt" -c user.email=t@t -c user.name=t commit -q -m c; git -C "$WORK/mm-wt" push -q 2>/dev/null
+m2="$(git -C "$WORK/mm-wt" rev-parse HEAD)"; : >"$WORK/hcm.log"
+mm "$WORK/mm-wt" "[병합대기] M-03 mm1 y" >/dev/null
+for _ in $(seq 1 100); do grep -q 'send t9 \[병합대기\] M-03' "$WORK/hcm.log" && break; sleep 0.2; done
+check "user: 검사 기록이 없는 SHA는 사용자에게 넘기기 전에 전체 검사를 뒤에서 돌리고 PASS면 [병합대기]" "grep -q \"send t9 \\[병합대기\\] M-03 mm1 y · 검사 PASS $m2\" '$WORK/hcm.log'"
+: >"$WORK/mm-push.log"; MROLE=orchestrator mm "$M" "[병합대기] M-01 PR mm1, 사용자 병합 필요" >/dev/null
+check "Orchestrator가 Commander에 보낸 [병합대기]는 사용자에게도 알림" "grep -q 'send t8 \[병합대기\] M-01' '$WORK/hcm.log' && grep -q '병합대기' '$WORK/mm-push.log'"
+mm_env approve; : >"$WORK/hcm.log"
+git -C "$M" merge -q --ff-only mm1
+printf '%s\n' '{"prompt":"[병합] M-01 순서 1"}' | HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start
+out="$(mm "$M" "[병합완료] M-01 ${m2:0:12} x")"; rc=$?
+check "approve: 받은 [병합]에 승인 줄이 없으면 [병합완료]를 보내지 않음" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '승인:' && ! grep -q 'send' '$WORK/hcm.log'"
+printf '%s\n' '{"prompt":"[병합] M-01 순서 1\n승인: 사용자 12-03 10:00 Commander 전달"}' | HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start
+out="$(mm "$M" "[병합완료] M-01 ${m2:0:12} x")"; rc=$?
+check "approve: 승인 줄이 있는 [병합] 뒤의 [병합완료]는 보냄" "[ $rc = 0 ] && grep -q \"send t9 \\[병합완료\\] M-01 ${m2:0:12} x\" '$WORK/hcm.log'"
+mm_env ''
+check "역할 경계 auto: 상태판 커밋과 [병합] 지시는 통과" "rg orchestrator Bash 'git add docs/status/work-plan.md && git commit -q -m s' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1\"'"
+mm_env approve
+check "역할 경계 approve: 승인 줄 없는 [병합] 지시를 막고, 있으면 통과" "rblocks Bash 'hc send t1 \"[병합] A-01 순서 1\"' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1 승인: 사용자 12-03 10:00\"'"
+mm_env user
+check "역할 경계 user: 상태판도 커밋하지 않음([병합] 지시는 통과)" "rblocks Bash 'git add docs/status/work-plan.md && git commit -q -m s' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1\"'"
+mm_env bogus
+check "역할 경계: 모르는 병합 방식이면 커밋과 [병합] 지시를 막음" "rblocks Bash 'git commit -q -m s' && rblocks Bash 'hc send t1 \"[병합] A-01\"'"
+mm_env ''
+printf '%s\n' "$mm_old" | while IFS= read -r l; do k="${l%%=*}"; set_env "s|^$k=.*|$(printf '%s' "$l" | sed 's/[&|]/\\&/g')|" "$P/.agents/harness.env"; done
 
 AD="$HOME/.claude/herdr/handoff/auditdemo"; rm -rf "$AD"; mkdir -p "$AD" "$WORK/audit"
 printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n' >"$AD/sessions.tsv"

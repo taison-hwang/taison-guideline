@@ -4,6 +4,10 @@
 #   herdr-report --bg "[완료] A-01 <요약>"   검사를 뒤에서 돌리고 PASS면 [완료]를 자동으로 보낸다
 #   herdr-report "[병합완료] A-01 <SHA> <요약>"   기본 브랜치에 들어간 SHA를 알린다. 그 SHA의 검사 PASS 기록을 붙이고,
 #                                                기록이 없으면 그 SHA를 뒤에서 검사해 PASS면 보낸다
+#   herdr-report "[병합대기] A-01 <PR 또는 브랜치> <요약>"   병합 방식 user에서 사용자에게 병합을 넘긴다. 작업 worktree에서,
+#                                                원격에 올린 HEAD만 보낸다. 전체 검사 PASS 기록이 없으면 뒤에서 전체 검사하고 PASS면 보낸다
+# 병합 방식(HERDR_MERGE_MODE, herdr-merge-mode.sh): user면 워커의 [병합완료]와 메인 체크아웃의 [완료]를 받지 않고,
+# approve면 받은 [병합]에 "승인:" 줄이 있어야 [병합완료]를 보낸다. 모르는 값이면 병합 보고를 보내지 않는다.
 # 보고 대상: 워커 → Orchestrator, Orchestrator → Commander. 찾지 못하면 실패로 끝낸다.
 # Orchestrator의 보고는 Commander가 없거나 보낼 수 없으면 <handoff>/pending-decisions.md에 남기고 사용자에게 알린다
 # (herdr-notify). Commander가 있어도 [승인요청]과 HERDR_NOTIFY_TAGS(기본 "승인요청 차단 완료")의 말머리는 사용자에게도 알린다. 사용자가 화면 앞에
@@ -41,7 +45,7 @@ case "${1:-}" in
   --bg) mode=bg; shift ;;
   --bg-run) mode=run; bg_sha="${2:-}"; shift 2 ;;
 esac
-[[ $# -eq 1 && -n "$1" ]] || { echo '사용법: herdr-report [--bg] "[완료|병합완료|진행|답변|승인요청|차단|CLEAR 요청] <내용>"' >&2; exit 2; }
+[[ $# -eq 1 && -n "$1" ]] || { echo '사용법: herdr-report [--bg] "[완료|병합완료|병합대기|진행|답변|승인요청|차단|CLEAR 요청] <내용>"' >&2; exit 2; }
 : "${HERDR_ROLE:?HERDR_ROLE이 없다. herdr-session으로 띄운 세션에서 쓴다}"
 : "${HERDR_PROJECT:?HERDR_PROJECT가 없다. herdr-session으로 띄운 세션에서 쓴다}"
 
@@ -91,7 +95,7 @@ send() { # 메시지. 보고 대상에게 보내고 보고 기록을 남긴다
   [[ "$message" == "["*"]"* ]] || tag=""
   if [[ -n "$target" ]] && hc send "$target" "$message ($meta)" >/dev/null; then
     sent_to="$want($target)"
-    if [[ "$want" == commander && -n "$tag" && ( "$tag" == 승인요청 || " $HERDR_NOTIFY_TAGS " == *" $tag "* ) ]]; then
+    if [[ "$want" == commander && -n "$tag" && ( "$tag" == 승인요청 || "$tag" == 병합대기 || " $HERDR_NOTIFY_TAGS " == *" $tag "* ) ]]; then
       "$BIN/herdr-notify" "[$tag]" "${message:0:300}" >/dev/null 2>&1 || true
     fi
   elif [[ "$want" == commander ]]; then
@@ -447,7 +451,7 @@ start_bg() { # SHA [영향 검사 기준] [verify]. 그 SHA를 뒤에서 검사(
 }
 
 gated=0
-[[ ("$message" == "[완료]"* || "$message" == "[병합완료]"*) && "$HERDR_ROLE" != orchestrator ]] && gated=1
+[[ ("$message" == "[완료]"* || "$message" == "[병합완료]"* || "$message" == "[병합대기]"*) && "$HERDR_ROLE" != orchestrator ]] && gated=1
 if [[ $gated -eq 1 ]]; then
   git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "${message%%\]*}]는 작업한 git 저장소 안에서 보낸다." >&2; exit 1; }
   common="$(git rev-parse --path-format=absolute --git-common-dir)"
@@ -458,6 +462,49 @@ if [[ $gated -eq 1 ]]; then
   fi
   linked=0
   [[ "$(git rev-parse --path-format=absolute --git-dir)" != "$common" ]] && linked=1
+  . "$BIN/herdr-merge-mode.sh"
+  merge="$(merge_mode "$BIN/../harness.env")" || exit 2
+  case "$merge:${message%%\]*}]" in
+    user:"[병합완료]")
+      echo "병합 방식이 user라 워커는 기본 브랜치에 병합하지 않는다. 작업 브랜치를 원격에 올리고 [병합대기] <작업 ID> <PR 또는 브랜치>를 보낸다. 이미 병합했으면 되돌리지 말고 [차단]으로 알린다." >&2
+      exit 2 ;;
+    user:"[완료]")
+      [[ $linked -eq 1 ]] || { echo "병합 방식이 user라 기본 브랜치(메인 체크아웃)에 커밋하지 않는다. 작업 브랜치(docs/.worktrees/<이름>)에서 커밋하고 보낸다. 이미 커밋했으면 [차단]으로 알린다." >&2; exit 2; } ;;
+    approve:"[병합완료]")
+      grep -q '승인:' "$dir/assign/$HERDR_ROLE/$(task_of "$message" | tr -c 'A-Za-z0-9._-' '_').merge.txt" 2>/dev/null || {
+        echo "병합 방식이 approve인데 받은 [병합]에 \"승인:\" 줄(사용자 승인 근거)이 없다. 병합하지 않았으면 Orchestrator에 승인 줄이 있는 [병합]을 요청하고, 이미 병합했으면 되돌리지 말고 [차단]으로 알린다." >&2
+        exit 2; } ;;
+    auto:"[병합대기]" | approve:"[병합대기]")
+      echo "[병합대기]는 병합 방식 user에서만 쓴다. 지금은 ${merge}다. [병합]을 받으면 병합하고 [병합완료]를 보낸다." >&2
+      exit 2 ;;
+  esac
+  if [[ "$message" == "[병합대기]"* ]]; then
+    # 사용자에게 넘기는 마지막 관문이다. 병합 뒤 전체 검사를 하네스가 돌릴 수 없으므로 여기서 전체 검사 PASS를 붙인다
+    [[ $linked -eq 1 ]] || { echo "[병합대기]는 작업 worktree(브랜치)에서 보낸다." >&2; exit 2; }
+    if [[ -n "$(git status --porcelain)" ]]; then
+      echo "커밋 안 된 변경이 있어 [병합대기]를 보내지 않았다. 커밋하거나 정리한 뒤 다시 보낸다:" >&2; git status --short >&2; exit 1
+    fi
+    target_sha="$(git rev-parse HEAD)" task="$(task_of "$message")"
+    if [[ -n "$(git remote)" && "$(git rev-parse --verify --quiet '@{u}')" != "$target_sha" ]]; then
+      echo "원격에 올린 브랜치가 HEAD(${target_sha:0:12})와 다르다. git push -u origin $(git branch --show-current) 로 올리고 PR을 연 뒤 보낸다." >&2
+      exit 1
+    fi
+    main_head="$(git -C "$(dirname "$common")" rev-parse HEAD)"
+    if [[ "$(verify_of "$task")" == 필요 ]] || { [[ "$HERDR_VERIFY_CODE" == 1 ]] && code_changed "$main_head"; }; then
+      vstate="$("$BIN/herdr-verify" --status --sha "$target_sha" "$task" 2>/dev/null)"
+      [[ "$vstate" == PASS\ * ]] || { echo "이 패치(${target_sha:0:12})는 독립 검증 PASS가 없다. 먼저 [완료] 관문으로 판정을 받은 뒤 보낸다." >&2; exit 1; }
+      message="$message · $(verify_label "$vstate")"
+    fi
+    mark="$(run_mark "$task" "$target_sha")"
+    run_busy "$mark" && { running_note "$mark" "$task" "$target_sha"; exit; }
+    state="$("$check" --status-of "$target_sha")"
+    case "$state" in
+      PASS\ *) send "$message · $(state_label "$state")" || exit 1 ;;
+      UNSET) send "$message · 검사 미설정" || exit 1 ;;
+      *) start_bg "$target_sha" "" ;;
+    esac
+    exit 0
+  fi
   if [[ $linked -eq 0 && "$message" == "[완료]"* && -z "$(git status --porcelain)" ]]; then
     echo '메인 체크아웃의 커밋 없는 [완료]는 HEAD 전체 검사를 시작할 수 있다. 조사·확인만 한 작업은 [진행]으로 결과와 다음 조치를 보고한다.' >&2
     exit 2
