@@ -1461,6 +1461,41 @@ printf '[배정] S-16\n수용 기준: 새 기준 NEW-16\n' >"$V/crit16.txt"; out
 up16="$(pre_json "herdr-verify $i16" herdr-verifier toolu_s16 | jq -r .hookSpecificOutput.updatedInput.prompt)"
 check "[S-F] 원문이 바뀐 뒤 다시 부르면 앞 요청은 줄 없이 superseded, 새 요청의 프롬프트는 새 원문만" "[ $rc -eq 8 ] && [ \"\$(jq -r .status '$q16')\" = superseded ] && [ '$i16' != \"\$(jq -r .id '$q16')\" ] && printf '%s' \"\$up16\" | grep -q 'NEW-16' && ! printf '%s' \"\$up16\" | grep -q 'OLD-16' && [ -z \"\$(rows S-16)\" ]"
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"; export HERDR_TOOL=codex
+echo "== 독립 검증 판정 보호(작업 ID, 수용 기준 출처, 패치 값)"
+vt_old="$(grep '^HERDR_VERIFIER_TOOL=' "$P/.agents/harness.env")"; set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/' "$P/.agents/harness.env"
+vcount() { cat "$V/agent.log" 2>/dev/null | wc -l | tr -d ' '; }
+tcount() { cat "$D/verdicts.tsv" 2>/dev/null | wc -l | tr -d ' '; }
+printf '목표: x\n' >"$V/critr.txt"
+git -C "$VG" worktree add -q "$V/r1" -b r1 main; cd "$V/r1"; echo r1 >r1.txt; vcommit r1; echo PASS >"$V/verdict.next"
+n0="$(vcount)"; t0="$(tcount)"; bad=0
+for id in $'R-01\tX' $'R-01\nX' $'R-01\rX' 'R-01\X'; do "$VF" --criteria "$V/critr.txt" "$id" >/dev/null 2>&1; [ $? -eq 2 ] || bad=1; done
+check "작업 ID에 탭·줄바꿈·CR·역슬래시가 있으면 검증하지 않고 끝 코드 2" "[ $bad -eq 0 ] && [ \"\$(vcount)\" -eq $n0 ] && [ \"\$(tcount)\" -eq $t0 ]"
+check "작업 ID 끝의 점은 그대로 받음" "'$VF' --criteria '$V/critr.txt' R-01.2 >/dev/null 2>&1"
+# 저장된 [배정] 원문이 있으면 --criteria로 수용 기준을 바꾸지 못한다
+git -C "$VG" worktree add -q "$V/r2" -b r2 main; assign R-02 "$V/r2"; cd "$V/r2"; echo r2 >r2.txt; vcommit r2
+printf '목표: 느슨한 기준 EASY-02\n' >"$V/easy.txt"; n0="$(vcount)"
+out="$("$VF" --criteria "$V/easy.txt" R-02 2>&1)"; rc=$?
+check "[배정] 원문이 있으면 --criteria를 거부하고 검증하지 않음" "[ $rc -eq 2 ] && [ \"\$(vcount)\" -eq $n0 ] && [ \"\$('$VF' --status R-02)\" = NONE ]"
+"$VF" R-02 >/dev/null 2>&1; rc=$?
+check "원문으로는 검증함(프롬프트에 원문, 느슨한 기준 없음)" "[ $rc -eq 0 ] && grep -q '수용 기준: 저장 뒤 다시 읽힌다' '$V/prompt.last' && ! grep -q EASY-02 '$V/prompt.last'"
+# 공백만 바꾼 변경도 동작이 바뀔 수 있다(들여쓰기): 앞 PASS를 다시 쓰지 않는다
+git -C "$VG" worktree add -q "$V/r3" -b r3 main; cd "$V/r3"
+printf 'if x:\n    y = 1\n    return y\n' >f.py; vcommit f; echo PASS >"$V/verdict.next"; "$VF" --criteria "$V/critr.txt" R-03 >/dev/null 2>&1
+printf 'if x:\n    y = 1\nreturn y\n' >f.py; vcommit dedent; echo ISSUES >"$V/verdict.next"; n0="$(vcount)"
+"$VF" --criteria "$V/critr.txt" R-03 >/dev/null 2>&1; rc=$?
+check "들여쓰기만 바꾼 커밋은 새 패치로 다시 검증" "[ $rc -eq 1 ] && [ \"\$(vcount)\" -eq $((n0 + 1)) ] && '$VF' --status R-03 | grep -q '^ISSUES '"
+# diff 설정(color.ui=always, diff.external)이 있어도 패치 값이 비지 않는다
+git -C "$VG" worktree add -q "$V/r4" -b r4 main; cd "$V/r4"; git config color.ui always; git config diff.external /usr/bin/true
+echo a >r4.txt; vcommit a; echo PASS >"$V/verdict.next"; "$VF" --criteria "$V/critr.txt" R-04 >/dev/null 2>&1
+echo b >>r4.txt; vcommit b; echo ISSUES >"$V/verdict.next"; n0="$(vcount)"
+"$VF" --criteria "$V/critr.txt" R-04 >/dev/null 2>&1; rc=$?
+check "diff 설정이 있어도 커밋마다 패치 값이 달라 앞 판정을 다시 쓰지 않음" "[ $rc -eq 1 ] && [ \"\$(vcount)\" -eq $((n0 + 1)) ] && ! awk -F'\t' '\$4 == \"R-04\" && \$7 == \"empty\"' '$D/verdicts.tsv' | grep -q ."
+git config --unset color.ui; git config --unset diff.external
+# 기본 브랜치와 같은 커밋은 검증할 범위가 없다
+cd "$VG"; n0="$(vcount)"; "$VF" --criteria "$V/critr.txt" R-05 >/dev/null 2>&1; rc=$?
+check "기본 브랜치와 같은 커밋은 범위가 없어 검증하지 않음(끝 코드 2), 조회는 NONE" "[ $rc -eq 2 ] && [ \"\$(vcount)\" -eq $n0 ] && [ \"\$('$VF' --status R-05)\" = NONE ]"
+echo PASS >"$V/verdict.next"
+set_env "s|^HERDR_VERIFIER_TOOL=.*|$vt_old|" "$P/.agents/harness.env"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
 cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME CODEX_HOME HERDR_TOOL
 
@@ -2294,7 +2329,7 @@ check "워커: 뒤 검사와 쌓기, 보고한 SHA까지만 병합" "grep -q 'he
 check "워커: 무거운 명령은 대기열 아래서" "grep -q 'herdr-queue run --role' '$W_REF'"
 check "회귀는 의존 범위로: 워커·Orchestrator 검증 명령·구현 스킬" "grep -q '회귀 확인은 바꾼 코드와 그 코드에 의존하는 부분' '$W_REF' && grep -q '전체 테스트, 전체 e2e, 전체 게이트를 수용 기준이나 검증 명령에 넣지 않는다' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md' && grep -q '회귀 확인은 크기와 상관없이' '$P/.agents/skills/implementing-with-tdd/SKILL.md'"
 check "등급: Orchestrator 3절·워커 경량 절·구현 스킬이 같은 기준" "grep -q '### 작업 등급' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md' && grep -q '^## 경량 작업' '$W_REF' && grep -q '^## 작업 크기에 맞춘다' '$P/.agents/skills/implementing-with-tdd/SKILL.md'"
-check "워커: 상태별 말머리, 병합은 patch-id·빨리 감기·[병합완료]" "grep -q '| Orchestrator의 질문에 답한다' '$W_REF' && grep -q 'git patch-id --stable' '$W_REF' && grep -q 'merge --ff-only' '$W_REF' && grep -q '\[병합완료\] <작업 ID> <병합한 SHA>' '$W_REF'"
+check "워커: 상태별 말머리, 병합은 herdr-verify --status·빨리 감기·[병합완료]" "grep -q '| Orchestrator의 질문에 답한다' '$W_REF' && grep -qF 'herdr-verify --status <작업 ID>\`로 rebase 뒤 HEAD의 판정' '$W_REF' && ! grep -q 'patch-id --stable' '$W_REF' && grep -q 'merge --ff-only' '$W_REF' && grep -q '\[병합완료\] <작업 ID> <병합한 SHA>' '$W_REF'"
 check "Orchestrator: 말머리로만 상태 판단, 범위는 커밋으로, 완료 선언 정산" "grep -q '작업의 상태는 말머리로만 판단한다' '$O_REF2' && grep -q '범위는 보고의 요약이 아니라 커밋으로' '$O_REF2' && grep -q '## 8. 완료 선언' '$O_REF2' && grep -q '정산: work-plan' '$O_REF2'"
 T_REF="$P/.agents/skills/implementing-with-tdd/SKILL.md"
 check "구현 스킬: 설계·작업 종류별·완료 근거" "grep -q '## 코드를 쓰기 전에' '$T_REF' && grep -q '### 리팩터링' '$T_REF' && grep -q '### 버그 수정' '$T_REF' && grep -q '## 완료 근거' '$T_REF' && grep -q '두 가지 가상 편집' '$T_REF'"
@@ -2431,6 +2466,7 @@ check "Orchestrator는 완료 선언 때 역할 경계를 잰다" "grep -q 'herd
 rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
 
 check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 '$ROOT/tests/test_verify_agent_lifecycle.py'"
+check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "python3 '$ROOT/tests/test_end_report.py' >/dev/null 2>&1"
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
 check "설치된 docs 색인" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$P/docs' >/dev/null"
 
