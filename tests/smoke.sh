@@ -1546,6 +1546,12 @@ git config --unset color.ui; git config --unset diff.external
 # 기본 브랜치와 같은 커밋은 검증할 범위가 없다
 cd "$VG"; n0="$(vcount)"; "$VF" --criteria "$V/critr.txt" R-05 >/dev/null 2>&1; rc=$?
 check "기본 브랜치와 같은 커밋은 범위가 없어 검증하지 않음(끝 코드 2), 조회는 NONE" "[ $rc -eq 2 ] && [ \"\$(vcount)\" -eq $n0 ] && [ \"\$('$VF' --status R-05)\" = NONE ]"
+# main이 같은 파일 위쪽에 줄을 더해 rebase로 hunk 줄 번호만 밀리면 같은 패치로 본다(앞 판정을 그대로 쓴다)
+git -C "$VG" worktree add -q "$V/r6" -b r6 main; cd "$V/r6"; seq 1 30 >r6.txt; vcommit r6a; git -C "$VG" merge -q --ff-only r6
+sed 's/^25$/25x/' r6.txt >r6.tmp && mv r6.tmp r6.txt; vcommit r6b; echo PASS >"$V/verdict.next"; "$VF" --criteria "$V/critr.txt" R-06 >/dev/null 2>&1
+{ printf 'n1\nn2\nn3\n'; cat "$VG/r6.txt"; } >"$V/r6.top" && mv "$V/r6.top" "$VG/r6.txt"; git -C "$VG" -c user.email=t@t -c user.name=t commit -q -am top
+git -c user.email=t@t -c user.name=t rebase -q main; n0="$(vcount)"
+check "rebase로 줄 번호만 밀린 패치는 앞 판정을 그대로 씀" "[ \"\$('$VF' --status R-06 | cut -d' ' -f1)\" = PASS ] && '$VF' --criteria '$V/critr.txt' R-06 >/dev/null 2>&1 && [ \"\$(vcount)\" -eq $n0 ]"
 echo PASS >"$V/verdict.next"
 set_env "s|^HERDR_VERIFIER_TOOL=.*|$vt_old|" "$P/.agents/harness.env"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
