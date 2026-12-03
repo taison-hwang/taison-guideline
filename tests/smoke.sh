@@ -266,6 +266,47 @@ PS="$WORK/R&D\\1"; mkdir -p "$PS"; "$ROOT/bin/harness" init "$PS" >/dev/null 2>&
 check "폴더 이름에 &·역슬래시가 있어도 지침 틀의 이름을 그대로 넣는다" "grep -qF '프로젝트 지침 — R&D\\1' '$PS/.agents/project/instructions.md'"
 check "빈 줄·공백뿐인 '프로젝트 규칙' 절은 옮기지 않는다(틀만 만든다)" "grep -q '^- 검사 명령: <' '$PE/.agents/project/instructions.md' && ! printf '%s' \"\$out\" | grep -q '옮김' && [ \"\$(sed -n '1,/^## 다음\$/p' '$PE/AGENTS.md')\" = \"\$(sed -n '1,/^## 다음\$/p' '$WORK/pe.before')\" ]"
 
+echo "== 프로젝트 고유 지침을 LLM으로 정리(sync --adopt)"
+AD="$WORK/adopt"; mkdir -p "$AD"; git -C "$AD" init -q
+printf '# 옛 지침\n\n- 하루 CRM은 고치지 않는다.\n- 빌드: make check\n' >"$AD/CLAUDE.md"
+"$ROOT/bin/harness" init "$AD" >/dev/null 2>&1
+printf '@AGENTS.md\n\n- 하루 CRM은 고치지 않는다.\n- 빌드: make check\n' >"$AD/CLAUDE.md"
+LLM="$WORK/fake-llm"; cat >"$LLM" <<'SH'
+#!/usr/bin/env bash
+cat >"$ADOPT_PROMPT"; cat "$ADOPT_ANSWER"
+SH
+chmod +x "$LLM"
+ans() { python3 -c 'import json,sys; print(json.dumps({"files": json.loads(sys.argv[1]), "report": "## 옮긴 것\n| 원문 | 옮긴 곳 |"}))' "$1" >"$WORK/adopt-answer.json"; }
+adopt() { ADOPT_PROMPT="$WORK/adopt-prompt.txt" ADOPT_ANSWER="$WORK/adopt-answer.json" HARNESS_ADOPT_CMD="$LLM" "$ROOT/bin/harness" sync "$@" "$AD" 2>&1; }
+cp "$AD/CLAUDE.md" "$WORK/adopt-claude.before"; cp "$AD/.agents/project/instructions.md" "$WORK/adopt-pi.before"
+ans '{".agents/project/instructions.md": "# 프로젝트 지침\n\n## 프로젝트 규칙\n\n- 검사 명령: make check\n- 하루 CRM은 고치지 않는다.\n", "CLAUDE.md": "@AGENTS.md\n\n프로젝트 지침은 .agents/project/instructions.md에 있다.\n"}'
+out="$(adopt --adopt)"; rc=$?
+check "sync --adopt는 초안만 쓰고 원문은 그대로" "[ $rc = 0 ] && [ -f '$AD/docs/status/adopt-proposal/README.md' ] && [ -f '$AD/docs/status/adopt-proposal/files/CLAUDE.md' ] && cmp -s '$AD/CLAUDE.md' '$WORK/adopt-claude.before' && cmp -s '$AD/.agents/project/instructions.md' '$WORK/adopt-pi.before'"
+check "초안 README에 LLM 보고와 반영 방법" "grep -q '옮긴 것' '$AD/docs/status/adopt-proposal/README.md' && grep -q -- '--adopt-apply' '$AD/docs/status/adopt-proposal/README.md'"
+check "프롬프트에 원문·정책 표·하네스 블록 지키기·충돌은 사용자 몫" "grep -q '하루 CRM은 고치지 않는다' '$WORK/adopt-prompt.txt' && grep -q '## 옮길 곳' '$WORK/adopt-prompt.txt' && grep -qF 'harness:begin' '$WORK/adopt-prompt.txt' && grep -q '충돌은 사용자가 정한다' '$WORK/adopt-prompt.txt'"
+out="$(adopt --adopt)"; rc=$?
+check "앞 초안이 남아 있으면 덮어쓰지 않음" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '앞 초안이 남아 있다'"
+printf '\n- 새 줄\n' >>"$AD/CLAUDE.md"
+out="$(adopt --adopt-apply)"; rc=$?
+check "초안 뒤 원문이 바뀌면 반영하지 않음" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '바뀐 파일이 있다' && grep -q '새 줄' '$AD/CLAUDE.md'"
+cp "$WORK/adopt-claude.before" "$AD/CLAUDE.md"
+out="$(adopt --adopt-apply)"; rc=$?
+check "sync --adopt-apply가 초안을 반영하고 초안 폴더를 지움" "[ $rc = 0 ] && grep -q 'make check' '$AD/.agents/project/instructions.md' && grep -q '.agents/project/instructions.md에 있다' '$AD/CLAUDE.md' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
+for bad in '{".agents/bin/herdr-session": "x"}' '{"../evil.md": "x"}' '{"CLAUDE.md": "no import\n"}' '{"docs/design/index.md": "x"}'; do
+  ans "$bad"; out="$(adopt --adopt)"; rc=$?
+  check "LLM이 쓸 수 없는 것을 바꾸려 하면 초안을 만들지 않음: $bad" "[ $rc != 0 ] && [ ! -e '$AD/docs/status/adopt-proposal' ]"
+done
+python3 - "$AD/AGENTS.md" "$WORK/adopt-answer.json" <<'PY'
+import json, sys
+t = open(sys.argv[1]).read().replace("## 하네스 기본 규칙", "## 바꾼 규칙")
+json.dump({"files": {"AGENTS.md": t}, "report": "r"}, open(sys.argv[2], "w"))
+PY
+out="$(adopt --adopt)"; rc=$?
+check "하네스 표시 블록을 바꾸는 초안은 거부" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '표시 블록' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
+echo 'not json' >"$WORK/adopt-answer.json"; out="$(adopt --adopt)"; rc=$?
+check "LLM 답이 JSON이 아니면 초안 없이 실패" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'JSON이 아니다' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
+out="$(PATH="$(mask_path "$WORK/mask-llm" claude codex)" "$ROOT/bin/harness" sync --adopt "$AD" 2>&1)"; rc=$?
+check "LLM 명령이 없으면 알리고 실패" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'LLM 명령이 없다'"
 echo "== 뒤 작업 떼기(herdr-detach)"
 # 명령 실행 도구(Codex)가 명령이 끝나자마자 그 프로세스 그룹을 죽이는 상황을 흉내 낸다. 떼어 띄운 뒤 작업은 살아남아야 한다
 detach_survives() { # 띄우는 셸 명령 → 그룹을 죽인 뒤 그 명령이 pid 파일에 적은 프로세스가 살아 있으면 0

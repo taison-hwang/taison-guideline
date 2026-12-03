@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""설치된 프로젝트의 고유 지침을 LLM으로 하네스 정책에 맞게 정리한다(harness sync --adopt, --adopt-apply).
+
+  harness-adopt propose <프로젝트> <하네스>  원문을 읽어 docs/status/adopt-proposal/에 초안만 쓴다
+  harness-adopt apply <프로젝트>             사람이 본 초안을 반영하고 초안 폴더를 지운다
+
+원문은 propose에서 고치지 않는다. LLM에는 도구를 주지 않고 표준 출력의 JSON만 받는다.
+HARNESS_ADOPT_CMD가 있으면 그 명령(표준 입력=프롬프트, 표준 출력=답)을 LLM 대신 쓴다.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+BEGIN, END = "<!-- harness:begin -->", "<!-- harness:end -->"
+PROPOSAL = "docs/status/adopt-proposal"
+ROOT_SOURCES = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md"]
+ROLE_FILES = ["instructions.md", "commander.md", "orchestrator.md", "worker.md", "verifier.md"]
+SKIP_DIRS = {".git", "node_modules", ".agents", ".claude", ".worktrees", "graft"}
+TIMEOUT = int(os.environ.get("HARNESS_ADOPT_TIMEOUT", "1200"))
+
+
+def die(msg, code=1):
+    print(f"오류: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def sha(text):
+    return "absent" if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def block(text):
+    i, j = text.find(BEGIN), text.find(END)
+    return text[i:j + len(END)] if 0 <= i < j else None
+
+
+def sub_instructions(root):
+    found = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not x.startswith(".worktrees"))
+        if d == root:
+            continue
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            if name in files:
+                found.append(os.path.relpath(os.path.join(d, name), root))
+    return found
+
+
+def allowed(path, sources):
+    if path in sources or path == "intent.md":
+        return True
+    if re.fullmatch(r"\.agents/project/(%s)" % "|".join(map(re.escape, ROLE_FILES)), path):
+        return True
+    return re.fullmatch(r"docs/design/[a-z0-9][a-z0-9-]*\.md", path) is not None
+
+
+def prompt(root, harness, sources, subs):
+    policy = read(os.path.join(harness, "templates/adopt-instructions.md")) or ""
+    table = policy[policy.find("## 옮길 곳"):policy.find("## 찾은 파일")].strip()
+    template = read(os.path.join(harness, "templates/project/instructions.md")) or ""
+    agents = read(os.path.join(root, "AGENTS.md")) or ""
+    parts = [f"""너는 herdr 하네스의 지침 정리기다. 프로젝트 `{os.path.basename(root)}`의 고유 지침을 하네스 정책대로 옮기는 초안을 만든다.
+파일을 직접 쓰지 않는다. 아래 형식의 JSON 하나만 답한다(앞뒤 설명·코드 블록 금지).
+
+{{"files": {{"<프로젝트 기준 경로>": "<그 파일의 새 전체 내용>"}}, "report": "<한국어 마크다운 보고>"}}
+
+규칙:
+- 하네스 기본 규칙은 AGENTS.md의 `{BEGIN}`~`{END}` 블록이다. 이 블록은 한 글자도 바꾸지 않는다.
+- 아래 "옮길 곳" 표대로 원문 지침을 한 줄(또는 한 묶음)씩 옮긴다. 옮긴 줄은 원문에서 지우고, 원문에는 옮긴 곳을 가리키는 한 줄만 남긴다.
+- 하네스 기본 규칙과 같은 말은 지운다. 하네스 규칙과 부딪히는 말은 원문에 그대로 두고 report의 충돌 표(기존 줄, 부딪히는 하네스 규칙, 추천, 이유)에 넣는다. 충돌은 사용자가 정한다.
+- 원문의 뜻을 바꾸거나 새 규칙을 지어내지 않는다. 모르면 옮기지 않고 report의 "확인할 것"에 적는다.
+- CLAUDE.md를 바꾸면 `@AGENTS.md` 한 줄을 꼭 남긴다(Claude Code가 AGENTS.md를 읽는 유일한 길이다). 없으면 맨 위에 넣는다.
+- `.agents/project/instructions.md`는 아래 템플릿 모양을 따르고, 템플릿의 `<...>` 자리 가운데 원문으로 채울 수 없는 것은 그대로 둔다.
+- 바꿀 파일만 files에 넣는다. 쓸 수 있는 경로: 아래 원문 파일, intent.md, .agents/project/{{{",".join(ROLE_FILES)}}}, docs/design/<이름>.md(새 파일).
+- 하위 폴더 지침은 옮기지 않는다. 하네스 규칙과 부딪히는 줄만 충돌 표에 넣는다.
+- report에는 "옮긴 것" 표(원문 위치, 옮긴 곳), "지운 것"(하네스와 같은 말), 충돌 표, "확인할 것"을 쓴다.
+
+## 옮길 곳 정책
+
+{table}
+
+## .agents/project/instructions.md 템플릿
+
+{template}
+"""]
+    for path in sources:
+        parts.append(f"## 원문: {path}\n\n````\n{read(os.path.join(root, path))}\n````\n")
+    for path in [f".agents/project/{n}" for n in ROLE_FILES] + ["intent.md"]:
+        text = read(os.path.join(root, path))
+        if text is not None:
+            parts.append(f"## 지금 있는 파일: {path}\n\n````\n{text}\n````\n")
+    for path in subs:
+        parts.append(f"## 하위 폴더 지침(충돌만 본다): {path}\n\n````\n{read(os.path.join(root, path))}\n````\n")
+    if not block(agents):
+        die("AGENTS.md에 하네스 표시 블록이 없다. 먼저 harness sync를 한다")
+    return "\n".join(parts)
+
+
+def run_llm(text):
+    custom = os.environ.get("HARNESS_ADOPT_CMD")
+    with tempfile.TemporaryDirectory() as tmp:
+        if custom:
+            cmd, out_file = ["bash", "-c", custom], None
+        elif shutil.which("claude"):
+            cmd, out_file = ["claude", "-p", "--model", "fable", "--tools", "", "--no-session-persistence", "--output-format", "text"], None
+        elif shutil.which("codex"):
+            out_file = os.path.join(tmp, "last.txt")
+            cmd = ["codex", "exec", "-s", "read-only", "-m", "gpt-6.2-astra", "--ephemeral", "--skip-git-repo-check", "-o", out_file, "-"]
+        else:
+            die("LLM 명령이 없다(claude 또는 codex를 설치하거나 HARNESS_ADOPT_CMD를 준다)")
+        print(f"정리 중: {cmd[0] if not custom else 'HARNESS_ADOPT_CMD'} (최대 {TIMEOUT}초)", flush=True)
+        try:
+            p = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=TIMEOUT, cwd=tmp)
+        except subprocess.TimeoutExpired:
+            die(f"LLM이 {TIMEOUT}초 안에 끝나지 않았다")
+        if p.returncode != 0:
+            die(f"LLM이 끝 코드 {p.returncode}로 끝났다: {p.stderr.strip()[:300]}")
+        return read(out_file) if out_file else p.stdout
+
+
+def parse(answer):
+    text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", answer.strip())
+    start = text.find("{")
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text[start:]) if start >= 0 else (None, 0)
+    except ValueError:
+        obj = None
+    if not isinstance(obj, dict) or not isinstance(obj.get("files"), dict) or not isinstance(obj.get("report"), str):
+        die('LLM 답이 {"files": {...}, "report": "..."} JSON이 아니다. 다시 실행한다')
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in obj["files"].items()):
+        die("LLM 답의 files 값은 모두 글이어야 한다")
+    return obj
+
+
+def check_files(root, files, sources):
+    bad = [p for p in files if not allowed(p, sources)]
+    if bad:
+        die(f"쓸 수 없는 경로를 바꾸려 했다: {', '.join(bad)}")
+    for path, text in files.items():
+        cur = read(os.path.join(root, path))
+        if path.startswith("docs/design/") and cur is not None:
+            die(f"docs/design의 있는 파일은 바꾸지 않는다: {path}")
+        if path == "AGENTS.md" and block(text) != block(cur or ""):
+            die("AGENTS.md의 하네스 표시 블록을 바꾸려 했다")
+        if path == "CLAUDE.md" and not re.search(r"^@AGENTS\.md\s*$", text, re.M):
+            die("CLAUDE.md에서 @AGENTS.md 줄을 지우려 했다")
+
+
+def propose(root, harness):
+    out = os.path.join(root, PROPOSAL)
+    if os.path.exists(out):
+        die(f"앞 초안이 남아 있다: {PROPOSAL}. 반영(--adopt-apply)하거나 지운 뒤 다시 한다")
+    sources = [p for p in ROOT_SOURCES if (read(os.path.join(root, p)) or "").strip()]
+    obj = parse(run_llm(prompt(root, harness, sources, sub_instructions(root))))
+    files = obj["files"]
+    check_files(root, files, sources)
+    if not files:
+        print("옮길 것이 없다. 초안을 만들지 않았다.")
+        print(obj["report"])
+        return
+    os.makedirs(out)
+    with open(os.path.join(out, "base.tsv"), "w", encoding="utf-8") as f:
+        for path, text in sorted(files.items()):
+            dest = os.path.join(out, "files", path)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "w", encoding="utf-8") as g:
+                g.write(text)
+            f.write(f"{path}\t{sha(read(os.path.join(root, path)))}\n")
+    with open(os.path.join(out, "README.md"), "w", encoding="utf-8") as f:
+        f.write(f"# 지침 정리 초안\n\n`harness sync --adopt`가 LLM으로 만든 초안이다. 원문은 아직 바뀌지 않았다.\n"
+                f"`files/` 아래가 바꿀 파일의 새 내용이다. 원문과 비교해 보고, 충돌 표는 사용자가 정한다.\n"
+                f"고칠 것이 있으면 `files/`를 직접 고친다. 반영: `harness sync --adopt-apply <프로젝트>`. 버리기: 이 폴더를 지운다.\n\n"
+                f"바꿀 파일: {', '.join(sorted(files))}\n\n{obj['report'].strip()}\n")
+    print(f"초안: {PROPOSAL}/README.md (바꿀 파일 {len(files)}개. 원문은 고치지 않았다)")
+    print(f"확인 뒤 반영: harness sync --adopt-apply {root}")
+
+
+def apply(root):
+    out = os.path.join(root, PROPOSAL)
+    base = read(os.path.join(out, "base.tsv"))
+    if base is None:
+        die(f"초안이 없다: {PROPOSAL}. 먼저 harness sync --adopt")
+    entries = [line.split("\t") for line in base.splitlines() if line]
+    files = {p: read(os.path.join(out, "files", p)) for p, _ in entries}
+    changed = [p for p, h in entries if sha(read(os.path.join(root, p))) != h]
+    if changed:
+        die(f"초안을 만든 뒤 바뀐 파일이 있다: {', '.join(changed)}. 초안 폴더를 지우고 --adopt를 다시 한다")
+    missing = [p for p, t in files.items() if t is None]
+    if missing:
+        die(f"초안 파일이 없다: {', '.join(missing)}")
+    check_files(root, files, ROOT_SOURCES)
+    for path, text in files.items():
+        dest = os.path.join(root, path)
+        os.makedirs(os.path.dirname(dest) or root, exist_ok=True)
+        with open(dest, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"반영: {path}")
+    shutil.rmtree(out)
+    print("완료: 초안 폴더를 지웠다. git diff로 확인하고 커밋한다")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "propose":
+        propose(os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "apply":
+        apply(os.path.abspath(sys.argv[2]))
+    else:
+        die(__doc__.strip().splitlines()[2], 2)

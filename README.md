@@ -41,6 +41,12 @@ bin/harness sync <프로젝트 경로>    # 이미 설치한 프로젝트 갱신
 
 하네스 전부터 있던 지침 파일(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, 하위 폴더의 지침 등)이 있으면, `init`이 그 목록과 통합 절차를 `docs/status/adopt-instructions.md`에 남긴다. `package.json`·`Makefile`에서 찾은 검사 명령 후보도 함께 적는다. Commander는 사용자의 첫 요청과 함께 이 통합을 Orchestrator에 넘긴다. 겹치는 말은 지우고, 명령·목적·규약은 하네스의 자리로 옮긴다. 하네스 규칙과 부딪히는 줄은 사용자가 정한다. 통합 전에는 진행 방식은 하네스 규칙을, 도메인·코드 규약은 프로젝트 지침을 따른다.
 
+이미 하네스를 설치한 프로젝트는 `bin/harness sync --adopt <폴더>`로 같은 정리를 LLM에 맡길 수 있다. sync를 마친 뒤 루트 지침(`AGENTS.md`의 표시 밖 글, `CLAUDE.md`, `.claude/CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md`)과 지금의 `.agents/project/`·`intent.md`를 읽어, 위 "옮길 곳" 정책(`templates/adopt-instructions.md`)대로 옮긴 초안을 `docs/status/adopt-proposal/`에 쓴다. 원문은 고치지 않는다. 하위 폴더 지침은 옮기지 않고 충돌만 본다.
+
+- LLM은 `claude -p`(fable, 도구 없음), 없으면 `codex exec`(gpt-6.2-astra, 읽기 전용)다. 답은 JSON으로만 받고 파일은 하네스가 쓴다. `HARNESS_ADOPT_CMD`(표준 입력=프롬프트, 표준 출력=답)로 바꿀 수 있고, 시간 제한은 `HARNESS_ADOPT_TIMEOUT`(초, 기본 1200)이다.
+- 초안이 쓸 수 있는 곳은 루트 지침 파일, `intent.md`, `.agents/project/`의 다섯 파일, `docs/design/`의 새 파일뿐이다. 하네스 표시 블록을 바꾸거나 `CLAUDE.md`의 `@AGENTS.md`를 지우는 초안은 만들지 않는다.
+- `README.md`의 충돌 표는 사용자가 정한다. 필요하면 `files/`를 직접 고친 뒤 `bin/harness sync --adopt-apply <폴더>`로 반영한다. 초안을 만든 뒤 원문이 바뀌었으면 반영하지 않는다. 버리려면 초안 폴더를 지운다.
+
 설치한 뒤 다음을 채운다.
 
 - `intent.md`와 `.agents/project/instructions.md`의 "프로젝트 규칙"(아래 "프로젝트 고유 지침")
