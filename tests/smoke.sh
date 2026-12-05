@@ -1010,16 +1010,17 @@ echo c2 >>c.txt; vcommit fix; v3b="$(git rev-parse HEAD)"; echo PASS >"$V/verdic
 "$R" --bg "[완료] V-03 고침" >/dev/null 2>&1; wait_for "\\[완료\\] V-03 고침" "$WORK/hc.log"
 check "고친 커밋은 앞 기록을 받아 지적 항목과 고친 부분만 다시 봄" "grep -q '\\[다시 검증\\] 같은 작업의 앞 판정은 ISSUES' '$V/prompt.last' && grep -qF 'git diff $v3 $v3b' '$V/prompt.last' && grep -q '판정: ISSUES' '$V/prompt.last'"
 check "다시 받은 PASS로 [완료]" "grep -q \"send t9 \\[완료\\] V-03 고침 · 검사 PASS $v3b · 독립 검증 PASS ${v3b:0:12}\" '$WORK/hc.log'"
-# HERDR_VERIFY_CODE=1: 줄 없는 경량이라도 코드를 바꾸면 판정을 받고, 문서만 바꾸면 검증하지 않는다
+# HERDR_VERIFY_CODE=1: 경량 기준 안의 경량은 코드를 바꿔도 자동 검증하지 않는다. `독립 검증:` 줄이 있거나 경량 기준을 넘으면 판정을 받는다
 set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=1/' "$P/.agents/harness.env"
 lassign() { printf '{"prompt":"<hc from=\\"t1\\">[배정] %s 등급: 경량 — 문구\\n수용 기준: 문구가 바뀐다"}' "$1" | "$TURN" start; }
-git -C "$VG" worktree add -q "$V/v20" -b v20 main; lassign V-20; cd "$V/v20"
+vassign() { printf '{"prompt":"<hc from=\\"t1\\">[배정] %s 등급: 경량 — 문구\\n수용 기준: 문구가 바뀐다\\n독립 검증: 문구"}' "$1" | "$TURN" start; }
+git -C "$VG" worktree add -q "$V/v20" -b v20 main; vassign V-20; cd "$V/v20"
 echo k >k.txt; vcommit k; v20="$(git rev-parse HEAD)"; : >"$WORK/hc.log"
 "$R" "[완료] V-20 x" >/dev/null 2>&1
-check "줄 없는 경량이라도 코드를 바꾸면 판정 없이 [완료]를 보내지 않음" "grep -q \"send t9 \\[진행\\] V-20 커밋 ${v20:0:12} 검사·독립 검증 중(뒤에서)\" '$WORK/hc.log' && ! grep -q 'send t9 \\[완료\\] V-20' '$WORK/hc.log'"
+check "독립 검증 줄이 있는 경량은 코드를 바꾸면 판정 없이 [완료]를 보내지 않음" "grep -q \"send t9 \\[진행\\] V-20 커밋 ${v20:0:12} 검사·독립 검증 중(뒤에서)\" '$WORK/hc.log' && ! grep -q 'send t9 \\[완료\\] V-20' '$WORK/hc.log'"
 wait_for "\\[완료\\] V-20 x" "$WORK/hc.log"
 check "뒤에서 받은 판정을 붙여 [완료]를 보냄" "grep -q \"send t9 \\[완료\\] V-20 x · .*독립 검증 PASS ${v20:0:12}\" '$WORK/hc.log'"
-git -C "$VG" worktree add -q "$V/v21" -b v21 main; lassign V-21; cd "$V/v21"
+git -C "$VG" worktree add -q "$V/v21" -b v21 main; vassign V-21; cd "$V/v21"
 echo l >l.txt; vcommit l; v21="$(git rev-parse HEAD)"; "$VF" V-21 >/dev/null 2>&1; : >"$WORK/hc.log"
 "$R" "[완료] V-21 x" >/dev/null 2>&1
 check "판정을 미리 받은 경량은 가벼운 검사와 판정을 붙여 곧바로 보냄" "grep -q \"send t9 \\[완료\\] V-21 x · 가벼운 검사 .*경량.* · 독립 검증 PASS ${v21:0:12}\" '$WORK/hc.log'"
@@ -1027,6 +1028,17 @@ git -C "$VG" worktree add -q "$V/v22" -b v22 main; lassign V-22; cd "$V/v22"
 mkdir -p docs; echo n >docs/n.md; vcommit doc; n0="$(wc -l <"$V/agent.log")"; : >"$WORK/hc.log"
 "$R" "[완료] V-22 x" >/dev/null 2>&1
 check "문서만 바꾼 경량은 검증 없이 곧바로 보냄" "grep -q 'send t9 \\[완료\\] V-22 x · 가벼운 검사' '$WORK/hc.log' && ! grep -q '독립 검증' '$WORK/hc.log' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
+git -C "$VG" worktree add -q "$V/v23" -b v23 main; lassign V-23; cd "$V/v23"
+echo m >m.txt; vcommit m; n0="$(wc -l <"$V/agent.log")"; : >"$WORK/hc.log"
+"$R" "[완료] V-23 x" >/dev/null 2>&1
+check "경량 기준 안의 경량은 코드를 바꿔도 자동 검증 없이 곧바로 보냄" "grep -q 'send t9 \\[완료\\] V-23 x · 가벼운 검사' '$WORK/hc.log' && ! grep -q '독립 검증' '$WORK/hc.log' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
+set_env 's/^HERDR_LIGHT_DENY_PATHS=.*/HERDR_LIGHT_DENY_PATHS="secret\/*"/' "$P/.agents/harness.env"
+git -C "$VG" worktree add -q "$V/v24" -b v24 main; lassign V-24; cd "$V/v24"
+mkdir -p secret; echo s >secret/s.txt; vcommit s; v24="$(git rev-parse HEAD)"; : >"$WORK/hc.log"
+"$R" "[완료] V-24 x" >/dev/null 2>&1
+check "경량 기준을 넘은 경량은 코드 변경이면 판정을 받음" "grep -q \"send t9 \\[진행\\] V-24 커밋 ${v24:0:12} 검사·독립 검증 중(뒤에서)\" '$WORK/hc.log' && ! grep -q 'send t9 \\[완료\\] V-24' '$WORK/hc.log'"
+wait_for "\\[완료\\] V-24 x" "$WORK/hc.log"
+set_env 's/^HERDR_LIGHT_DENY_PATHS=.*/HERDR_LIGHT_DENY_PATHS=/' "$P/.agents/harness.env"
 set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"; cd "$V/v3"
 set_env 's/^HERDR_VERIFY_MAX_ROUNDS=.*/HERDR_VERIFY_MAX_ROUNDS=2/' "$P/.agents/harness.env"
 n0="$(wc -l <"$V/agent.log")"; echo c3 >>c.txt; vcommit more; out="$("$VF" V-03 2>&1)"; rc=$?

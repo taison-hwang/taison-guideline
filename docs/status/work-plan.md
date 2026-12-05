@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-11-30T12:00:04+09:00
+갱신: 2026-12-06T02:30:00+09:00
 
 ## 시작 계약
 
@@ -12,5 +12,14 @@
 
 | 작업 ID | 묶음 | 내용 | 수용 기준 | 의존 | 바꿀 파일·모듈 |
 | --- | --- | --- | --- | --- | --- |
+| KMS-FIX-01 | root-kms-ingest 결함 | 경량 기준(HERDR_LIGHT_MAX_LINES·DENY_PATHS) 안의 `등급: 경량`은 코드를 바꿔도 자동 독립 검증을 띄우지 않는다. `독립 검증:` 줄이 있거나 기준을 넘으면 지금처럼 검증(사용자 결정 2026-12-06) | smoke V-20·V-21(`독립 검증:` 줄 → 검증), V-23(기준 안 → 검증 없이 [완료]), V-24(금지 경로 → 검증) 통과. 정책·지침 문구 정합 | 없음 | core/bin/herdr-report(need_verify 두 곳: [완료]·[병합대기]), tests/smoke.sh(작성함), docs/policy/rules-and-enforcement.md:45, running-herdr-autopilot SKILL.md:46·114, references/orchestrator.md:126·135·142·154, herdr-report 머리 주석 31-33 |
+| KMS-FIX-02 | root-kms-ingest 결함 | 자동으로 뜬 독립 검증을 끄는 `herdr-verify --cancel [--role R] <작업 ID>`: 잠금(`~/.cache/herdr/verify/<프로젝트>/<역할>-<작업>.lockd/pid`)의 herdr-verify에 TERM. 검증 세션 묶음까지 끝나고 판정 표에 줄을 남기지 않는다(끝 코드 143). 뒤 실행(herdr-report --bg-run)은 vrc 143이면 [완료]·"판정 없음" 알림 대신 취소를 한 번만 알린다 | 취소 뒤 판정 표 줄 없음·검증 프로세스 없음·[완료] 안 감. 작업별 호출 표에 명령 추가 | 없음 | core/bin/herdr-verify, core/bin/herdr-report, running-herdr-autopilot SKILL.md 작업별 호출 표, tests/smoke.sh |
+| KMS-FIX-03 | root-kms-ingest 결함 | [병합완료] 뒤에 늦게 온 하네스 알림([판정]·[검사 …])으로 워커가 새 내용 없는 [진행]을 되풀이(R-05 00:45 두 번). worker-turn start에서 같은 작업의 이 역할 마지막 보고가 [병합완료]인 하네스 알림 턴은 보고를 요구하지 않고, 뒤 실행도 [병합완료] 뒤면 [완료]를 다시 보내지 않는다 | smoke: 병합완료 뒤 [판정] 알림 턴의 stop이 막지 않음, 일반 턴은 그대로 막음 | 없음 | core/hooks/worker-turn.sh, core/bin/herdr-report, tests/smoke.sh |
 
-진행·대기 작업 없음. 병합 근거는 [상태판](status-board.md)을 따른다.
+### 다음 세션 재개 메모
+
+- worktree `docs/.worktrees/light-verify`(브랜치 light-verify)에 KMS-FIX-01의 시험만 커밋돼 있다. 코드 수정 전 선행 실패를 smoke로 확인하던 중 세션을 끝냈다. 재개하면 이 worktree에서 `bash tests/smoke.sh`를 다시 돌려 V-23이 실패(경량 기준 안인데 독립 검증이 뜸)하는지 먼저 본다.
+- main은 origin보다 5커밋 앞서고 아직 push하지 않았다(사용자 요청은 pull 뒤 push, 조건은 smoke 통과). 푸시 전 main에서 smoke 전체 통과를 확인한다. 직전 실행 871/2 실패는 GNU stat 시험 결함이었고 3e1af30에서 고쳤다(고친 뒤 결과 미확인).
+- 분석 근거(읽기만): root-kms-ingest `docs/status/decisions.tsv`(2026-12-05~06 A-01·R-04·R-05·A-03 줄), 그 프로젝트 handoff 폴더의 판정 표(A-01 판정 8회), `docs/status/index.md:199·227·235`.
+- 고치지 않고 남긴 것: A-01 검증 반복은 매번 실제 결함이었고, 다시 검증 범위 제한·반복 지적 원칙은 정본에 이미 있다(57f1059, herdr-verify 다시 검증 절). `[배정]` 보충이 원문을 덮던 문제는 정본에서 이미 덧붙이기로 고쳐졌고 root-kms-ingest는 옛 판(dc70261)이라 sync로 해결된다. R-05 알림·기록 불일치는 옛 판 기록만 있어 재현하지 못했다(미확인). 다른 저장소 SHA의 [병합완료] 거절(R-04)은 근거가 부족해 보류했다.
+- root-kms-ingest에는 사용자가 sync를 요청할 때만 전달한다(그 프로젝트 파일은 고치지 않는다).
