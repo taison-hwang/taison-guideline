@@ -426,6 +426,10 @@ if [[ $mode == run ]]; then
             exit 0 ;;
         esac
       fi
+      if [[ "$message" == "[완료]"* ]] && awk -F'\t' -v r="$HERDR_ROLE" -v t="$task" -v s="$(cat "$mark/started" 2>/dev/null || echo 0)" \
+          '$3 == r && $6 == t && $5 == "병합완료" && $1 + 0 >= s + 0 { f = 1 } END { exit !f }' "$dir/reports.tsv" 2>/dev/null; then
+        echo "이 실행이 도는 사이 $task 의 [병합완료]를 보냈다. [완료]를 다시 보내지 않는다($label)."; exit 0
+      fi
       send "$message · $label" ;;
     5) [[ -n "$vpid" ]] && { kill -TERM "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null; }
        [[ -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "[검사 보류] $task 커밋 $short — 디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). 로그: $HERDR_CHECK_LOG. 하네스 캐시 정리로도 모자라므로 herdr-report \"[차단] $task 디스크 여유 부족 …\"로 올린다." >/dev/null

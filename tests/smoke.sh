@@ -512,6 +512,21 @@ check "보고 없으면 턴 종료를 막음" "echo '{}' | '$TURN' stop | jq -e 
 check "한 번 막힌 뒤에는 Orchestrator에 미보고 전달" "[ -z \"\$(echo '{\"stop_hook_active\":true}' | '$TURN' stop)\" ] && grep -q 'send t9 \\[미보고\\] worker-1' '$WORK/hc.log'"
 check "미보고 전달 뒤에는 더 막지 않음" "[ -z \"\$(echo '{}' | '$TURN' stop)\" ]"
 sleep_until_next_second() { local n; n=$(date +%s); while [ "$(date +%s)" = "$n" ]; do :; done; }
+# [병합완료] 뒤 늦게 온 하네스 알림(root-kms-ingest R-05 2026-12-06: 병합 뒤 온 알림마다 새 내용 없는 [진행]을 되풀이)
+[ -s "$D/reports.tsv" ] || printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\tmessage\n' >"$D/reports.tsv"
+printf '%s\tx\tworker-1\ts\t병합완료\tM5-01\tabc1234\t\t[병합완료] M5-01 abc1234\n' "$(date +%s)" >>"$D/reports.tsv"
+sleep_until_next_second
+printf '%s\n' '{"prompt":"[판정] M5-01 PASS abc1234 /x.md — herdr-report로 보낸다"}' | "$TURN" start
+check "[병합완료] 뒤 그 작업의 [판정] 알림 턴은 보고를 요구하지 않음" "[ -z \"\$(echo '{}' | '$TURN' stop)\" ]"
+sleep_until_next_second
+printf '%s\n' '{"prompt":"<hc from=\"t5\">[검사 FAIL] M5-01 커밋 abc1234 — [완료]를 보내지 않았다"}' | "$TURN" start
+check "[병합완료] 뒤 그 작업의 [검사 …] 알림 턴도 보고를 요구하지 않음" "[ -z \"\$(echo '{}' | '$TURN' stop)\" ]"
+sleep_until_next_second
+printf '%s\n' '{"prompt":"[판정] M5-02 PASS abc1234 /x.md"}' | "$TURN" start
+check "병합하지 않은 작업의 하네스 알림 턴은 그대로 막음" "echo '{}' | '$TURN' stop | jq -e '.decision == \"block\"' >/dev/null"
+sleep_until_next_second
+printf '%s\n' '{"prompt":"M5-01 병합 뒤 로그를 한 번 더 본다"}' | "$TURN" start
+check "[병합완료] 뒤라도 하네스 알림이 아닌 턴은 그대로 막음" "echo '{}' | '$TURN' stop | jq -e '.decision == \"block\"' >/dev/null"
 sleep_until_next_second
 echo '{}' | "$TURN" start
 check "다음 턴에는 다시 막음" "echo '{}' | '$TURN' stop | jq -e .decision >/dev/null"
@@ -1053,6 +1068,16 @@ check "herdr-verify --cancel은 그 역할·작업의 검증을 TERM으로 끝�
 check "취소된 검증의 뒤 실행은 [완료]·판정 없음 대신 작성 세션에 취소를 한 번만 알림" "[ \"\$(grep -c 'send t13 \\[검증 취소\\] V-25' '$WORK/hc.log')\" -eq 1 ] && ! grep -q 'send t9 \\[완료\\] V-25' '$WORK/hc.log' && ! grep -q 'V-25 없음' '$WORK/hc.log' && ! grep -q 'V-25 커밋 .* 독립 검증 실패' '$WORK/hc.log'"
 out="$(HERDR_ROLE=orchestrator "$VF" --cancel --role worker-13 V-25 2>&1)"; rc=$?
 check "도는 검증이 없으면 --cancel은 끝 코드 1" "[ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q '취소할 검증이 없다'"
+# 뒤 실행이 도는 사이 그 작업의 [병합완료]가 갔으면 끝난 뒤 [완료]를 다시 보내지 않는다(root-kms-ingest R-05 2026-12-06)
+git -C "$VG" worktree add -q "$V/v26" -b v26 main; assign V-26 "$V/v26"; cd "$V/v26"
+rm -f "$V/gate.open"; echo PASS >"$V/gate.verdict"; echo GATE >"$V/verdict.next"
+echo c26 >c26.txt; vcommit c26; v26="$(git rev-parse HEAD)"; n0="$(cat "$V/agent.log" 2>/dev/null | wc -l)"; : >"$WORK/hc.log"
+"$R" "[완료] V-26 x" >/dev/null 2>&1
+for _ in $(seq 1 150); do [ "$(cat "$V/agent.log" 2>/dev/null | wc -l)" -gt "$n0" ] && break; sleep 0.2; done
+printf '%s\tx\tworker-13\ts\t병합완료\tV-26\t%s\t\t[병합완료] V-26\n' "$(date +%s)" "$v26" >>"$D/reports.tsv"
+touch "$V/gate.open"
+for _ in $(seq 1 150); do cat "$D"/.worker-13.bg-V-26-*.out 2>/dev/null | grep -q '병합완료' && break; sleep 0.2; done; sleep 0.5
+check "뒤 실행은 그 작업의 [병합완료] 뒤면 [완료]를 다시 보내지 않음" "cat '$D'/.worker-13.bg-V-26-*.out | grep -q '병합완료' && ! grep -q 'send t9 \\[완료\\] V-26' '$WORK/hc.log'"
 echo PASS >"$V/verdict.next"
 set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"; cd "$V/v3"
 set_env 's/^HERDR_VERIFY_MAX_ROUNDS=.*/HERDR_VERIFY_MAX_ROUNDS=2/' "$P/.agents/harness.env"

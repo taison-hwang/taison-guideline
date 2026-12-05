@@ -5,6 +5,7 @@
 #                          있으면 필요)을 received.tsv에 남긴다. [배정]은 원문도 assign/<역할>/<작업>.txt에 남긴다.
 #                          herdr-flow가 흐름을 재고, herdr-report가 등급·독립 검증으로 관문을 고르고,
 #                          herdr-verify가 원문을 검증 서브에이전트에 넘긴다(작성자의 설명 대신 Orchestrator가 쓴 기준)
+#                          [병합완료]를 보낸 작업의 하네스 알림 턴은 보고한 턴으로 친다.
 #   worker-turn.sh stop    Stop: 이 턴에 herdr-report를 보내지 않았으면 한 번 막는다.
 #                          그래도 보내지 않으면 Orchestrator에 [미보고]를 직접 보내고 끝낸다.
 case "${HERDR_ROLE:-}" in '' | commander | orchestrator) exit 0 ;; esac
@@ -22,6 +23,13 @@ case "${1:-}" in
     # 원문을 자르지 않는다. 길이 상한(head -c)을 두면 뒤쪽 독립 검증 항목이 잘려 검증이 그 항목을 놓친다(ohmystock AU-14, 22161바이트)
     full="$(printf '%s' "$input" | jq -r '.prompt // ""')"
     prompt="$(printf '%s' "$full" | head -c 2000)"
+    # [병합완료]를 보낸 작업에 늦게 온 하네스 알림([판정]·[검사 …]·[검증 취소])은 보고할 새 내용이 없다. 이 턴은 보고를 요구하지
+    # 않는다(root-kms-ingest R-05 2026-12-06: 알림마다 새 내용 없는 [진행]을 되풀이)
+    note_re='^(<hc[^>]*>)?[[:space:]]*\[(판정|검사[^]]*|검증 취소)\][[:space:]]+([^[:space:]]+)'
+    if [[ "$prompt" =~ $note_re ]] &&
+      [[ "$(awk -F'\t' -v r="$HERDR_ROLE" -v t="${BASH_REMATCH[3]}" '$3 == r && $6 == t { g = $5 } END { print g }' "$dir/reports.tsv")" == 병합완료 ]]; then
+      date +%s >"$reported_file"
+    fi
     if [[ "$prompt" =~ \[(배정|병합)\][[:space:]]+([^[:space:]]+) ]]; then
       tag="${BASH_REMATCH[1]}"
       task="${BASH_REMATCH[2]}"
