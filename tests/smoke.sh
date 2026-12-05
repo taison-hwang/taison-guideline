@@ -8,6 +8,7 @@ unset HERDR_TOOL # 이 시험을 돌린 세션의 도구 표지를 물려받지 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 export HERDR_HARNESS_INBOX="$WORK/harness-inbox" # 하네스 고장 보고는 시험 폴더에만 남긴다
+export HERDR_CLEAN_TMP="$WORK/tmp"; mkdir -p "$HERDR_CLEAN_TMP" # herdr-clean이 진짜 /tmp를 건드리지 않게
 trap 'pkill -f "$WORK/demo/.agents/bin/herdr-watch" 2>/dev/null; [ -n "${KEEP:-}" ] || rm -rf "$WORK"' EXIT # 시험이 띄운 감시자 루프도 끈다
 pass=0 fail=0
 ok() { pass=$((pass + 1)); }
@@ -1407,6 +1408,10 @@ mkdir -p "$WORK/cache/herdr/check/demo/worker-old" "$WORK/cache/herdr/check/demo
 echo $$ >"$WORK/cache/herdr/check/demo/worker-busy.lockd/pid" # 살아 있는 프로세스(이 시험)가 쥔 잠금
 out="$(HERDR_PROJECT=demo "$P/.agents/bin/herdr-clean" --dry-run)"
 check "herdr-clean --dry-run은 지우지 않고 쓰는 중인 것은 건드리지 않음" "printf '%s' \"\$out\" | grep -q '지움: check/demo/worker-old' && printf '%s' \"\$out\" | grep -q '쓰는 중이라 둔다: check/demo/worker-busy' && [ -d '$WORK/cache/herdr/check/demo/worker-old' ]"
+mkdir -p "$WORK/tmp/go-build111" "$WORK/tmp/go-build222"; touch "$WORK/tmp/go-build111/a" "$WORK/tmp/go-build222/a"
+touch -d '2 days ago' "$WORK/tmp/go-build111/a" "$WORK/tmp/go-build111" "$WORK/tmp/go-build222"
+out="$(HERDR_PROJECT=demo "$P/.agents/bin/herdr-clean" --dry-run)"
+check "herdr-clean은 하루 넘게 손대지 않은 go-build만 지울 것으로 고름(안의 파일이 새로우면 둠)" "printf '%s' \"\$out\" | grep -q 'go-build111' && ! printf '%s' \"\$out\" | grep -q 'go-build222' && [ -d '$WORK/tmp/go-build111' ]"
 set_env 's/^HERDR_MIN_DISK_GB=.*/HERDR_MIN_DISK_GB=999999/' "$P/.agents/harness.env"
 echo j >j.txt; vcommit j; out="$("$C" 2>&1)"; rc=$?
 check "디스크 여유가 모자라면 하네스 캐시를 정리하고 검사를 보류" "[ $rc -eq 5 ] && printf '%s' \"\$out\" | grep -q '코드 문제가 아니다' && [ ! -e '$WORK/cache/herdr/check/demo/worker-old' ] && [ -d '$WORK/cache/herdr/check/demo/worker-busy' ]"
@@ -2644,6 +2649,14 @@ check "메시지 안의 --no-verify는 통과" "guard /bin/zsh 'git commit -m \"
 check "병합 출력을 파이프로 넘기고 &&로 이으면 막음" "blocks /bin/zsh 'git merge --ff-only b | tail -3 && git branch -d b' && blocks /bin/zsh 'git rebase main 2>&1 | tail -2 && git log -1' && guard /bin/zsh 'git rebase main 2>&1 | tail -2; git status' && guard /bin/zsh 'git merge --ff-only b && git branch -d b'"
 check "화면 평문(herdr pane read, hc read)을 jq로 넘기면 막음" "blocks /bin/zsh 'herdr pane read w4:pW | jq .' && blocks /bin/zsh 'herdr pane read w4:pW --lines 20 2>&1 | jq -r .x' && blocks /bin/zsh 'hc read t13x | jq .'"
 check "JSON 출력·평문 그대로 읽기는 통과" "guard /bin/zsh 'hc read t13x --json | jq -r .screen' && guard /bin/zsh 'herdr pane process-info --pane w4:pW | jq .result' && guard /bin/zsh 'herdr pane read w4:pW --lines 5 2>&1 | tail -3' && guard /bin/zsh 'herdr pane read w4:pW; hc ls | jq .' && guard /bin/zsh 'echo \"herdr pane read x | jq\"'"
+# 무거운 실행: 하네스 세션(HERDR_PROJECT)만 막고, herdr-queue 아래·집중 실행·목록 조회는 통과
+hguard() { jq -nc --arg c "$1" --arg cwd "$WORK/hg" '{tool_name:"Bash",tool_input:{command:$c},cwd:$cwd}' | HERDR_PROJECT=demo SHELL=/bin/bash "$BG" 2>/dev/null; }
+hblocks() { hguard "$1"; [ $? -eq 2 ]; }
+mkdir -p "$WORK/hg/.verify"; printf 'cd frontend\nnpx playwright test e2e/a.spec.ts\n' >"$WORK/hg/.verify/run.sh"; printf 'herdr-queue run --role w -- npx playwright test\n' >"$WORK/hg/.verify/q.sh"
+check "무거운 명령을 대기열 밖에서 돌리면 막음" "hblocks 'cd frontend && npx playwright test --project=chromium e2e/a.spec.ts' && hblocks 'make check' && hblocks 'make e2e E2E_ARGS=x' && hblocks 'cd backend && go test -race ./...' && hblocks 'npx vitest run 2>&1 | tail -8' && hblocks 'pnpm test' && hblocks 'flutter test' && hblocks './gradlew assembleDebug'"
+check "무거운 명령을 담은 스크립트 실행도 막음" "hblocks 'bash .verify/run.sh' && hblocks './.verify/run.sh >log 2>&1' && hguard 'bash .verify/q.sh'"
+check "대기열 아래·집중 실행·목록 조회·문자열은 통과" "hguard 'herdr-queue run --role worker-1 -- make e2e' && hguard 'npx playwright test --list e2e/a.spec.ts' && hguard 'npx vitest run src/a/ 2>&1' && hguard 'go test ./e2e -run TestX' && hguard 'flutter test test/a_test.dart' && hguard 'npm test -- src/a.test.ts' && hguard 'make lint' && hguard 'git commit -m \"make check 통과\"'"
+check "하네스 밖 세션과 HERDR_HEAVY_GUARD=0은 막지 않음" "jq -nc '{tool_name:\"Bash\",tool_input:{command:\"make check\"}}' | env -u HERDR_PROJECT \"\$BG\" && jq -nc '{tool_name:\"Bash\",tool_input:{command:\"make check\"}}' | HERDR_PROJECT=demo HERDR_HEAVY_GUARD=0 \"\$BG\""
 check "apply_patch 본문은 보지 않음" "guard /bin/zsh '*** Add File: x\n+git commit --no-verify' false apply_patch"
 check "Claude·Codex 설정에 PreToolUse 등록" "jq -e '.hooks.PreToolUse[] | select(.matcher == \"Bash\") | .hooks[] | select(.command | endswith(\"bash-guard.sh\"))' '$P/.claude/settings.json' >/dev/null && jq -e '.hooks.PreToolUse[].hooks[] | select(.command | endswith(\"bash-guard.sh\"))' '$P/.codex/hooks.json' >/dev/null"
 

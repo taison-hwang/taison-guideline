@@ -327,7 +327,10 @@ hc kill t3                                                         # 세션 끝�
 | 전하지 못한 보고 | Commander가 없으면 `herdr-report`가 보고를 `~/.claude/herdr/handoff/<프로젝트>/pending-decisions.md`에 남긴다. Commander가 다시 뜨면 시작하자마자 그 파일을 사용자에게 전한다 | |
 | 감시자(`herdr-watch`) | hc 밖의 systemd 사용자 서비스다. Orchestrator가 `holder_lost`·SIGKILL로 끝나면 `재개`와 함께 다시 띄우고, Commander가 없으면 다시 알리고, 처리되지 않은 `[CLEAR 요청]`을 대신 실행한다. 워커의 종료 보고·세션 종료가 Commander에 전달되지 않으면 유예 뒤 `[종료 보고 누락]`을 한 번 보낸다. 세션도 할 일도 없이 6시간이 지나면 끝난다. sync로 코드가 바뀌면 다음 `--ensure`(세션 실행, `--poll on`) 때 새로 뜬다 | `HERDR_WATCH*`, `HERDR_CLEAR_TIMEOUT`, `HERDR_ENDREPORT_GRACE` |
 | 상태 주기 조회(`herdr-watch --poll`) | Commander가 자율주행 목표를 넘기고 켠다. 사용자 입력이 `HERDR_POLL_IDLE`초 없으면 `HERDR_POLL_EVERY`초마다 Commander에 `[상태 조회]`와 바뀐 것(상태판, 결정 요청, 새 보고, 세션 상태)을 보낸다. 사용자 입력 시각은 `commander-input.sh` hook이 남기고, hook 설정 전에 뜬 세션을 위해 보내기 직전 Commander 대화 기록(Claude·Codex)에서 같은 규칙으로 한 번 더 읽는다. hc send로 온 보고·전달(`<hc from>`, herdr-report·herdr-tell 꼬리)과 조회 자신은 세지 않는다. Commander가 일하는 중이면 미루고, 바뀐 것이 없으면 `HERDR_POLL_STALL`초가 지날 때까지 보내지 않는다. 쉼·결정 대기로는 끝나지 않고, Commander가 최종 `[완료]`를 확인한 뒤 `--poll done "<근거>"`로 끝낸다 | `HERDR_POLL_IDLE`, `HERDR_POLL_EVERY`, `HERDR_POLL_STALL` |
-| 세션별 cgroup(`herdr-scope`) | 세션·무거운 검사·검증 서브에이전트가 각자 systemd scope에서 돈다. 메모리가 모자라면 가장 큰 것 하나만 끝나고 hc holder와 나머지는 남는다 | `HERDR_SESSION_MEM_MAX`, `HERDR_HEAVY_MEM_MAX` |
+| 세션별 cgroup(`herdr-scope`) | 세션·무거운 검사·검증 서브에이전트가 각자 systemd scope에서 돈다. 메모리가 모자라면 가장 큰 것 하나만 끝나고 hc holder와 나머지는 남는다. 세션 상한 기본은 30%다 | `HERDR_SESSION_MEM_MAX`, `HERDR_HEAVY_MEM_MAX` |
+| 대기열 밖 무거운 실행 막기 | 하네스 세션이 브라우저 e2e, 경로를 고르지 않은 전체 테스트, 전체 빌드·검사를 `herdr-queue` 밖에서 실행하면 hook(`bash-guard.sh`)이 막는다. 그런 명령을 담은 스크립트(`bash x.sh`, `./x.sh`)도 본다. 집중 실행은 통과한다 | `HERDR_HEAVY_GUARD` |
+| 임시 파일을 디스크로 | `/tmp`가 tmpfs(메모리)면 세션의 `GOTMPDIR`·`NODE_COMPILE_CACHE`를 `~/.cache/herdr/tmp`로 옮긴다. 강제 종료로 남은 `go-build*`는 `herdr-clean`이 하루 뒤 지운다 | `HERDR_TMP_ON_DISK` |
+| 작업 세션 MCP 축소 | Commander가 아닌 세션(Orchestrator·워커·검증)은 claude.ai MCP, Chrome 연동, chrome-devtools-mcp 플러그인 없이 뜬다(`.agents/config/claude-slim-settings.json`). 브라우저 확인은 Playwright를 대기열로 돌린다 | `herdr-session --full` |
 | 시작 가드·디스크 가드 | 무거운 검사는 가용 메모리·부하가 기준을 넘을 때까지 기다린다. 디스크 여유가 모자라면 하네스 캐시를 지우고(`herdr-clean`), 그래도 모자라면 검사를 보류한다 | `HERDR_HEAVY_MIN_MEM_GB`, `HERDR_HEAVY_MAX_LOAD`, `HERDR_MIN_DISK_GB` |
 | 검증 도구 한도 | codex 명령이 없거나, 쓴 비율이 기준 이상이거나, 판정 없이 곧바로 끝나면(로그인·모델 거절 등, 시간 초과는 제외) 대체 도구(기본 claude fable/medium)로 검증한다. 대체 도구를 쓸 수 없으면(claude 밖의 도구, 미설치) 횟수를 쓰지 않고 알린다. 대체 도구를 비우거나 codex로 두면 codex가 없거나 한도일 때만 그렇게 알리고, 판정 없이 끝나면 ERROR로 센다 | `HERDR_VERIFIER_LIMIT_PCT`, `HERDR_VERIFIER_FALLBACK_*` |
 
@@ -413,7 +416,7 @@ core/                 프로젝트에 복사되는 원본
   bin/herdr-notify    사용자 알림(herdr 화면, 데스크톱, HERDR_NOTIFY_CMD)
   bin/herdr-tell      Commander → Orchestrator 메시지. 선언된 연동 프로젝트의 Commander에도 보낼 수 있다
   bin/herdr-clear     세션 정리(/clear) 뒤 다음 메시지
-  bin/herdr-clean     하네스 캐시 정리(쓰지 않는 검사·검증 worktree, 오래된 로그)
+  bin/herdr-clean     하네스 캐시 정리(쓰지 않는 검사·검증 worktree, 오래된 로그, 남은 go-build 임시 폴더)
   hooks/              역할 주입·compact 복구, 소프트 신호, compact 직전 스냅샷, 보고 누락 방지, 편집 직후 검사, 셸 명령 막기, 내장 Agent 검증(verify-agent.py)
   config/             Claude·Codex hook 설정, 사용량 단가표
 templates/            init 때 한 번만 넣는 파일(project/: 프로젝트 고유 지침의 틀. sync도 없을 때 한 번 넣는다)

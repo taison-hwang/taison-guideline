@@ -7,6 +7,9 @@
 #   커밋 검사 건너뛰기(core.hooksPath=/dev/null, --no-verify, commit -n. push의 -n은 dry-run이라 막지 않는다)
 #   git merge·rebase 출력을 파이프로 넘긴 뒤 &&로 잇기: 파이프가 실패를 가려 다음 단계가 이어진다
 #   화면 평문(herdr pane read, --json 없는 hc read)을 jq로 파싱: 평문이라 jq가 실패한다(ohmystock Commander 2026-11-21)
+#   하네스 세션(HERDR_PROJECT)이 무거운 명령(브라우저 e2e, 전체 테스트·빌드)을 herdr-queue 밖에서 실행: 대기열과 메모리 가드를
+#     거치지 않아 여러 세션의 실행이 겹치고 OOM으로 세션·GNOME이 함께 죽는다(2026-11-29~30 oomd 기록 9건). 실행할 스크립트
+#     파일(bash x.sh, ./x.sh)의 본문도 본다. HERDR_HEAVY_GUARD=0(환경 또는 harness.env)이면 보지 않는다
 # 따옴표 안 글자와 히어독 본문은 보지 않는다. 명령을 읽지 못하면 막지 않는다.
 # jq가 없으면 이 hook은 아무것도 보지 못한다. 막지는 않고(뒤의 검사 관문이 다시 잡는다) 하네스 보고함에 남긴다
 command -v jq >/dev/null || { "$(dirname "$0")/../bin/herdr-harness-report" bash-guard "jq가 없어 hook이 동작하지 않는다" </dev/null >/dev/null 2>&1; exit 0; }
@@ -57,5 +60,33 @@ if printf '%s\n' "$plain" | grep -Eq 'git[[:space:]]+(-C[[:space:]]+[^[:space:]]
 fi
 if printf '%s\n' "$plain" | grep -oE '(herdr[[:space:]]+pane|hc)[[:space:]]+read([^;&|]|[0-9]?>&[0-9])*\|[[:space:]]*jq' | grep -qv -- '--json'; then
   deny "화면 읽기(herdr pane read, hc read)는 평문을 낸다. jq로 파싱하지 않는다. 구조화된 값이 필요하면 hc read --json, hc get <t> --json, herdr pane get·process-info --pane <ID>(JSON)를 쓴다. 인자와 출력 형식은 <명령> --help로 확인한다."
+fi
+
+heavy_guard_on() {
+  [[ -n "${HERDR_PROJECT:-}" ]] || return 1
+  [[ -n "${HERDR_HEAVY_GUARD:-}" ]] && { [[ "$HERDR_HEAVY_GUARD" != 0 ]]; return; }
+  ! grep -Eqs "^HERDR_HEAVY_GUARD=['\"]?0['\"]?[[:space:]]*$" "$(dirname "${BASH_SOURCE[0]}")/../harness.env"
+}
+# 무거운 명령: 브라우저를 띄우는 e2e, 경로를 고르지 않은 전체 테스트, 전체 빌드·검사. 몇 개 파일만 고른 집중 실행은 통과한다
+HEAVY_RE='(^|[^[:alnum:]_.-])(playwright[[:space:]]+test|go[[:space:]]+test[^;&|]*(\./\.\.\.|[[:space:]]-race)|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?(test|e2e|build)([[:space:]]+(-[^[:space:];&|]+|[0-9]*>&?[^[:space:];&|]*))*[[:space:]]*($|[;&|)])|make[[:space:]]+([^;&|]*[[:space:]])?(check|test|e2e|build)([[:space:]]|$|[;&|)])|flutter[[:space:]]+test([[:space:]]+(-[^[:space:];&|]+|[0-9]*>&?[^[:space:];&|]*))*[[:space:]]*($|[;&|)])|vitest([[:space:]]+run)?([[:space:]]+(-[^[:space:];&|]+|[0-9]*>&?[^[:space:];&|]*))*[[:space:]]*($|[;&|)])|gradlew?[[:space:]])'
+is_heavy() { # 목록 조회(--list)는 브라우저를 띄우지 않는다
+  sed -E 's/playwright[[:space:]]+test[^;&|]*--list[^;&|]*//g' | grep -Eq "$HEAVY_RE"
+}
+if heavy_guard_on && ! printf '%s\n' "$plain" | grep -q 'herdr-queue'; then
+  hit=""
+  if printf '%s\n' "$plain" | is_heavy; then
+    hit="이 명령"
+  else
+    cwd="$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null)"
+    while IFS= read -r s; do
+      [[ "$s" == /* ]] || s="${cwd:-$PWD}/$s"
+      [[ -f "$s" ]] || continue
+      body="$(head -n 300 "$s" 2>/dev/null | sed 's/#.*//')"
+      printf '%s\n' "$body" | grep -q 'herdr-queue' && continue
+      printf '%s\n' "$body" | is_heavy && { hit="스크립트 ${s##*/}"; break; }
+    done < <(printf '%s\n' "$plain" | grep -oE '((^|[[:space:];&|(])(ba|z)?sh[[:space:]]+|(^|[[:space:];&|(])\./)[^[:space:];&|)]+\.sh' |
+      sed -E 's/^[[:space:];&|(]*((ba|z)?sh[[:space:]]+)?//')
+  fi
+  [[ -n "$hit" ]] && deny "${hit}은(는) 무거운 실행(브라우저 e2e, 전체 테스트·빌드·검사)이다. 공용 대기열로 돌린다: herdr-queue run --role \"\${HERDR_ROLE:-\$HERDR_PROJECT-verify}\" -- <명령>. 대기열 밖에서 돌리면 같은 기계의 다른 세션 실행과 겹쳐 메모리 부족으로 세션들이 함께 죽는다. 몇 개 파일만 고른 집중 실행(vitest run <경로>, go test ./pkg -run X, flutter test <파일>)은 그대로 돌려도 된다."
 fi
 exit 0
