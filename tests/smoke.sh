@@ -955,6 +955,8 @@ v="\$(cat "$V/verdict.next" 2>/dev/null || echo PASS)"
 # QUEUE: 실제 herdr-queue로 짧은 명령을 넣는다(앞 자리를 다른 줄이 쥐고 있으면 대기열에서 기다린다). RUNLONG: 오래 실행한다
 [ "\$v" = QUEUE ] && { "$P/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 1 >/dev/null 2>&1; v=PASS; }
 [ "\$v" = RUNLONG ] && { sleep 97.3; v=PASS; }
+# CANCEL: 자식(sleep)을 띄우고 그 PID를 남긴 채 기다린다(herdr-verify --cancel 시험)
+[ "\$v" = CANCEL ] && { sleep 91.7 & echo \$! >"$V/cancel.child"; wait; v=PASS; }
 # CLEANUP: TERM을 무시하고 3.3초 뒤 스스로 끝나는 자식을 남기고 곧바로 PASS. SHORT: 0.5초 뒤 PASS
 [ "\$v" = CLEANUP ] && { ( trap '' TERM; exec sleep 3.3 ) & v=PASS; }
 [ "\$v" = SHORT ] && { sleep 0.5; v=PASS; }
@@ -1039,6 +1041,19 @@ mkdir -p secret; echo s >secret/s.txt; vcommit s; v24="$(git rev-parse HEAD)"; :
 check "경량 기준을 넘은 경량은 코드 변경이면 판정을 받음" "grep -q \"send t9 \\[진행\\] V-24 커밋 ${v24:0:12} 검사·독립 검증 중(뒤에서)\" '$WORK/hc.log' && ! grep -q 'send t9 \\[완료\\] V-24' '$WORK/hc.log'"
 wait_for "\\[완료\\] V-24 x" "$WORK/hc.log"
 set_env 's/^HERDR_LIGHT_DENY_PATHS=.*/HERDR_LIGHT_DENY_PATHS=/' "$P/.agents/harness.env"
+# 자동으로 뜬 검증 끄기(root-kms-ingest A-03 2026-12-06: 취소 명령이 없어 PID를 찾아 TERM했고 판정 표에 ERROR가 남았다)
+git -C "$VG" worktree add -q "$V/v25" -b v25 main; assign V-25 "$V/v25"; cd "$V/v25"
+echo CANCEL >"$V/verdict.next"; echo c25 >c25.txt; vcommit c25; rm -f "$V/cancel.child"; : >"$WORK/hc.log"
+"$R" "[완료] V-25 x" >/dev/null 2>&1
+for _ in $(seq 1 150); do [ -s "$V/cancel.child" ] && break; sleep 0.2; done
+lk25="$WORK/cache/herdr/verify/demo/worker-13-V-25"; vp25="$(cat "$lk25.lockd/pid" 2>/dev/null)"
+out="$(HERDR_ROLE=orchestrator "$VF" --cancel --role worker-13 V-25 2>&1)"; rc=$?
+wait_for '검증 취소\] V-25' "$WORK/hc.log"; sleep 1
+check "herdr-verify --cancel은 그 역할·작업의 검증을 TERM으로 끝내고 검증 세션·worktree·잠금을 정리하며 판정 표에 줄을 남기지 않음" "[ $rc -eq 0 ] && [ -n '$vp25' ] && printf '%s' \"\$out\" | grep -q '취소했다' && ! kill -0 '$vp25' 2>/dev/null && ! kill -0 \"\$(cat '$V/cancel.child')\" 2>/dev/null && ! awk -F'\t' '\$4==\"V-25\"' '$D/verdicts.tsv' | grep -q . && [ ! -e '$lk25.lockd' ] && [ ! -e '$lk25' ]"
+check "취소된 검증의 뒤 실행은 [완료]·판정 없음 대신 작성 세션에 취소를 한 번만 알림" "[ \"\$(grep -c 'send t13 \\[검증 취소\\] V-25' '$WORK/hc.log')\" -eq 1 ] && ! grep -q 'send t9 \\[완료\\] V-25' '$WORK/hc.log' && ! grep -q 'V-25 없음' '$WORK/hc.log' && ! grep -q 'V-25 커밋 .* 독립 검증 실패' '$WORK/hc.log'"
+out="$(HERDR_ROLE=orchestrator "$VF" --cancel --role worker-13 V-25 2>&1)"; rc=$?
+check "도는 검증이 없으면 --cancel은 끝 코드 1" "[ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q '취소할 검증이 없다'"
+echo PASS >"$V/verdict.next"
 set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"; cd "$V/v3"
 set_env 's/^HERDR_VERIFY_MAX_ROUNDS=.*/HERDR_VERIFY_MAX_ROUNDS=2/' "$P/.agents/harness.env"
 n0="$(wc -l <"$V/agent.log")"; echo c3 >>c.txt; vcommit more; out="$("$VF" V-03 2>&1)"; rc=$?
@@ -2757,7 +2772,7 @@ check "역할 경계: 코드·방향 문서 편집 막음(Claude 편집, Codex p
 check "역할 경계: 검사·테스트·빌드 실행 막음" "rblocks Bash 'make check' && rblocks Bash 'cd docs/.worktrees/x && go test ./...' && rblocks Bash 'npx vitest run' && rblocks Bash '.agents/bin/herdr-check --affected main' && rblocks Bash 'herdr-verify A-01' && rblocks Bash \"bash -c 'npm test'\""
 check "역할 경계: 병합·이력 변경과 상태 문서 밖 커밋 막음" "rblocks Bash 'git merge --ff-only b' && rblocks Bash 'git -C x rebase main' && rblocks Bash 'git push' && rblocks Bash 'git worktree remove docs/.worktrees/x' && rblocks Bash 'git add src/a.go && git commit -m x'"
 check "역할 경계: 상태 문서·세션 장부·임시 파일 편집과 그 커밋은 통과" "rg orchestrator Edit '$P/docs/status/status-board.md' && rg orchestrator Write '$P/docs/progress/2026-11-22--x.md' && rg orchestrator Write \"\$HOME/.claude/herdr/handoff/demo/session-ledger.md\" && rg orchestrator Bash 'git add docs/status/work-plan.md && git commit -q -m \"상태판\"' && rg orchestrator Bash 'H=~/.claude/herdr/handoff/demo; printf x >> \$H/received.tsv'"
-check "역할 경계: 조회, 지시 메시지 안의 명령 이름, 도움말은 통과" "rg orchestrator Bash 'herdr-check --status-of abc1234; herdr-verify --status A-01; git log -3; git merge-base --is-ancestor a main; git worktree list' && rg orchestrator Bash 'hc send t1 \"[병합] herdr-check --affected main 뒤 git merge --ff-only\"' && rg orchestrator Bash 'herdr-verify -h'"
+check "역할 경계: 조회, 지시 메시지 안의 명령 이름, 도움말은 통과" "rg orchestrator Bash 'herdr-check --status-of abc1234; herdr-verify --status A-01; herdr-verify --cancel --role worker-2 A-01; git log -3; git merge-base --is-ancestor a main; git worktree list' && rg orchestrator Bash 'hc send t1 \"[병합] herdr-check --affected main 뒤 git merge --ff-only\"' && rg orchestrator Bash 'herdr-verify -h'"
 check "역할 경계: macOS 임시 폴더(/private/tmp)와 BSD sed -i '' 로 고치는 세션 장부는 통과(root-auth 보고)" "rg orchestrator Bash \"cat > /private/tmp/claude-501/p/s/scratchpad/h1.txt <<'EOF'
 x
 EOF\" && rg orchestrator Bash \"sed -i '' 's/| worker-1 | (띄우는 중) |/| worker-1 | t1m5 |/' ~/.claude/herdr/handoff/demo/session-ledger.md\" && rblocks Bash \"sed -i '' 's/a/b/' src/a.go\""

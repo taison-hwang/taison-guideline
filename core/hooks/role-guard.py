@@ -210,7 +210,7 @@ def classify_command(cmd, cwd=None, staged=None, depth=0, changed=None):
             continue
         if name == "herdr-check" and not any(a in ("--status", "--status-of") for a in args):
             found.append(("check", "herdr-check " + " ".join(args)))
-        elif name == "herdr-verify" and "--status" not in args and any(not a.startswith("-") for a in args):
+        elif name == "herdr-verify" and not any(a in ("--status", "--cancel") for a in args) and any(not a.startswith("-") for a in args):
             found.append(("check", "herdr-verify " + " ".join(args)))
         elif name == "herdr-queue" and args[:1] == ["run"]:
             found.append(("check", "herdr-queue run"))

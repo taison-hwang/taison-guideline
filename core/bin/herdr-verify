@@ -5,6 +5,7 @@
 #   herdr-verify --focus "<메모>" <작업 ID>    지적이 틀렸다고 볼 때 근거 명령과 출력을 넘겨 다시 판정받는다
 #   herdr-verify --status [--sha S] <작업 ID>  그 패치의 판정: "PASS|ISSUES|BLOCKED <SHA> <기록>" 또는 NONE
 #   herdr-verify --probe [--sha S] <작업 ID>   이 설정이면 내장 Agent로 검증하는지: agent 또는 other(아무것도 띄우거나 만들지 않는다)
+#   herdr-verify --cancel [--role R] <작업 ID> 그 역할(기본 이 세션)·작업의 도는 검증을 끝낸다. 판정을 남기지 않는다(그 검증의 끝 코드 143)
 #   --sha S: 검증할 커밋(기본 HEAD), --criteria 파일: [배정] 원문이 없을 때 수용 기준
 # 검증 세션을 따로 띄우지 않는다. harness.env의 HERDR_VERIFIER_TOOL·MODEL·EFFORT(비면 워커 설정)로 헤드리스 세션
 # (codex exec | claude -p)을 그 SHA에 고정한 검증 전용 worktree에서 띄운다. 작성자의 worktree, 설명, 맥락은 넘기지 않는다.
@@ -37,15 +38,17 @@
 #   timeout 명령은 있으면 바깥 안전판으로 쓰고, 없어도(macOS 기본) 감시 루프가 상한을 재어 묶음째 끊는다.
 set -uo pipefail
 BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-usage() { sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
+usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
 AGENT_HOOK="$BIN/../hooks/verify-agent.py"
 
-mode=run sha="" focus="" criteria=""
+mode=run sha="" focus="" criteria="" cancel_role=""
 while [[ $# -gt 0 && "$1" == --* ]]; do
   case "$1" in
     --bg) mode=bg ;;
     --status) mode=status ;;
     --probe) mode=probe ;;
+    --cancel) mode=cancel ;;
+    --role) [[ $# -ge 2 ]] || usage; cancel_role="$2"; shift ;;
     --sha) [[ $# -ge 2 ]] || usage; sha="$2"; shift ;;
     --focus) [[ $# -ge 2 ]] || usage; focus="$2"; shift ;;
     --criteria) [[ $# -ge 2 ]] || usage; criteria="$2"; shift ;;
@@ -59,6 +62,20 @@ task="$1"
 case "$task" in *[$'\t\n\r\\']*) echo "작업 ID에 탭·줄바꿈·CR·역슬래시를 쓸 수 없다" >&2; exit 2 ;; esac
 : "${HERDR_ROLE:?HERDR_ROLE이 없다. herdr-session으로 띄운 세션에서 쓴다}"
 : "${HERDR_PROJECT:?HERDR_PROJECT가 없다. herdr-session으로 띄운 세션에서 쓴다}"
+if [[ $mode == cancel ]]; then
+  # 검증은 같은 역할·작업의 잠금(<검증 worktree>.lockd/pid)을 쥔 채 돈다. 그 프로세스가 TERM을 받으면 검증 세션 묶음을 끝내고
+  # worktree·잠금을 거두며 판정 줄 없이 143으로 끝난다(run_agent의 TERM 처리)
+  role="${cancel_role:-$HERDR_ROLE}"
+  case "$role" in "" | *[!A-Za-z0-9._-]*) echo "역할 이름이 맞지 않다: $role" >&2; exit 2 ;; esac
+  lk="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/$HERDR_PROJECT/$role-$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_').lockd"
+  p="$(cat "$lk/pid" 2>/dev/null)"
+  [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null || { echo "취소할 검증이 없다($role $task)." >&2; exit 1; }
+  kill -TERM "$p"
+  for _ in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  kill -0 "$p" 2>/dev/null && { echo "검증(PID $p)이 60초 안에 끝나지 않았다. 다시 부르거나 [차단]으로 올린다." >&2; exit 1; }
+  echo "독립 검증을 취소했다($role $task, PID $p). 판정은 남기지 않았다."
+  exit 0
+fi
 git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "작업한 git 저장소 안에서 실행한다." >&2; exit 2; }
 sha="$(git rev-parse --verify --quiet "${sha:-HEAD}^{commit}")" || { echo "커밋을 찾지 못했다: ${sha:-HEAD}" >&2; exit 2; }
 dir="$HOME/.claude/herdr/handoff/$HERDR_PROJECT"

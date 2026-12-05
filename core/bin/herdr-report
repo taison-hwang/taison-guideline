@@ -36,6 +36,7 @@
 # 판정이 없으면 검사·검증을 시작하지 않고 "먼저 herdr-verify <작업 ID>"를 안내하고 끝 코드 3으로 거절한다(전경·--bg 모두,
 # 뒤로 가기 전에). 판정 PASS 뒤 다시 보내면 지금처럼 검사를 거쳐 [완료]가 간다. 검증과 검사가 차례로 돈다.
 # ISSUES면 그 커밋의 검사는 거둔다(대기·실행 중인 줄은 herdr-queue drop --running, checks.tsv 에 DROPPED — 실패 아님). BLOCKED는 검사를 끝까지 둔다.
+# 함께 돌던 검증이 herdr-verify --cancel로 끝나면(끝 코드 143, 판정 없음) [완료]를 보내지 않고 이 세션에 [검증 취소]만 한 번 보낸다.
 # 같은 역할의 검사는 검사 폴더 하나를 같이 쓰므로 잠금(herdr-lock.sh, mkdir — flock 없는 맥에서도 걸림)으로 차례로 돈다.
 # 메인 체크아웃에서 보내는 워커의 [완료]는 커밋된 HEAD만 본다. 다른 세션의 변경이 섞여 있으므로 그 자리에서 검사하지 않고,
 # PASS 기록이 없으면 --bg처럼 깨끗한 검사용 worktree에서 검사한다.
@@ -322,6 +323,11 @@ tell_verdict() { # "ISSUES|BLOCKED <SHA> <기록>" → 작성 세션에 [판정]
   tell_author_once "$1" "[판정] $task $vres $short $vrec — ${message%%\]*}]를 보내지 않았다. $note"
   send "[진행] $task 커밋 $short 독립 검증 $vres, 작성 세션이 고치는 중"
 }
+tell_cancel() { # herdr-verify --cancel로 끝난 검증(끝 코드 143): [완료]·"판정 없음" 대신 작성 세션에 한 번만 알린다.
+  # 취소한 쪽(작성 세션 또는 Orchestrator)이 이미 알고 있으므로 Orchestrator에는 [진행]을 보내지 않는다
+  [[ -n "${HC_TERMINAL_ID:-}" ]] && hc send "$HC_TERMINAL_ID" "[검증 취소] $task 커밋 $short — 독립 검증이 취소돼(herdr-verify --cancel) ${message%%\]*}]를 보내지 않았다. 다시 받으려면 herdr-report --bg로 다시 보낸다." >/dev/null
+  return 0
+}
 tree_pids() { local c; echo "$1"; for c in $(ps -eo pid=,ppid= | awk -v p="$1" '$2 == p { print $1 }'); do tree_pids "$c"; done; }
 
 if [[ $mode == run ]]; then
@@ -410,6 +416,7 @@ if [[ $mode == run ]]; then
           PASS\ *) label="$label · $(verify_label "$vstate")" ;;
           ISSUES\ * | BLOCKED\ *) tell_verdict "$vstate"; exit 0 ;;
           *)
+            [[ $vrc -eq 143 ]] && { tell_cancel; exit 0; }
             why="$(tail -n 3 "$vout" 2>/dev/null | tr '\n' ' ')"
             [[ $vrc -eq 5 ]] && why="검증 횟수 초과. 남은 지적과 반박 근거를 적어 [차단]으로 올린다"
             [[ $vrc -eq 6 ]] && why="검증 도구가 판정을 남기지 못했다(하네스·도구 오류, 횟수에 세지 않음). $why 원인을 풀면 herdr-report --bg로 다시 보내고, 반복되면 [차단]"
@@ -436,6 +443,7 @@ if [[ $mode == run ]]; then
        if [[ -n "$vpid" && "$early" != BLOCKED ]]; then # 판정은 herdr-verify 가 verdicts.tsv 에 남긴다. 작성 세션에만 알린다(완료 보고는 보내지 않는다)
          wait "$vpid"; vrc=$?
          vstate="$("$BIN/herdr-verify" --status --sha "$bg_sha" "$task" 2>/dev/null)"
+         [[ $vrc -eq 143 && "$vstate" != PASS\ * && "$vstate" != ISSUES\ * && "$vstate" != BLOCKED\ * ]] && { tell_cancel; exit 0; }
          tell_author_once "$vstate" "[판정] $task ${vstate:-없음(끝 코드 $vrc)} — 검사 FAIL 뒤 끝난 독립 검증이다. 기록: ${vstate##* } 출력: $vout"
        fi ;;
   esac

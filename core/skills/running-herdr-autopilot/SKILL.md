@@ -96,6 +96,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | 상태 주기 조회 켜기·끝내기(Commander) | `herdr-watch --poll on [--idle 초] [--every 초] "<목표>"`, `herdr-watch --poll done "<근거>"`, `herdr-watch --poll status` | `상태 조회: 켰다`·`끝냈다(done)` 줄 |
 | 세션 정리·끝내기 | `herdr-clear [--send "<메시지>"] <role>`, `hc kill <t>` | 끝 코드 0 |
 | 검사·독립 검증 | `herdr-check`, `herdr-verify [--bg] <작업 ID>` | 기록(`herdr-check --status`, `herdr-verify --status <작업 ID>`) |
+| 자동으로 뜬 독립 검증 끄기(사용자가 검증을 빼기로 정했을 때) | `herdr-verify --cancel [--role <워커 role>] <작업 ID>` | `독립 검증을 취소했다` 줄. 판정 표에 줄이 남지 않고 작성 세션에 `[검증 취소]`가 간다 |
 | 사용자 알림·캐시 정리 | `herdr-notify "<제목>" "<본문>"`, `herdr-clean` | |
 | 하네스 고장 보고 | `herdr-harness-report <출처> "<요약>"`(자세한 내용은 표준 입력) | 출력된 보고함 파일 경로 |
 
