@@ -2817,6 +2817,13 @@ m2="$(git -C "$WORK/mm-wt" rev-parse HEAD)"; : >"$WORK/hcm.log"
 mm "$WORK/mm-wt" "[병합대기] M-03 mm1 y" >/dev/null
 for _ in $(seq 1 100); do grep -q 'send t9 \[병합대기\] M-03' "$WORK/hcm.log" && break; sleep 0.2; done
 check "user: 검사 기록이 없는 SHA는 사용자에게 넘기기 전에 전체 검사를 뒤에서 돌리고 PASS면 [병합대기]" "grep -q \"send t9 \\[병합대기\\] M-03 mm1 y · 검사 PASS $m2\" '$WORK/hcm.log'"
+set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=1/' "$P/.agents/harness.env"; : >"$WORK/hcm.log"
+printf '{"prompt":"<hc from=\\"t1\\">[배정] M-04 등급: 경량 — 문구\\n수용 기준: 문구가 바뀐다"}' | PATH="$WORK/stubm:$PATH" HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start >/dev/null
+out="$(mm "$WORK/mm-wt" "[병합대기] M-04 mm1 z")"; rc=$?
+check "user: 경량 기준 안의 경량 코드 변경은 독립 검증 없이 [병합대기]" "[ $rc = 0 ] && grep -q \"send t9 \\[병합대기\\] M-04 mm1 z · 검사 PASS $m2\" '$WORK/hcm.log'"
+out="$(mm "$WORK/mm-wt" "[병합대기] M-05 mm1 z")"; rc=$?
+check "user: 일반 작업의 코드 변경은 독립 검증 PASS 없이 [병합대기]를 보내지 않음" "[ $rc = 1 ] && printf '%s' \"\$out\" | grep -q '독립 검증 PASS가 없다'"
+set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
 : >"$WORK/mm-push.log"; printf '#!/bin/sh\nexit 0\n' >"$WORK/stubm/herdr"; cp "$WORK/stubm/herdr" "$WORK/stubm/notify-send"; chmod +x "$WORK/stubm/herdr" "$WORK/stubm/notify-send"
 (cd "$M" && PATH="$WORK/stubm:$PATH" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_ROLE=orchestrator HERDR_PROJECT=mmdemo "$MR" "[병합대기] M-01 PR mm1, 사용자 병합 필요" >/dev/null 2>&1)
 rm -f "$WORK/stubm/herdr" "$WORK/stubm/notify-send"

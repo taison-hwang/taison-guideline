@@ -29,7 +29,7 @@
 # 병합 뒤 전체 검사는 프로젝트에 하나씩 차례로 돌고, 차례가 왔을 때 기본 브랜치 HEAD를 검사하므로 연달은 병합은 한 번에 덮는다.
 # 실패하면 Orchestrator에 "[진행] <작업> 병합 뒤 전체 검사 FAIL <SHA>"를 보낸다. 기록은 역할 merged에 남는다.
 # 독립 검증([배정]에 `독립 검증:` 항목이 있거나, 작업 worktree에서 기본 브랜치와 갈라진 뒤 문서(docs/*, *.md) 밖의 파일을
-# 바꾼 작업(HERDR_VERIFY_CODE=1, 기본). 경량 포함): [완료]는 그 패치의 판정 PASS(herdr-verify)가 있어야 가고,
+# 바꾼 작업(HERDR_VERIFY_CODE=1, 기본). 경량은 경량 기준을 넘거나 금지 경로를 바꿨을 때만): [완료]는 그 패치의 판정 PASS(herdr-verify)가 있어야 가고,
 # "독립 검증 PASS <SHA> <기록>"을 붙인다. 판정이 없으면 --bg처럼 검사와 검증 서브에이전트를 함께 뒤에서 돌리고 둘 다 PASS면
 # [완료]를 보낸다. ISSUES·BLOCKED면 검사가 끝나기를 기다리지 않고 바로 이 세션에 [판정]을, Orchestrator에 [진행]을 한 번 보낸다.
 # 내장 Agent 조합(워커 Claude Code + 검증 도구 claude, herdr-verify --probe가 agent): 스크립트는 Agent를 부를 수 없으므로
@@ -172,6 +172,12 @@ light_over() { # 기준 커밋. 경량 기준을 넘으면 이유를 출력한�
     done
   done < <(git diff --no-renames --name-only "$mb" HEAD)
   set +f
+}
+
+code_verify() { # 작업 ID 기준 커밋. HERDR_VERIFY_CODE=1에서 코드 변경이라 자동 검증할 작업이면 참. 경량 기준 안의 경량은 빼고(사용자 결정 2026-12-06)
+  [[ "$HERDR_VERIFY_CODE" == 1 ]] && code_changed "$2" || return 1
+  [[ "$(grade_of "$1")" == 경량 && -z "$(light_over "$2")" ]] && return 1
+  return 0
 }
 
 code_changed() { # 기준 커밋. 갈라진 뒤 문서 밖의 파일을 바꿨으면 참
@@ -492,7 +498,7 @@ if [[ $gated -eq 1 ]]; then
       exit 1
     fi
     main_head="$(git -C "$(dirname "$common")" rev-parse HEAD)"
-    if [[ "$(verify_of "$task")" == 필요 ]] || { [[ "$HERDR_VERIFY_CODE" == 1 ]] && code_changed "$main_head"; }; then
+    if [[ "$(verify_of "$task")" == 필요 ]] || code_verify "$task" "$main_head"; then
       vstate="$("$BIN/herdr-verify" --status --sha "$target_sha" "$task" 2>/dev/null)"
       [[ "$vstate" == PASS\ * ]] || { echo "이 패치(${target_sha:0:12})는 독립 검증 PASS가 없다. 먼저 [완료] 관문으로 판정을 받은 뒤 보낸다." >&2; exit 1; }
       message="$message · $(verify_label "$vstate")"
@@ -547,7 +553,7 @@ if [[ $gated -eq 1 ]]; then
   need_verify="" light=""
   if [[ "$message" == "[완료]"* ]]; then
     if [[ "$(verify_of "$(task_of "$message")")" == 필요 ]]; then need_verify=1
-    elif [[ "$HERDR_VERIFY_CODE" == 1 && $linked -eq 1 ]] && code_changed "$main_head"; then need_verify=1; fi
+    elif [[ $linked -eq 1 ]] && code_verify "$(task_of "$message")" "$main_head"; then need_verify=1; fi
   fi
   if [[ -n "$need_verify" ]]; then
     case "$("$BIN/herdr-verify" --status --sha "$target_sha" "$(task_of "$message")" 2>/dev/null)" in
