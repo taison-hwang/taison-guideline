@@ -18,7 +18,7 @@
 
 ### 다음 세션 재개 메모
 
-- worktree `docs/.worktrees/light-verify`(브랜치 light-verify)에 KMS-FIX-01의 시험만 커밋돼 있다. 코드 수정 전 선행 실패를 smoke로 확인하던 중 세션을 끝냈다. 재개하면 이 worktree에서 `bash tests/smoke.sh`를 다시 돌려 V-23이 실패(경량 기준 안인데 독립 검증이 뜸)하는지 먼저 본다.
+- 2026-12-06 light-verify 브랜치에서 KMS-FIX-01(c4d9d2e, V-23 시험 보정 22f5bb7)·KMS-FIX-02(be9ced8)·KMS-FIX-03(73948c9)을 구현했다. 선행 실패와 뮤테이션은 smoke 부분 실행으로 확인했고, 전체 `bash tests/smoke.sh`는 통과 885·실패 0이다. main 병합·독립 검증은 메인 세션이 한다. 옛 V-23은 앞 시험(V-01)이 기본 브랜치에 넣은 m.txt와 겹쳐 코드 변경 없이 통과했었다(22f5bb7에서 고침). 전체 smoke의 herdr-timeout 시험은 기계 전체의 `sleep 5`·`sleep 6`을 pgrep으로 보므로, 같은 기계에서 그런 프로세스가 돌면 거짓 실패한다.
 - main은 origin보다 5커밋 앞서고 아직 push하지 않았다(사용자 요청은 pull 뒤 push, 조건은 smoke 통과). 푸시 전 main에서 smoke 전체 통과를 확인한다. 직전 실행 871/2 실패는 GNU stat 시험 결함이었고 3e1af30에서 고쳤다(고친 뒤 결과 미확인).
 - 분석 근거(읽기만): root-kms-ingest `docs/status/decisions.tsv`(2026-12-05~06 A-01·R-04·R-05·A-03 줄), 그 프로젝트 handoff 폴더의 판정 표(A-01 판정 8회), `docs/status/index.md:199·227·235`.
 - 고치지 않고 남긴 것: A-01 검증 반복은 매번 실제 결함이었고, 다시 검증 범위 제한·반복 지적 원칙은 정본에 이미 있다(57f1059, herdr-verify 다시 검증 절). `[배정]` 보충이 원문을 덮던 문제는 정본에서 이미 덧붙이기로 고쳐졌고 root-kms-ingest는 옛 판(dc70261)이라 sync로 해결된다. R-05 알림·기록 불일치는 옛 판 기록만 있어 재현하지 못했다(미확인). 다른 저장소 SHA의 [병합완료] 거절(R-04)은 근거가 부족해 보류했다.
