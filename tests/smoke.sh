@@ -215,7 +215,7 @@ check "AGENTS.md에 표시가 한 줄만 있으면 스킬을 복사하기 전에
 echo "== 프로젝트 지침 장치(.agents/project)"
 PI="$P/.agents/project/instructions.md"
 check "init이 프로젝트 지침 파일을 만든다(이름 치환, 채울 항목)" "grep -q '프로젝트 지침 — demo' '$PI' && grep -q '^- 검사 명령: <' '$PI'"
-check "새 지침 파일의 권한은 umask를 따른다(mktemp의 0600이 아니다)" "[ \"\$(stat -f %Lp '$PI' 2>/dev/null || stat -c %a '$PI')\" = \"\$(printf '%o' \$((0666 & ~0\$(umask))))\" ]"
+check "새 지침 파일의 권한은 umask를 따른다(mktemp의 0600이 아니다)" "[ \"\$(stat -c %a '$PI' 2>/dev/null || stat -f %Lp '$PI')\" = \"\$(printf '%o' \$((0666 & ~0\$(umask))))\" ]"
 check "하네스 블록이 프로젝트 지침 폴더를 가리킨다" "grep -q '^- 프로젝트 지침: .*\.agents/project/instructions\.md' '$P/AGENTS.md'"
 check "새 프로젝트의 AGENTS.md에는 프로젝트 규칙을 채우는 칸이 없다(한 곳에만 둔다)" "! grep -q '^- 검사 명령: <' '$P/AGENTS.md'"
 printf '# 우리 지침\n- 고유 규칙 XYZ\n' >"$PI"; echo '- 워커 전용' >"$P/.agents/project/worker.md"; echo '- 검증 전용' >"$P/.agents/project/verifier.md"
@@ -257,7 +257,7 @@ printf '# 지침\n\n## 프로젝트 규칙\n- 시작\n```sh\n```~\n# 안쪽\n```
 (umask 077; "$ROOT/bin/harness" init "$PG" >/dev/null 2>&1); PGI="$PG/.agents/project/instructions.md"
 check "닫는 펜스는 연 문자만(\`\`\`~는 닫지 않음), 세 칸까지 들여쓴 '##'도 절의 끝" "grep -qx '# 안쪽' '$PGI' && ! grep -q '들여쓴 제목 뒤' '$PGI' && grep -qx -- '- 들여쓴 제목 뒤' '$PG/AGENTS.md'"
 check "<…> 꼴과 작은따옴표 제목 붙은 상대 링크도 새 위치에 맞춤" "grep -qF \"[s](<../../docs/spec notes.md>) [q](../../docs/q.md 'q')\" '$PGI'"
-check "새 지침 파일은 umask를 따르고, 옮긴 뒤 AGENTS.md의 권한은 그대로" "[ \"\$(stat -f %Lp '$PGI' 2>/dev/null || stat -c %a '$PGI')\" = 600 ] && [ \"\$(stat -f %Lp '$PG/AGENTS.md' 2>/dev/null || stat -c %a '$PG/AGENTS.md')\" = 640 ]"
+check "새 지침 파일은 umask를 따르고, 옮긴 뒤 AGENTS.md의 권한은 그대로" "[ \"\$(stat -c %a '$PGI' 2>/dev/null || stat -f %Lp '$PGI')\" = 600 ] && [ \"\$(stat -c %a '$PG/AGENTS.md' 2>/dev/null || stat -f %Lp '$PG/AGENTS.md')\" = 640 ]"
 PL="$WORK/proj-link"; mkdir -p "$PL"; printf '# 지침\n\n## 프로젝트 규칙\n- 링크 쪽 규칙\n' >"$WORK/real-agents.md"; ln -s "$WORK/real-agents.md" "$PL/AGENTS.md"
 "$ROOT/bin/harness" init "$PL" >/dev/null 2>&1
 check "AGENTS.md가 심볼릭 링크면 링크는 두고 링크 대상의 절을 옮김" "[ -L '$PL/AGENTS.md' ] && ! grep -q '링크 쪽 규칙' '$WORK/real-agents.md' && grep -qx -- '- 링크 쪽 규칙' '$PL/.agents/project/instructions.md'"
