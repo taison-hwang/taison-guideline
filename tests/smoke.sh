@@ -1029,7 +1029,7 @@ mkdir -p docs; echo n >docs/n.md; vcommit doc; n0="$(wc -l <"$V/agent.log")"; : 
 "$R" "[완료] V-22 x" >/dev/null 2>&1
 check "문서만 바꾼 경량은 검증 없이 곧바로 보냄" "grep -q 'send t9 \\[완료\\] V-22 x · 가벼운 검사' '$WORK/hc.log' && ! grep -q '독립 검증' '$WORK/hc.log' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
 git -C "$VG" worktree add -q "$V/v23" -b v23 main; lassign V-23; cd "$V/v23"
-echo m >m.txt; vcommit m; n0="$(wc -l <"$V/agent.log")"; : >"$WORK/hc.log"
+echo v23 >v23.txt; vcommit v23; n0="$(wc -l <"$V/agent.log")" # 파일 이름은 앞 시험이 기본 브랜치에 넣은 것(m.txt 등)과 겹치지 않게; : >"$WORK/hc.log"
 "$R" "[완료] V-23 x" >/dev/null 2>&1
 check "경량 기준 안의 경량은 코드를 바꿔도 자동 검증 없이 곧바로 보냄" "grep -q 'send t9 \\[완료\\] V-23 x · 가벼운 검사' '$WORK/hc.log' && ! grep -q '독립 검증' '$WORK/hc.log' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
 set_env 's/^HERDR_LIGHT_DENY_PATHS=.*/HERDR_LIGHT_DENY_PATHS="secret\/*"/' "$P/.agents/harness.env"
