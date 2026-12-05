@@ -42,12 +42,13 @@ usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2; }
 AGENT_HOOK="$BIN/../hooks/verify-agent.py"
 
 mode=run sha="" focus="" criteria="" cancel_role=""
+set_mode() { [[ $mode == run ]] || { echo "모드 플래그(--bg·--status·--probe·--cancel)는 하나만 쓴다" >&2; exit 2; }; mode="$1"; }
 while [[ $# -gt 0 && "$1" == --* ]]; do
   case "$1" in
-    --bg) mode=bg ;;
-    --status) mode=status ;;
-    --probe) mode=probe ;;
-    --cancel) mode=cancel ;;
+    --bg) set_mode bg ;;
+    --status) set_mode status ;;
+    --probe) set_mode probe ;;
+    --cancel) set_mode cancel ;;
     --role) [[ $# -ge 2 ]] || usage; cancel_role="$2"; shift ;;
     --sha) [[ $# -ge 2 ]] || usage; sha="$2"; shift ;;
     --focus) [[ $# -ge 2 ]] || usage; focus="$2"; shift ;;
@@ -57,6 +58,7 @@ while [[ $# -gt 0 && "$1" == --* ]]; do
   shift
 done
 [[ $# -eq 1 && -n "$1" ]] || usage
+[[ -z "$cancel_role" || $mode == cancel ]] || { echo "--role은 --cancel과 함께만 쓴다" >&2; exit 2; }
 task="$1"
 # 작업 ID는 verdicts.tsv의 칸과 awk -v 값으로 그대로 들어간다: 칸·줄을 나누거나 awk가 풀어 읽는 글자를 받으면 다른 작업의 줄을 끼워 넣을 수 있다
 case "$task" in *[$'\t\n\r\\']*) echo "작업 ID에 탭·줄바꿈·CR·역슬래시를 쓸 수 없다" >&2; exit 2 ;; esac
@@ -68,12 +70,24 @@ if [[ $mode == cancel ]]; then
   role="${cancel_role:-$HERDR_ROLE}"
   case "$role" in "" | *[!A-Za-z0-9._-]*) echo "역할 이름이 맞지 않다: $role" >&2; exit 2 ;; esac
   lk="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/$HERDR_PROJECT/$role-$(printf '%s' "$task" | tr -c 'A-Za-z0-9._-' '_').lockd"
+  is_verify() { ps -o command= -p "$1" 2>/dev/null | grep -q 'herdr-verify'; }
   p="$(cat "$lk/pid" 2>/dev/null)"
   [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null || { echo "취소할 검증이 없다($role $task)." >&2; exit 1; }
-  kill -TERM "$p"
-  for _ in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
-  kill -0 "$p" 2>/dev/null && { echo "검증(PID $p)이 60초 안에 끝나지 않았다. 다시 부르거나 [차단]으로 올린다." >&2; exit 1; }
-  echo "독립 검증을 취소했다($role $task, PID $p). 판정은 남기지 않았다."
+  is_verify "$p" || { echo "잠금의 PID $p는 herdr-verify가 아니다(낡은 잠금의 번호가 다른 프로세스에 다시 쓰임). 끄지 않았다: $lk" >&2; exit 1; }
+  while [[ -n "$p" ]]; do
+    kill -TERM "$p"
+    for _ in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$p" 2>/dev/null && { echo "검증(PID $p)이 60초 안에 끝나지 않았다. 다시 부르거나 [차단]으로 올린다." >&2; exit 1; }
+    echo "독립 검증을 취소했다($role $task, PID $p). 판정은 남기지 않았다."
+    # 같은 작업의 잠금을 기다리던 검증은 앞 것이 풀리면 2초 안에 잠금을 쥔다(herdr-lock.sh의 대기 간격). 쥐면 그것도 끈다
+    q="" next=""
+    for _ in $(seq 1 30); do
+      q="$(cat "$lk/pid" 2>/dev/null)"
+      [[ -n "$q" && "$q" != "$p" ]] && kill -0 "$q" 2>/dev/null && is_verify "$q" && { next="$q"; break; }
+      sleep 0.1
+    done
+    p="$next"
+  done
   exit 0
 fi
 git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "작업한 git 저장소 안에서 실행한다." >&2; exit 2; }

@@ -24,11 +24,17 @@ case "${1:-}" in
     full="$(printf '%s' "$input" | jq -r '.prompt // ""')"
     prompt="$(printf '%s' "$full" | head -c 2000)"
     # [병합완료]를 보낸 작업에 늦게 온 하네스 알림([판정]·[검사 …]·[검증 취소])은 보고할 새 내용이 없다. 이 턴은 보고를 요구하지
-    # 않는다(root-kms-ingest R-05 2026-12-06: 알림마다 새 내용 없는 [진행]을 되풀이)
+    # 않는다(root-kms-ingest R-05 2026-12-06: 알림마다 새 내용 없는 [진행]을 되풀이). 지시([배정]·[병합])나 다른 메시지(<hc 둘 이상)가
+    # 함께 왔거나, 병합 뒤 같은 작업을 다시 [배정]받았으면 면제하지 않는다
     note_re='^(<hc[^>]*>)?[[:space:]]*\[(판정|검사[^]]*|검증 취소)\][[:space:]]+([^[:space:]]+)'
-    if [[ "$prompt" =~ $note_re ]] &&
-      [[ "$(awk -F'\t' -v r="$HERDR_ROLE" -v t="${BASH_REMATCH[3]}" '$3 == r && $6 == t { g = $5 } END { print g }' "$dir/reports.tsv")" == 병합완료 ]]; then
-      date +%s >"$reported_file"
+    order_re='(^|'$'\n''|>)[[:space:]]*\[(배정|병합)\]'
+    if [[ "$prompt" =~ $note_re ]]; then
+      ntask="${BASH_REMATCH[3]}"
+      if ! [[ "$full" =~ $order_re ]] && [[ "$(printf '%s' "$full" | grep -o '<hc' | wc -l)" -le 1 ]]; then
+        merged="$(awk -F'\t' -v r="$HERDR_ROLE" -v t="$ntask" '$3 == r && $6 == t { g = $5; e = $1 } END { if (g == "병합완료") print e }' "$dir/reports.tsv")"
+        assigned="$(awk -F'\t' -v r="$HERDR_ROLE" -v t="$ntask" '$3 == r && $5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv")"
+        [[ -n "$merged" && "$assigned" -lt "$merged" ]] && date +%s >"$reported_file"
+      fi
     fi
     if [[ "$prompt" =~ \[(배정|병합)\][[:space:]]+([^[:space:]]+) ]]; then
       tag="${BASH_REMATCH[1]}"

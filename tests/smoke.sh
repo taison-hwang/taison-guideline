@@ -528,6 +528,17 @@ sleep_until_next_second
 printf '%s\n' '{"prompt":"M5-01 병합 뒤 로그를 한 번 더 본다"}' | "$TURN" start
 check "[병합완료] 뒤라도 하네스 알림이 아닌 턴은 그대로 막음" "echo '{}' | '$TURN' stop | jq -e '.decision == \"block\"' >/dev/null"
 sleep_until_next_second
+jq -nc --arg p $'[판정] M5-01 PASS abc1234 /x.md\n<hc from="t1">[배정] A-02 — 새 작업\n수용 기준: 된다</hc>' '{prompt: $p}' | "$TURN" start
+check "늦은 알림에 [배정]이 함께 붙어 온 턴은 그대로 막음" "echo '{}' | '$TURN' stop | jq -e '.decision == \"block\"' >/dev/null"
+sleep_until_next_second
+jq -nc --arg p '<hc from="t5">[판정] M5-01 PASS abc1234 /x.md</hc><hc from="t1">M5-01 로그를 다시 봐 달라</hc>' '{prompt: $p}' | "$TURN" start
+check "메시지가 둘 이상(<hc 태그 둘) 붙어 온 턴은 그대로 막음" "echo '{}' | '$TURN' stop | jq -e '.decision == \"block\"' >/dev/null"
+sleep_until_next_second
+printf '%s\n' '{"prompt":"[배정] M5-01 — 병합 뒤 다시 손본다"}' | "$TURN" start
+sleep_until_next_second
+printf '%s\n' '{"prompt":"[판정] M5-01 PASS abc1234 /x.md"}' | "$TURN" start
+check "[병합완료] 뒤 같은 작업을 다시 [배정]받았으면 그 작업의 알림 턴은 그대로 막음" "echo '{}' | '$TURN' stop | jq -e '.decision == \"block\"' >/dev/null"
+sleep_until_next_second
 echo '{}' | "$TURN" start
 check "다음 턴에는 다시 막음" "echo '{}' | '$TURN' stop | jq -e .decision >/dev/null"
 G="$WORK/repo"; git init -q -b main "$G"; git -C "$G" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
@@ -1046,7 +1057,7 @@ mkdir -p docs; echo n >docs/n.md; vcommit doc; n0="$(wc -l <"$V/agent.log")"; : 
 "$R" "[완료] V-22 x" >/dev/null 2>&1
 check "문서만 바꾼 경량은 검증 없이 곧바로 보냄" "grep -q 'send t9 \\[완료\\] V-22 x · 가벼운 검사' '$WORK/hc.log' && ! grep -q '독립 검증' '$WORK/hc.log' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
 git -C "$VG" worktree add -q "$V/v23" -b v23 main; lassign V-23; cd "$V/v23"
-echo v23 >v23.txt; vcommit v23; n0="$(wc -l <"$V/agent.log")" # 파일 이름은 앞 시험이 기본 브랜치에 넣은 것(m.txt 등)과 겹치지 않게; : >"$WORK/hc.log"
+echo v23 >v23.txt; vcommit v23; n0="$(wc -l <"$V/agent.log")"; : >"$WORK/hc.log" # 파일 이름은 앞 시험이 기본 브랜치에 넣은 것(m.txt 등)과 겹치지 않게
 "$R" "[완료] V-23 x" >/dev/null 2>&1
 check "경량 기준 안의 경량은 코드를 바꿔도 자동 검증 없이 곧바로 보냄" "grep -q 'send t9 \\[완료\\] V-23 x · 가벼운 검사' '$WORK/hc.log' && ! grep -q '독립 검증' '$WORK/hc.log' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
 set_env 's/^HERDR_LIGHT_DENY_PATHS=.*/HERDR_LIGHT_DENY_PATHS="secret\/*"/' "$P/.agents/harness.env"
@@ -1078,6 +1089,39 @@ printf '%s\tx\tworker-13\ts\t병합완료\tV-26\t%s\t\t[병합완료] V-26\n' "$
 touch "$V/gate.open"
 for _ in $(seq 1 150); do cat "$D"/.worker-13.bg-V-26-*.out 2>/dev/null | grep -q '병합완료' && break; sleep 0.2; done; sleep 0.5
 check "뒤 실행은 그 작업의 [병합완료] 뒤면 [완료]를 다시 보내지 않음" "cat '$D'/.worker-13.bg-V-26-*.out | grep -q '병합완료' && ! grep -q 'send t9 \\[완료\\] V-26' '$WORK/hc.log'"
+# 모드 플래그는 하나만(--status --bg가 role-guard의 조회 예외로 검증을 띄우지 못하게)
+"$VF" --cancel --bg V-25 >/dev/null 2>&1; r1=$?; "$VF" --status --bg V-25 >/dev/null 2>&1; r2=$?; "$VF" --role worker-13 --status V-25 >/dev/null 2>&1; r3=$?
+check "herdr-verify는 모드 플래그 둘(--cancel --bg, --status --bg)과 --cancel 없는 --role을 사용법 오류(2)로 거절" "[ $r1 -eq 2 ] && [ $r2 -eq 2 ] && [ $r3 -eq 2 ]"
+# 같은 작업의 잠금을 기다리던 검증도 함께 끈다
+git -C "$VG" worktree add -q "$V/v27" -b v27 main; assign V-27 "$V/v27"; cd "$V/v27"
+echo CANCEL >"$V/verdict.next"; echo c27 >c27.txt; vcommit c27; rm -f "$V/cancel.child"
+"$VF" V-27 >/dev/null 2>&1 & p27a=$!
+for _ in $(seq 1 150); do [ -s "$V/cancel.child" ] && break; sleep 0.2; done
+"$VF" V-27 >/dev/null 2>&1 & p27b=$!; sleep 1
+out="$("$VF" --cancel V-27 2>&1)"; rc=$?; wait $p27a $p27b 2>/dev/null
+check "--cancel은 같은 작업의 잠금을 기다리던 검증도 끄고 판정 줄을 남기지 않음" "[ $rc -eq 0 ] && ! kill -0 $p27a 2>/dev/null && ! kill -0 $p27b 2>/dev/null && [ \"\$(printf '%s' \"\$out\" | grep -c '취소했다')\" -ge 2 ] && ! awk -F'\t' '\$4==\"V-27\"' '$D/verdicts.tsv' | grep -q . && [ ! -e '$WORK/cache/herdr/verify/demo/worker-13-V-27.lockd' ]"
+# 잠금의 PID가 herdr-verify가 아니면(번호가 다른 프로세스에 다시 쓰임) TERM을 보내지 않는다
+sleep 97.9 & foreign=$!; mkdir -p "$WORK/cache/herdr/verify/demo/worker-13-V-27.lockd"; echo "$foreign" >"$WORK/cache/herdr/verify/demo/worker-13-V-27.lockd/pid"
+out="$("$VF" --cancel V-27 2>&1)"; rc=$?
+check "--cancel은 잠금 PID가 herdr-verify가 아니면 끄지 않음" "[ $rc -eq 1 ] && kill -0 $foreign && printf '%s' \"\$out\" | grep -q 'herdr-verify가 아니다'"
+kill $foreign; wait $foreign 2>/dev/null; rm -rf "$WORK/cache/herdr/verify/demo/worker-13-V-27.lockd"
+# 검사 FAIL 뒤 끝까지 돌던 검증을 취소해도 취소만 한 번 알린다
+git -C "$VG" worktree add -q "$V/v29" -b v29 main; assign V-29 "$V/v29"; cd "$V/v29"
+echo CANCEL >"$V/verdict.next"; touch broken.txt; vcommit broken29; rm -f "$V/cancel.child"; : >"$WORK/hc.log"
+"$R" "[완료] V-29 x" >/dev/null 2>&1
+wait_for 'send t13 \[검사 FAIL\] V-29' "$WORK/hc.log"
+for _ in $(seq 1 150); do [ -s "$V/cancel.child" ] && break; sleep 0.2; done
+"$VF" --cancel V-29 >/dev/null 2>&1; wait_for '검증 취소\] V-29' "$WORK/hc.log"; sleep 1
+check "검사 FAIL 뒤 취소된 검증은 판정 없음 대신 취소를 한 번만 알림" "[ \"\$(grep -c 'send t13 \\[검증 취소\\] V-29' '$WORK/hc.log')\" -eq 1 ] && ! grep -q 'send t13 \\[판정\\] V-29' '$WORK/hc.log'"
+# 바뀐 줄이 HERDR_LIGHT_MAX_LINES를 넘은 경량은 코드 변경이면 판정을 받는다
+echo PASS >"$V/verdict.next"
+set_env 's/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=1/' "$P/.agents/harness.env"
+git -C "$VG" worktree add -q "$V/v28" -b v28 main; lassign V-28; cd "$V/v28"
+printf 'a\nb\n' >v28.txt; vcommit v28; v28="$(git rev-parse HEAD)"; : >"$WORK/hc.log"
+"$R" "[완료] V-28 x" >/dev/null 2>&1
+check "바뀐 줄이 경량 상한을 넘은 경량은 코드 변경이면 판정을 받음" "grep -q \"send t9 \\[진행\\] V-28 커밋 ${v28:0:12} 검사·독립 검증 중(뒤에서)\" '$WORK/hc.log' && ! grep -q 'send t9 \\[완료\\] V-28' '$WORK/hc.log'"
+wait_for "\\[완료\\] V-28 x" "$WORK/hc.log"
+set_env 's/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=150/' "$P/.agents/harness.env"
 echo PASS >"$V/verdict.next"
 set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"; cd "$V/v3"
 set_env 's/^HERDR_VERIFY_MAX_ROUNDS=.*/HERDR_VERIFY_MAX_ROUNDS=2/' "$P/.agents/harness.env"
@@ -2863,6 +2907,11 @@ out="$(mm "$WORK/mm-wt" "[병합대기] M-04 mm1 z")"; rc=$?
 check "user: 경량 기준 안의 경량 코드 변경은 독립 검증 없이 [병합대기]" "[ $rc = 0 ] && grep -q \"send t9 \\[병합대기\\] M-04 mm1 z · 검사 PASS $m2\" '$WORK/hcm.log'"
 out="$(mm "$WORK/mm-wt" "[병합대기] M-05 mm1 z")"; rc=$?
 check "user: 일반 작업의 코드 변경은 독립 검증 PASS 없이 [병합대기]를 보내지 않음" "[ $rc = 1 ] && printf '%s' \"\$out\" | grep -q '독립 검증 PASS가 없다'"
+set_env 's/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=1/' "$P/.agents/harness.env"
+printf '{"prompt":"<hc from=\\"t1\\">[배정] M-06 등급: 경량 — 문구\\n수용 기준: 문구가 바뀐다"}' | PATH="$WORK/stubm:$PATH" HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start >/dev/null
+out="$(mm "$WORK/mm-wt" "[병합대기] M-06 mm1 z")"; rc=$?
+check "user: 바뀐 줄이 경량 상한을 넘은 경량은 독립 검증 PASS 없이 [병합대기]를 보내지 않음" "[ $rc = 1 ] && printf '%s' \"\$out\" | grep -q '독립 검증 PASS가 없다'"
+set_env 's/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=150/' "$P/.agents/harness.env"
 set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
 : >"$WORK/mm-push.log"; printf '#!/bin/sh\nexit 0\n' >"$WORK/stubm/herdr"; cp "$WORK/stubm/herdr" "$WORK/stubm/notify-send"; chmod +x "$WORK/stubm/herdr" "$WORK/stubm/notify-send"
 (cd "$M" && PATH="$WORK/stubm:$PATH" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_ROLE=orchestrator HERDR_PROJECT=mmdemo "$MR" "[병합대기] M-01 PR mm1, 사용자 병합 필요" >/dev/null 2>&1)
