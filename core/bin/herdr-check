@@ -176,13 +176,17 @@ case "${1:-}" in
     shift
     [[ -n "$HERDR_CHECK_FILE_CMD" ]] || exit 3
     rc=0 group=()
+    # bash 3.2는 process substitution의 끝 코드를 돌려주지 않는다. 고르기 실패와 볼 파일 없음을 가르려고 파일로 받는다
+    groups="$(mktemp "${TMPDIR:-/tmp}/herdr-check-files.XXXXXX")" || exit 1
+    trap 'rm -f "$groups"' EXIT
+    "$BIN/herdr-check-files" "$SELF_ROOT" "$@" >"$groups" || { echo "빠른 검사가 볼 파일을 고르지 못했다($BIN/herdr-check-files 실패). 검사를 돌리지 않았다" >&2; exit 1; }
     # herdr-check-files가 묶음마다 최상위, 파일들, 빈 항목을 NUL로 끊어 낸다. 검사 명령이 표준 입력을 읽어도 되게 3번으로 받는다
     while IFS= read -r -d '' item <&3; do
       if [[ -n "$item" ]]; then group+=("$item"); continue; fi
       cmd="$(with_files "$HERDR_CHECK_FILE_CMD" "${group[@]:1}")"
       out="$(cd "${group[0]}" && run_limited "$cmd" 2>&1)" || { rc=1; printf '빠른 검사 실패: %s\n%s\n' "$cmd" "$(printf '%s\n' "$out" | tail -n 40)" >&2; }
       group=()
-    done 3< <("$BIN/herdr-check-files" "$SELF_ROOT" "$@")
+    done 3<"$groups"
     exit $rc
     ;;
   '') ;;

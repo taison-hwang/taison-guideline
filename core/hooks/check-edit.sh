@@ -2,7 +2,7 @@
 # 편집 직후 빠른 검사(PostToolUse). Claude Edit·Write·MultiEdit·NotebookEdit와 Codex apply_patch가 고친 파일만
 # HERDR_CHECK_FILE_CMD로 검사하고, 실패하면 끝 코드 2와 stderr로 에이전트에게 돌려줘 그 자리에서 고치게 한다.
 # 테스트는 돌리지 않는다(편집마다 돈다). 전체 검사는 [완료] 관문(herdr-report)이 맡는다.
-# 검사 명령이 없거나 hook 자체가 실패하면 조용히 넘어간다. 편집을 막는 것은 검사 실패뿐이다.
+# 검사 명령이 없거나 hook 자체가 실패하면 조용히 넘어간다. 에이전트에게 돌려주는 것은 herdr-check의 끝 코드 1(검사 실패, 볼 파일을 고르지 못함)뿐이다.
 case "${HERDR_ROLE:-}" in commander | orchestrator) exit 0 ;; esac
 # jq가 없으면 이 hook은 아무것도 보지 못한다. 막지는 않고(뒤의 검사 관문이 다시 잡는다) 하네스 보고함에 남긴다
 command -v jq >/dev/null || { "$(dirname "$0")/../bin/herdr-harness-report" check-edit "jq가 없어 hook이 동작하지 않는다" </dev/null >/dev/null 2>&1; exit 0; }

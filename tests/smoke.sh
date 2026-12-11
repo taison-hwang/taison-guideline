@@ -421,6 +421,12 @@ out2="$(GIT_DIR="$FR/.git" edit_in "$OWN" "$FR/bad.txt")"; rc2=$?
 check "편집 hook: 물려받은 GIT_DIR·GIT_WORK_TREE가 있어도 저장소 밖 파일·다른 저장소의 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ] && [ $rc2 -eq 0 ] && [ -z \"\$out2\" ]"
 out="$(GIT_DIR="$FR/.git" edit_in "$OWN" "$OW/bad.txt")"; rc=$?
 check "편집 hook: 다른 저장소를 가리키는 GIT_DIR을 물려받아도 같은 저장소 worktree의 파일은 검사" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
+CT="$WORK/check-tmp"; mkdir -p "$CT"; chmod -x "$OWN/.agents/bin/herdr-check-files"
+out="$(TMPDIR="$CT" "$OWN/.agents/bin/herdr-check" --files "$OW/bad.txt" 2>&1)"; rc=$?; chmod +x "$OWN/.agents/bin/herdr-check-files"
+check "herdr-check --files: 볼 파일을 고르는 명령이 실행에 실패하면 통과로 끝내지 않고 끝 코드 1과 이유(임시 파일을 남기지 않음)" "[ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'herdr-check-files' && [ -z \"\$(ls -A '$CT')\" ]"
+out="$(TMPDIR="$CT" "$OWN/.agents/bin/herdr-check" --files "$WORK/out-bad.txt" 2>&1)"; rc=$?
+out2="$(TMPDIR="$CT" "$OWN/.agents/bin/herdr-check" --files "$OW/bad.txt" 2>&1)"; rc2=$?
+check "herdr-check --files: 볼 파일이 없으면 끝 코드 0, 검사가 실패하면 1(어느 쪽도 임시 파일을 남기지 않음)" "[ $rc -eq 0 ] && [ -z \"\$out\" ] && [ $rc2 -eq 1 ] && printf '%s' \"\$out2\" | grep -q '1:BAD' && [ -z \"\$(ls -A '$CT')\" ]"
 NG="$WORK/nogit"; mkdir -p "$NG"; cp -R "$OWN/.agents" "$NG/.agents"
 out="$(edit_in "$NG" "$WORK/out-bad.txt")"; rc=$?
 check "편집 hook: 하네스 프로젝트가 git 저장소가 아니어도 git 저장소 밖 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ]"
