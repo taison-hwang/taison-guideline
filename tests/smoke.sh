@@ -1555,7 +1555,7 @@ echo $$ >"$WORK/cache/herdr/check/demo/worker-busy.lockd/pid" # 살아 있는 �
 out="$(HERDR_PROJECT=demo "$P/.agents/bin/herdr-clean" --dry-run)"
 check "herdr-clean --dry-run은 지우지 않고 쓰는 중인 것은 건드리지 않음" "printf '%s' \"\$out\" | grep -q '지움: check/demo/worker-old' && printf '%s' \"\$out\" | grep -q '쓰는 중이라 둔다: check/demo/worker-busy' && [ -d '$WORK/cache/herdr/check/demo/worker-old' ]"
 mkdir -p "$WORK/tmp/go-build111" "$WORK/tmp/go-build222"; touch "$WORK/tmp/go-build111/a" "$WORK/tmp/go-build222/a"
-touch -d '2 days ago' "$WORK/tmp/go-build111/a" "$WORK/tmp/go-build111" "$WORK/tmp/go-build222"
+touch -t "$(date -v-2d +%Y%m%d%H%M 2>/dev/null || date -d '2 days ago' +%Y%m%d%H%M)" "$WORK/tmp/go-build111/a" "$WORK/tmp/go-build111" "$WORK/tmp/go-build222"
 out="$(HERDR_PROJECT=demo "$P/.agents/bin/herdr-clean" --dry-run)"
 check "herdr-clean은 하루 넘게 손대지 않은 go-build만 지울 것으로 고름(안의 파일이 새로우면 둠)" "printf '%s' \"\$out\" | grep -q 'go-build111' && ! printf '%s' \"\$out\" | grep -q 'go-build222' && [ -d '$WORK/tmp/go-build111' ]"
 set_env 's/^HERDR_MIN_DISK_GB=.*/HERDR_MIN_DISK_GB=999999/' "$P/.agents/harness.env"
