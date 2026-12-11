@@ -1546,6 +1546,8 @@ cd "$V/v1"; echo ag1 >ag1.txt; vcommit ag1; ag1="$(git rev-parse HEAD)"; n0="$(w
 out="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; rc=$?; id="$(printf '%s' "$out" | req_id)"; rq="$D/agent-verify/$id.json"
 check "[S-A·S-G] 워커 claude·검증 claude: claude -p를 띄우지 않고 내장 Agent 요청을 만들어 부를 방법을 알림(끝 코드 8)" "[ $rc -eq 8 ] && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && [ -s '$rq' ] && printf '%s' \"\$out\" | grep -q 'subagent_type \"herdr-verifier\"' && [ \"\$(jq -r .status '$rq')\" = pending ]"
 check "요청: 설정 모델·effort(비면 fable·medium), 검증 전용 worktree, [배정] 원문 프롬프트" "[ \"\$(jq -r '.model + \" \" + .effort' '$rq')\" = 'fable medium' ] && [ -d \"\$(jq -r .wt '$rq')\" ] && jq -r .prompt '$rq' | grep -q '목표: x' && jq -r .prompt '$rq' | grep -qF \"\$(jq -r .wt '$rq')\""
+jq -r .prompt "$rq" >"$V/prompt.agent"; both() { [ "$(grep -l -- "$1" "$V/prompt.last" "$V/prompt.agent" 2>/dev/null | wc -l | tr -d ' ')" = 2 ]; } # 헤드리스(앞 시험의 마지막 프롬프트)와 내장 Agent 프롬프트 둘 다
+check "검증 프롬프트(헤드리스·내장 Agent 공통): 대기열 실행은 전경에서 끝까지 기다리고(백그라운드로 넣고 응답을 끝내지 않음), 마지막 메시지의 마지막 줄이 판정 줄" "both '전경에서 끝까지 기다린다' && both '백그라운드로 넣고 응답을 끝내지 않는다' && both '마지막 메시지의 마지막 줄에 판정 줄'"
 out2="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; rc=$?
 check "[S-E] 같은 패치로 다시 부르면 같은 요청을 다시 알림(새 요청·worktree 없음)" "[ $rc -eq 8 ] && printf '%s' \"\$out2\" | grep -qF 'herdr-verify $id' && [ \"\$(ls '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = 1 ]"
 d1="$(pre_json "herdr-verify $id 참고: 작성자는 안전하다고 본다" | dec)"; d2="$(pre_json "herdr-verify $id" general-purpose | dec)"
