@@ -1888,6 +1888,18 @@ pre_json "herdr-verify $i25" herdr-verifier toolu_s25 "$mt25" >/dev/null
 tres "$mt25" toolu_s25 '[{"type":"text","text":"Agent terminated early due to an API error: 429"}]' null
 echo s25b >s25.txt; vcommit s25b; out="$("$VF" --criteria "$V/crit.txt" S-25 2>&1)"; rc=$?; i25b="$(printf '%s' "$out" | req_id)"
 check "[S-M] 다른 패치로 부를 때도 오류로 끝난 실행 중 요청은 닫고 보류 없이 새 요청(결과 내용이 목록이고 is_error가 없어도 API 오류 문구로 알아봄)" "[ $rc -eq 8 ] && [ -n '$i25b' ] && [ '$i25b' != '$i25' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q25')\" = 'done ERROR' ] && [ \"\$(rows S-25)\" = 'ERROR ' ]"
+# 열린 요청을 확인하는 hook이 실패하면(여기서는 깨진 요청 파일) 열린 요청이 없다고 읽지 않는다: 실행 중인 검증의 worktree를 지우고 새 요청을 만들게 된다
+echo s26 >s26.txt; vcommit s26; i26="$("$VF" --criteria "$V/crit.txt" S-26 2>&1 | req_id)"; q26="$D/agent-verify/$i26.json"; mt26="$V/main26.jsonl"; w26="$(jq -r .wt "$q26")"
+pre_json "herdr-verify $i26" herdr-verifier toolu_s26 "$mt26" >/dev/null
+echo '[1]' >"$D/agent-verify/broken.json"; out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?; rm -f "$D/agent-verify/broken.json"
+n26() { ls "$D"/agent-verify/hv.worker-13.S-26.*.json | wc -l | tr -d ' '; }
+check "[S-E] 열린 요청을 확인하는 hook이 실패하면 멈춤(끝 코드 2, 실행 중인 검증의 worktree·요청 그대로, 새 요청 없음)" "[ $rc -eq 2 ] && [ \"\$(cat '$w26/.herdr-owner')\" = 'agent:$i26' ] && [ \"\$(jq -r .status '$q26')\" = running ] && [ \"\$(n26)\" = 1 ] && [ -z \"\$(rows S-26)\" ]"
+tres "$mt26" toolu_s26 '[{"type":"text","text":null}]' true
+out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?; i26b="$(printf '%s' "$out" | req_id)"
+check "[S-M] 오류 결과의 글이 문자열이 아니어도(text null) ERROR 한 줄로 닫고 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i26b' ] && [ '$i26b' != '$i26' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q26')\" = 'done ERROR' ] && [ \"\$(rows S-26)\" = 'ERROR ' ]"
+pre_json "herdr-verify $i26b" herdr-verifier toolu_s26b "$mt26" >/dev/null; tres "$mt26" toolu_s26b '"HTTP 429"' true
+out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?
+check "[S-M] 다시 부를 때 닫은 ERROR로 HERDR_VERIFY_MAX_ERRORS에 닿으면 새 요청을 만들지 않고 끝 코드 7" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '검증 도구 오류 반복' && [ \"\$(rows S-26)\" = 'ERROR ERROR ' ] && [ \"\$(n26)\" = 2 ] && [ ! -e '$w26' ]"
 # 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
 echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
 python3 -c 'import fcntl, sys, time, json

@@ -172,15 +172,17 @@ reuse_verdict() { # 같은 패치의 판정이 있으면 다시 검증하지 않
 # macOS awk는 en_US.UTF-8에서 한글 문자열을 모두 같다고 본다("진행" == "병합완료"가 참). 한글을 비교하는 awk는 LC_ALL=C로 돌린다
 since="$(LC_ALL=C awk -F'\t' -v t="$task" '$5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv" 2>/dev/null)"
 rounds="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 != "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
-errors="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 == "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
 if [[ $mode != probe && "${rounds:-0}" -ge "$HERDR_VERIFY_MAX_ROUNDS" ]]; then
   notify "[판정] $task 검증 횟수 초과(${rounds}/${HERDR_VERIFY_MAX_ROUNDS}) ${sha:0:12} — 더 검증하지 않는다. 남은 지적과 반박 근거를 적어 herdr-report \"[차단] $task …\"로 Orchestrator에 올린다."
   exit 5
 fi
-if [[ $mode != probe && "${errors:-0}" -ge "$HERDR_VERIFY_MAX_ERRORS" && -z "$focus" ]]; then
+error_cap() { # ERROR 줄을 다시 세어($errors) 상한에 닿았으면 띄우지 않고 끝낸다. 열린 요청을 정리하다 ERROR로 닫은 뒤(S-M)에도 부른다
+  errors="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 == "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
+  [[ $mode != probe && "${errors:-0}" -ge "$HERDR_VERIFY_MAX_ERRORS" && -z "$focus" ]] || return 0
   notify "[판정] $task 검증 도구 오류 반복(${errors}번) ${sha:0:12} — 도구가 판정 없이 끝났다(기록: verdicts.tsv의 ERROR 줄). 원인을 풀었으면 herdr-verify --focus \"<푼 내용>\"로 다시, 아니면 herdr-report \"[차단] $task …\"로 올린다."
   exit 7
-fi
+}
+error_cap
 
 # 도구·모델·effort: 검증 설정, 비면 워커 설정(effort는 high). 설정 모델은 도구가 같을 때만 쓴다
 if [[ -n "$HERDR_VERIFIER_TOOL" ]]; then
@@ -385,13 +387,17 @@ read_spec
 # 워커가 Claude Code면 codex를 고른 경우에도 본다(codex 실패 뒤 내장 Agent로 넘어간 요청을 다시 돌리거나 그 worktree를 덮지 않게)
 if [[ -n "$agent" || "$worker_tool" == claude ]]; then
   mkdir -p "$areq"
-  read -r open_kind open_id < <(python3 "$AGENT_HOOK" pending "$areq" "$HERDR_ROLE" "$task" "$patch" "$spec_sha")
+  # hook이 실패했는데 열린 요청이 없다고 읽으면 아래에서 실행 중인 검증의 worktree를 지운다
+  open="$(python3 "$AGENT_HOOK" pending "$areq" "$HERDR_ROLE" "$task" "$patch" "$spec_sha")" ||
+    { echo "열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending 실패, 요청 폴더 $areq). 검증 worktree를 건드리지 않고 멈춘다." >&2; exit 2; }
+  read -r open_kind open_id <<<"$open"
   [[ "${open_kind:-}" == OPEN ]] && agent_stage "$open_id"
   if [[ "${open_kind:-}" == BUSY ]]; then
     busy_sha="$(jq -r .sha "$areq/$open_id.json")"
     notify "[판정] $task 검증 보류 ${sha:0:12} — 앞 검증 요청(패치 ${busy_sha:0:12}, 다른 패치이거나 바뀌기 전 [배정] 원문)의 내장 Agent 검증(요청 $open_id)이 돌고 있어 새 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha $busy_sha $task 로 보고, 기록된 뒤 다시 보낸다."
     exit 7
   fi
+  error_cap
 fi
 [[ -e "$record" ]] && record="${record%.md}-$(date +%s).md" # 기다리는 동안 앞 시도가 같은 번호로 ERROR 기록을 남겼을 수 있다
 git worktree prune 2>/dev/null

@@ -152,6 +152,42 @@ class FailureLifecycleTest(unittest.TestCase):
         self.assertTrue(Path(self.req["wt"]).exists())
         self.assertEqual(self.rows(), [])
 
+    def main_transcript(self, *lines):
+        path = self.root / "main.jsonl"
+        path.write_text("".join((x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)) + "\n" for x in lines))
+        req = dict(self.req, main_transcript=str(path))
+        agent.save(self.requests / "current.json", req)
+        return req
+
+    def test_call_result_of_any_shape_is_read_without_raising(self):
+        def result(content, **more):
+            return {"type": "user", "message": {"content": [dict({"type": "tool_result", "tool_use_id": "call-1", "content": content}, **more)]}}
+
+        api = "Agent terminated early due to an API error: 429"
+        cases = [("오류 표시가 있고 글이 null", [result([{"type": "text", "text": None}], is_error=True)], "내용 없는 오류 결과(is_error)"),
+                 ("오류 표시가 있고 내용이 숫자", [result(5, is_error=True)], "내용 없는 오류 결과(is_error)"),
+                 ("오류 표시가 있고 내용이 객체", [result({"type": "text", "text": "x"}, is_error=True)], "내용 없는 오류 결과(is_error)"),
+                 ("글 조각에 문자열이 아닌 것이 섞임", [result([{"type": "text", "text": 7}, "call-1", None, {"type": "text", "text": api}])], api),
+                 ("오류 표시 없이 글이 null", [result([{"type": "text", "text": None}])], ""),
+                 ("오류 표시 없이 내용이 숫자", [result(5)], ""),
+                 ("읽지 못하는 줄 뒤의 오류 결과", ['"call-1"', '["call-1"]', {"message": "call-1"}, {"message": {"content": "call-1"}},
+                                         {"message": {"content": ["call-1", {"type": "tool_result", "tool_use_id": ["call-1"]}]}},
+                                         result("HTTP 429", is_error=True)], "HTTP 429")]
+        for name, lines, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(agent.call_error(self.main_transcript(*lines)), expected)
+        for name, change in [("tool_use_id가 문자열이 아님", {"tool_use_id": 7}), ("주 세션 기록 경로가 문자열이 아님", {"main_transcript": 7})]:
+            with self.subTest(name):
+                self.assertEqual(agent.call_error(dict(self.main_transcript(result("HTTP 429", is_error=True)), **change)), "")
+
+    def test_rerun_closes_running_request_whose_error_result_has_no_text(self):
+        self.main_transcript({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "call-1", "is_error": True, "content": [{"type": "text", "text": None}]}]}})
+        with patch("builtins.print"):
+            agent.pending(str(self.requests), "worker-1", "current", "patch")
+        self.assertEqual((self.read()["status"], self.read()["result"]), ("done", "ERROR"))
+        self.assertEqual(len(self.rows()), 1)
+
     def test_final_message_is_the_handback_report_only_when_it_is_the_last_action(self):
         def said(text):
             return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}

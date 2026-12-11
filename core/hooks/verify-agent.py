@@ -45,7 +45,8 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
   S-H Agent 호출 실패(fail, 세션·tool_use_id 일치) 무시                            done: ERROR 줄, 자기 worktree 정리   무시
   S-M herdr-verify 호출이 본 Agent 호출 오류      -                                수명 안: done: ERROR 줄, 자기         -
       (pending. 주 세션 기록에 그 tool_use_id의                                     worktree 정리 → S-A(패치·원문이
-      tool_result가 is_error이거나 API 오류 문구)                                   같든 다르든)
+      tool_result가 is_error이거나 API 오류 문구)                                   같든 다르든. ERROR가 상한에 닿으면
+                                                                                 만들지 않고 rc 7)
   S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G(S-M이 아니면)  (새로 만든다: S-A)
       (pending)                                수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
   S-F herdr-verify 호출·패치나 [배정] 원문이       superseded(줄 없음) → S-A         그대로, 보류 rc 7(S-M이 아니면. 줄   (S-A)
@@ -387,29 +388,32 @@ def fail(d):
 
 def call_error(req):
     """주 세션 기록에 남은 그 Agent 호출의 결과(tool_result)가 오류면 그 내용. 결과가 없거나 오류가 아니거나(정상 결과, 에이전트가
-    자기 백그라운드 작업을 기다린다는 중간 안내) 기록을 읽지 못하면 빈 값."""
-    tuid = req.get("tool_use_id") or ""
-    if not tuid:
+    자기 백그라운드 작업을 기다린다는 중간 안내) 기록을 읽지 못하면 빈 값. 기록은 Claude Code가 쓰는 파일이라 꼴을 믿지 않는다:
+    기대한 꼴이 아닌 줄·조각은 건너뛴다."""
+    tuid, path = req.get("tool_use_id"), req.get("main_transcript")
+    if not isinstance(tuid, str) or not tuid or not isinstance(path, str):
         return ""
     try:
-        with open(req.get("main_transcript") or "", "rb") as f:
+        with open(path, "rb") as f:
             for line in f:
                 if tuid.encode("utf-8") not in line:  # 주 세션 기록은 수십 MB일 수 있어 그 호출이 든 줄만 JSON으로 푼다
                     continue
                 try:
                     d = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
-                content = (d.get("message") or {}).get("content") if isinstance(d, dict) else None
+                message = d.get("message") if isinstance(d, dict) else None
+                content = message.get("content") if isinstance(message, dict) else None
                 for x in content if isinstance(content, list) else []:
                     if not isinstance(x, dict) or x.get("type") != "tool_result" or x.get("tool_use_id") != tuid:
                         continue
                     body = x.get("content")
                     text = body if isinstance(body, str) else "".join(
-                        y.get("text", "") for y in (body or []) if isinstance(y, dict) and y.get("type") == "text")
+                        y["text"] for y in (body if isinstance(body, list) else [])
+                        if isinstance(y, dict) and y.get("type") == "text" and isinstance(y.get("text"), str))
                     if x.get("is_error") is True or text.lstrip().startswith(API_ERROR):
                         return text.strip() or "내용 없는 오류 결과(is_error)"
-    except OSError:
+    except (OSError, ValueError):
         return ""
     return ""
 
