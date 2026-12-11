@@ -619,7 +619,7 @@ mkdir -p "$WORK/clstub"
 # 가짜 hc: wait는 기다리는 동안 턴이 끝난 세션을, keys는 /clear가 적용돼 SessionStart hook이 source=clear로 불린 세션을 흉내 낸다.
 # clstub.source가 있으면 그 source로 불리고(/clear는 적용되지 않고 다른 일로 hook이 불림), clstub.nohook이 있으면 /clear 때 hook을 부르지 않는 세션이다.
 # clstub.term이 있으면 hook이 그 터미널에서 불린다(같은 역할의 다른 터미널이 그때 정리됨). clstub.slowwait가 있으면 wait가 --timeout(없으면 20초)만큼 걸린다.
-# clstub.slowkeys가 있으면 keys가 그 초만큼 걸린 뒤에 hook이 불리고, clstub.slowread가 있으면 read가 5초 걸린다
+# clstub.slowkeys가 있으면 keys가 그 초만큼 걸린 뒤에 hook이 불리고, clstub.slowread가 있으면 read가 5초 걸리고, clstub.readfail이 있으면 read가 실패한다
 cat >"$WORK/clstub/hc" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$WORK/hccl.log"
@@ -630,14 +630,14 @@ case "\$1" in
     [ ! -e "$WORK/clstub.wait" ] || mv "$WORK/clstub.wait" "$WORK/clstub.get" ;;
   keys) [ ! -e "$WORK/clstub.slowkeys" ] || sleep "\$(cat "$WORK/clstub.slowkeys")"
     [ -e "$WORK/clstub.nohook" ] || printf '{"source":"%s","session_id":"cl-1"}' "\$(cat "$WORK/clstub.source" 2>/dev/null || echo clear)" | HC_TERMINAL_ID="\$(cat "$WORK/clstub.term" 2>/dev/null || echo "\$2")" HERDR_TOOL=claude HERDR_ROLE=orchestrator HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" >/dev/null ;;
-  read) [ ! -e "$WORK/clstub.slowread" ] || sleep 5; cat "$WORK/clstub.screen" 2>/dev/null ;;
+  read) [ ! -e "$WORK/clstub.readfail" ] || exit 1; [ ! -e "$WORK/clstub.slowread" ] || sleep 5; cat "$WORK/clstub.screen" 2>/dev/null || : ;;
 esac
 EOF
 chmod +x "$WORK/clstub/hc"
 working='{"created_ms":5,"status":{"app":"claude-code","state":"working"}}'; idle='{"created_ms":5,"status":{"app":"claude-code","state":"done"}}' # 실제 hc get처럼 status는 객체
 idle_cx='{"created_ms":5,"status":{"app":"codex","state":"done"}}'; idle_na='{"created_ms":5,"status":"done"}' # Codex 세션, hc가 앱을 알려 주지 않는 세션
 clr() { PATH="$WORK/clstub:$PATH" HERDR_PROJECT=demo HERDR_CLEAR_IDLE_WAIT="$1" HERDR_CLEAR_CONFIRM_WAIT="${CLW:-3}" "$P/.agents/bin/herdr-clear" "${@:2}"; } # 쉬기를 기다릴 초, 인자…(정리 기록을 기다릴 초는 CLW, 기본 3: 가짜 keys가 실제 hook을 돌리는 시간을 넉넉히 둔다)
-cl_reset() { : >"$WORK/hccl.log"; rm -f "$WORK/clstub.wait" "$WORK/clstub.source" "$WORK/clstub.nohook" "$WORK/clstub.screen" "$WORK/clstub.term" "$WORK/clstub.slowwait" "$WORK/clstub.slowkeys" "$WORK/clstub.slowread"; date +%s >"$D/.orchestrator.clear-request"; echo 9 >"$D/.orchestrator.ctx"; echo "$1" >"$WORK/clstub.get"; }
+cl_reset() { : >"$WORK/hccl.log"; rm -f "$WORK/clstub.wait" "$WORK/clstub.source" "$WORK/clstub.nohook" "$WORK/clstub.screen" "$WORK/clstub.term" "$WORK/clstub.slowwait" "$WORK/clstub.slowkeys" "$WORK/clstub.slowread" "$WORK/clstub.readfail"; date +%s >"$D/.orchestrator.clear-request"; echo 9 >"$D/.orchestrator.ctx"; echo "$1" >"$WORK/clstub.get"; }
 cl_untouched() { ! grep -q '^send' "$WORK/hccl.log" && [ -f "$D/.orchestrator.clear-request" ] && [ -f "$D/.orchestrator.ctx" ]; }
 # Claude Code 세션(hc get의 앱이 claude-code)은 정리 근거를 장부의 clear 줄로 본다
 cl_started() { rm -f "$D/sessions.tsv"; echo '{"source":"startup","session_id":"cl-0"}' | HC_TERMINAL_ID=t61 HERDR_TOOL="$1" HERDR_ROLE=orchestrator HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" >/dev/null; } # 도구
@@ -665,6 +665,8 @@ check "herdr-clear: hc가 앱을 알려 주지 않으면 장부에서 이 터미
 # Codex는 /clear 뒤 첫 메시지를 받을 때에야 SessionStart hook을 부른다. 보내기 전에는 근거가 없어 화면의 거부 문구만 본다
 cl_started codex; cl_reset "$idle_cx"; : >"$WORK/clstub.nohook"; out="$(clr 0 orchestrator 2>"$WORK/clr.err")"; rc=$?
 check "herdr-clear: Codex 세션은 거부 문구가 없으면 메시지를 보내고, 확인하지 못했다고 알림" "[ $rc -eq 0 ] && grep -qx 'send t61 재개' '$WORK/hccl.log' && [ ! -f '$D/.orchestrator.clear-request' ] && grep -q '확인하지 못했다' '$WORK/clr.err'"
+cl_reset "$idle_cx"; : >"$WORK/clstub.nohook"; : >"$WORK/clstub.readfail"; CLW=2 clr 0 orchestrator >/dev/null 2>&1; rc=$?
+check "herdr-clear: 화면 읽기(hc read)가 실패하면 거부 문구가 없다고 보지 않음(끝 코드 3, 메시지를 보내지 않음)" "[ $rc -eq 3 ] && ! grep -q '^send' '$WORK/hccl.log' && cl_untouched"
 cl_reset "$idle_cx"; : >"$WORK/clstub.nohook"; echo "'/clear' is disabled while a task is in progress." >"$WORK/clstub.screen"; clr 0 orchestrator >/dev/null 2>&1; rc=$?
 check "herdr-clear: /clear가 거부되면(is disabled) 끝 코드 3" "[ $rc -eq 3 ] && grep -q '^keys' '$WORK/hccl.log' && cl_untouched"
 cl_reset "$idle_cx"; : >"$WORK/clstub.nohook"; : >"$WORK/clstub.slowread"; t0=$(date +%s); clr 0 orchestrator >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
