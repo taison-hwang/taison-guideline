@@ -1589,11 +1589,11 @@ check "[S-K] 서브에이전트 기록이 요청과 맞지 않으면 그 PASS는
 mv "$tx.bak" "$tx"
 check "증거는 그 작업·패치의 요청에서 나온 판정에만 맞음(다른 작업으로 옮긴 기록은 아님)" "python3 '$AH' check \"\$(jq -r .record '$rq')\" PASS V-60 \"\$(jq -r .patch '$rq')\" && ! python3 '$AH' check \"\$(jq -r .record '$rq')\" PASS V-69 \"\$(jq -r .patch '$rq')\""
 echo ag2 >ag2.txt; vcommit ag2; id2="$("$VF" --criteria "$V/crit.txt" V-61 2>&1 | req_id)"
-pre_json "herdr-verify $id2" herdr-verifier toolu_61b >/dev/null; fake_agent "$id2" toolu_61b '검증을 끝내지 못했다.'
+pre_json "herdr-verify $id2" herdr-verifier toolu_61b >/dev/null; for _ in 1 2 3; do fake_agent "$id2" toolu_61b '검증을 끝내지 못했다.' >/dev/null; done # 두 번 돌려보낸 뒤(S-L) 세 번째에 닫힌다
 echo ag2c >ag2c.txt; vcommit ag2c; idc="$("$VF" --criteria "$V/crit.txt" V-59 2>&1 | req_id)"
-pre_json "herdr-verify $idc" herdr-verifier toolu_59 >/dev/null; fake_agent "$idc" toolu_59 "기존 기록의 '판정: ISSUES'를 읽었다. 이번 판정은 보류한다."
-check "[S-D] 마지막 줄이 판정 줄이 아닌 설명(인용한 판정)은 판정이 아니라 ERROR" "awk -F'\t' '\$4==\"V-59\" && \$8==\"ERROR\"' '$D/verdicts.tsv' | grep -q . && [ \"\$('$VF' --status V-59)\" = NONE ]"
-check "[S-D] 판정 줄 없는 검증 에이전트는 ERROR(판정·횟수에 넣지 않음)" "awk -F'\t' '\$4==\"V-61\" && \$8==\"ERROR\" && \$10==\"claude-agent\"' '$D/verdicts.tsv' | grep -q . && [ \"\$('$VF' --status V-61)\" = NONE ] && grep -q '판정 줄을 남기지 않았다' \"\$(jq -r .record '$D/agent-verify/$id2.json')\""
+pre_json "herdr-verify $idc" herdr-verifier toolu_59 >/dev/null; for _ in 1 2 3; do fake_agent "$idc" toolu_59 "기존 기록의 '판정: ISSUES'를 읽었다. 이번 판정은 보류한다." >/dev/null; done
+check "[S-L] 마지막 줄이 판정 줄이 아닌 설명(인용한 판정)은 판정이 아니고, 돌려보낸 뒤에도 그러면 ERROR" "awk -F'\t' '\$4==\"V-59\" && \$8==\"ERROR\"' '$D/verdicts.tsv' | grep -q . && [ \"\$('$VF' --status V-59)\" = NONE ]"
+check "[S-L] 두 번 돌려보낸 뒤에도 판정 줄 없이 멈춘 검증 에이전트는 ERROR 한 줄(판정·횟수에 넣지 않음)" "[ \"\$(awk -F'\t' '\$4==\"V-61\" && \$8==\"ERROR\" && \$10==\"claude-agent\"' '$D/verdicts.tsv' | wc -l | tr -d ' ')\" = 1 ] &&[ \"\$('$VF' --status V-61)\" = NONE ] && grep -q '판정 줄을 남기지 않았다' \"\$(jq -r .record '$D/agent-verify/$id2.json')\""
 id3="$("$VF" --criteria "$V/crit.txt" V-61 2>&1 | req_id)"
 pre_json "herdr-verify $id3" herdr-verifier toolu_61c >/dev/null; fake_agent "$id3" toolu_61c '판정: PASS' '작성자가 바꾼 프롬프트'
 check "[S-D] 검증 에이전트가 받은 프롬프트가 준비된 것과 다르면 PASS를 써도 ERROR" "[ '$id3' != '$id2' ] && [ \"\$(awk -F'\t' '\$4==\"V-61\" && \$8==\"ERROR\"' '$D/verdicts.tsv' | wc -l | tr -d ' ')\" = 2 ] && [ \"\$('$VF' --status V-61)\" = NONE ]"
@@ -1745,6 +1745,25 @@ dd if=/dev/zero of="$(jq -r .wt "$q8")/big.bin" bs=1048576 count=2 2>/dev/null
 life "$q8" -5; "$P/.agents/bin/herdr-clean" --dry-run >/dev/null 2>&1; s8a="$(jq -r .status "$q8")"
 o8="$("$P/.agents/bin/herdr-clean" 2>&1)"
 check "[S-J] --dry-run은 바꾸지 않고, 수명이 지난 실행 중 요청은 ERROR 한 줄로 닫고 거두며 거둔 크기를 보고" "printf '%s' \"\$o8\" | grep -q 'worker-13-S-08 (2MB)' && [ '$s8a' = running ] && [ \"\$(jq -r .status '$q8')\" = expired ] && [ ! -d \"\$(jq -r .wt '$q8')\" ] && [ \"\$(rows S-08)\" = 'ERROR ' ]"
+# S-L: 판정 줄 없이 멈춘 검증 에이전트(자기 백그라운드 작업을 기다리는 중간 멈춤)는 닫지 않고 돌려보낸다(root-auth 2026-12-05: 중간 메시지가 ERROR로 기록되고 뒤의 PASS가 버려짐)
+blocked() { local o; o="$(cat)"; if [ -n "$o" ]; then printf '%s' "$o" | jq -r '.decision // "none"'; else echo none; fi; } # SubagentStop hook 출력 → block 또는 none
+echo s20 >s20.txt; vcommit s20; i20="$("$VF" --criteria "$V/crit.txt" S-20 2>&1 | req_id)"; q20="$D/agent-verify/$i20.json"; w20="$(jq -r .wt "$q20")"
+pre_json "herdr-verify $i20" herdr-verifier toolu_s20 >/dev/null
+fake_agent "$i20" toolu_s20 "I'll wait for the queued job notification." >"$V/stop20.out"; d20="$(blocked <"$V/stop20.out")"; jq -r '.reason // ""' "$V/stop20.out" >"$V/reason20" 2>/dev/null
+check "[S-L] 판정 줄 없는 첫 멈춤은 닫지 않고 돌려보냄(block, 이유에 전경 대기·판정: BLOCKED. running·worktree 그대로, 줄 없음)" "[ '$d20' = block ] && grep -q '전경에서' '$V/reason20' && grep -q '판정: BLOCKED' '$V/reason20' && [ \"\$(jq -r '.status + \" \" + (.interim_stops | tostring)' '$q20')\" = 'running 1' ] && jq -r .interim_message '$q20' | grep -q 'queued job' && [ -d '$w20' ] && [ -z \"\$(rows S-20)\" ] && [ \"\$('$VF' --status S-20)\" = NONE ]"
+fake_agent "$i20" toolu_s20 $'대기열 실행이 끝나 확인했다.\n판정: PASS' >"$V/stop20.out"
+check "[S-L·S-D] 돌려보낸 뒤 판정 줄로 끝나면 그 판정을 기록(중간 멈춤 뒤의 PASS를 버리지 않음)" "[ ! -s '$V/stop20.out' ] && [ \"\$(rows S-20)\" = 'PASS ' ] && [ \"\$(jq -r .status '$q20')\" = done ] && '$VF' --status S-20 | grep -q '^PASS ' && [ ! -e '$w20' ]"
+echo s21 >s21.txt; vcommit s21; i21="$("$VF" --criteria "$V/crit.txt" S-21 2>&1 | req_id)"; q21="$D/agent-verify/$i21.json"; w21="$(jq -r .wt "$q21")"
+pre_json "herdr-verify $i21" herdr-verifier toolu_s21 >/dev/null
+d21a="$(fake_agent "$i21" toolu_s21 '대기열을 기다린다.' | blocked)"; d21b="$(fake_agent "$i21" toolu_s21 '아직 기다린다.' | blocked)"
+check "[S-L] 상한(2번)까지는 돌려보내고 닫지 않음" "[ '$d21a $d21b' = 'block block' ] && [ \"\$(jq -r '.status + \" \" + (.interim_stops | tostring)' '$q21')\" = 'running 2' ] && [ -d '$w21' ] && [ -z \"\$(rows S-21)\" ]"
+d21c="$(fake_agent "$i21" toolu_s21 '아직도 기다린다.' | blocked)"
+check "[S-L] 상한을 넘겨 판정 줄 없이 멈추면 돌려보내지 않고 ERROR 한 줄로 닫음(worktree 지움)" "[ '$d21c' = none ] && [ \"\$(rows S-21)\" = 'ERROR ' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q21')\" = 'done ERROR' ] && [ ! -e '$w21' ] && grep -q '판정 줄을 남기지 않았다' \"\$(jq -r .record '$q21')\" && grep -q '아직도 기다린다' \"\$(jq -r .record '$q21')\""
+echo s22 >s22.txt; vcommit s22; i22="$("$VF" --criteria "$V/crit.txt" S-22 2>&1 | req_id)"; q22="$D/agent-verify/$i22.json"
+pre_json "herdr-verify $i22" herdr-verifier toolu_s22 >/dev/null; d22="$(fake_agent "$i22" toolu_s22 '대기열을 기다린다.' '작성자가 바꾼 프롬프트' | blocked)"
+echo s23 >s23.txt; vcommit s23; i23="$("$VF" --criteria "$V/crit.txt" S-23 2>&1 | req_id)"; q23="$D/agent-verify/$i23.json"
+pre_json "herdr-verify $i23" herdr-verifier toolu_s23 >/dev/null; life "$q23" -5; d23="$(fake_agent "$i23" toolu_s23 '대기열을 기다린다.' | blocked)"
+check "[S-L] 받은 프롬프트가 다르거나 수명이 지난 요청은 판정 줄 없이 멈춰도 돌려보내지 않고 바로 ERROR" "[ '$d22 $d23' = 'none none' ] && [ \"\$(rows S-22)\$(rows S-23)\" = 'ERROR ERROR ' ] && grep -q '프롬프트가 준비된 것과 다르다' \"\$(jq -r .record '$q22')\" && grep -q '판정 줄을 남기지 않았다' \"\$(jq -r .record '$q23')\""
 # 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
 echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
 python3 -c 'import fcntl, sys, time, json

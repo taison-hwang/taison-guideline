@@ -8,8 +8,9 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
         Agent: 요청 ID를 확인하고 prompt·model·effort를 요청에 준비된 값으로 바꿔 넣는다(updatedInput).
         prompt가 그 한 줄이 아니거나(덧붙임), 모르는·이미 시작한·만료된 요청이거나, 서브에이전트 안에서 부르면 거부한다.
         주 세션(agent_id 없음)이 판정 기록·verdicts.tsv·요청·검증 worktree·서브에이전트 기록을 직접 쓰는 것을 막는다.
-  stop  SubagentStop hook. herdr-verifier가 끝나면 마지막 메시지에서 판정 줄을 찾아 기록 파일과 verdicts.tsv 줄
-        (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 판정 줄이 없거나 받은 프롬프트가 준비된 것과 다르면 ERROR.
+  stop  SubagentStop hook. herdr-verifier가 응답을 끝내면 마지막 메시지에서 판정 줄을 찾아 기록 파일과 verdicts.tsv 줄
+        (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 받은 프롬프트가 준비된 것과 다르면 ERROR. 판정 줄 없이 멈추면
+        닫지 않고 돌려보내고(decision block), INTERIM_STOPS_MAX번 돌려보낸 뒤에도 그러면 ERROR.
   fail  PostToolUseFailure hook. 주 세션의 Agent 호출 실패가 요청의 세션·tool_use_id와 맞으면 ERROR 한 줄로 끝낸다.
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
@@ -33,8 +34,11 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
   S-B 맞는 Agent 호출(pre)                      수명 안: running, 바꿔 넣기       거부(이미 시작: 기다린다)          거부
                                                수명 밖: 닫기, 거부(다시 실행)
   S-C 다른 프롬프트·모르는 ID·서브에이전트 안(pre)  거부, 그대로                      거부, 그대로                      거부
-  S-D 에이전트 종료(stop, 세션·tool_use_id 일치) -                                done: 판정 줄(수명 밖·판정 줄 없음·  무시
-                                                                                 프롬프트 다름은 ERROR 줄)
+  S-D 에이전트 종료(stop, 세션·tool_use_id 일치) -                                done: 판정 줄(수명 밖·프롬프트 다름은   무시
+                                                                                 ERROR 줄)
+  S-L 판정 줄 없는 멈춤(stop, 일치는 S-D와 같고   -                                INTERIM_STOPS_MAX번까지: 그대로,     무시
+      프롬프트가 맞음)                                                             돌려보냄(block). 그 뒤·수명 밖:
+                                                                                 done: ERROR 줄
   S-H Agent 호출 실패(fail, 세션·tool_use_id 일치) 무시                            done: ERROR 줄, 자기 worktree 정리   무시
   S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G             (새로 만든다: S-A)
       (pending)                                수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
@@ -45,8 +49,10 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
   S-J herdr-clean(reclaim)                     수명 안: KEEP. 밖: 닫기, FREE      수명 안: KEEP. 밖: 닫기, FREE     FREE
       (--dry-run이면 바꾸지 않고 수명 밖은 FREE)
 
-불변식: 접수한 요청은 그 에이전트의 종료(S-D), 호출 실패(S-H), 수명 상한(S-E·S-J의 '수명 밖', S-D의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에
-판정 또는 ERROR 줄이 꼭 하나 남는다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
+불변식: 접수한 요청은 그 에이전트의 종료(S-D), 돌려보낸 뒤에도 판정 줄 없는 멈춤(S-L), 호출 실패(S-H), 수명 상한(S-E·S-J의 '수명 밖',
+S-D·S-L의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에 판정 또는 ERROR 줄이 꼭 하나 남는다. SubagentStop은 에이전트가 자기 백그라운드
+작업을 기다리며 응답을 끝낼 때도 오고 그 에이전트가 깨어나 끝나면 또 온다. 둘을 가르는 입력이 없어 판정 줄 없는 멈춤(S-L)은 요청과
+검증 worktree를 그대로 두고, 뒤에 온 판정 줄(S-D)을 기록한다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
 바뀌면 앞의 시작 전 요청을 다시 쓰지 않는다(S-F). herdr-verify는 [배정] 원문을 작업 잠금을 쥔 뒤에 읽어(S-A·S-E·S-F), 잠금을 기다리는
 사이 재배정되어도 옛 원문의 해시로 새 요청을 닫거나 옛 원문으로 요청을 만들지 않는다. 안내(S-G)는 그때의 상태 하나로 고른다. 다만 안내를 고른 뒤 다른 호출이
 그 요청을 시작하거나 끝내면(전경 herdr-verify 둘이 겹쳐 같은 안내를 받고 한쪽이 먼저 부른 경우), 안내대로 한 다른 호출은 S-B로
@@ -76,6 +82,9 @@ VERDICT_RE = re.compile(r"판정:\s*(PASS|ISSUES|BLOCKED)")
 VERDICT_LINE = re.compile(r"[*_`\s]*판정:\s*(PASS|ISSUES|BLOCKED)[*_`\s.]*")  # 마지막 줄 전체가 판정 줄일 때만
 EVIDENCE = "herdr-agent-evidence:"
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# 판정 줄 없는 멈춤을 돌려보내는 횟수. 첫 번째는 전경에서 기다리라는 지시를 처음 받는 것이고, 두 번째는 긴 대기열 대기를
+# (Bash 한 번의 시간 제한 때문에) 여러 번 나눠 기다리다 한 번 더 놓친 경우를 받아 준다. 그 뒤는 지시를 따르지 않는 것으로 보고 닫는다
+INTERIM_STOPS_MAX = 2
 HANDOFF = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff")
 
 
@@ -369,6 +378,18 @@ def stop(d):
     # herdr-verify가 만들지 않은 호출이거나, 수명 상한으로 이미 닫힌 뒤 끝났다
 
 
+def send_back(path, req, last):
+    """표 S-L. 잠금 안에서 부른다. 요청과 검증 worktree를 그대로 두고 에이전트가 계속 일하게 한다."""
+    n = req.get("interim_stops", 0) + 1
+    req.update(interim_stops=n, interim_at=time.time(), interim_message=last)
+    save(path, req)
+    print(json.dumps({"decision": "block", "reason": (
+        f"herdr: 마지막 줄에 판정 줄 없이 멈췄다({n}번째. {INTERIM_STOPS_MAX}번을 넘기면 ERROR로 닫는다). 검증은 아직 끝나지 않았다. "
+        "백그라운드로 넣은 실행(herdr-queue 등)은 전경에서 끝까지 기다린다. 한 번의 Bash가 시간 제한에 걸리면 다시 불러 이어 기다린다. "
+        "기다리는 동안 응답을 끝내지 않는다. 더 진행할 수 없으면 이유를 적고 마지막 줄에 \"판정: BLOCKED\"를 남기고 끝낸다. "
+        "끝낼 때 마지막 메시지의 마지막 줄은 판정 줄(판정: PASS, 판정: ISSUES, 판정: BLOCKED 중 하나)이다.")}, ensure_ascii=False))
+
+
 def finish_stop(d, atp, meta, tuid, path, req):
     first, t_last, model = transcript_messages(atp)
     last = d.get("last_assistant_message") or t_last
@@ -378,6 +399,9 @@ def finish_stop(d, atp, meta, tuid, path, req):
     elif meta.get("agentType") != AGENT_TYPE:
         result, why = None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
     elif not result:
+        if alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
+            send_back(path, req, last)
+            return
         why = "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
     elif not alive(req):
         result, why = None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX)을 "
