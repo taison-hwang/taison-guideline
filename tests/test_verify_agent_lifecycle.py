@@ -188,6 +188,63 @@ class FailureLifecycleTest(unittest.TestCase):
         self.assertEqual((self.read()["status"], self.read()["result"]), ("done", "ERROR"))
         self.assertEqual(len(self.rows()), 1)
 
+    def stop(self, first, said, last_message=None):
+        """맞는 세션·tool_use_id의 herdr-verifier가 first를 받고 said를 말한 뒤 멈춘 SubagentStop."""
+        folder = self.root / ".claude/projects/demo/session-1/subagents"
+        folder.mkdir(parents=True, exist_ok=True)
+        transcript = folder / "agent-child.jsonl"
+        transcript.write_text(json.dumps({"type": "user", "message": {"content": first}}) + "\n" +
+                              json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}}) + "\n")
+        (folder / "agent-child.meta.json").write_text(json.dumps({"agentType": "herdr-verifier", "toolUseId": "call-1"}))
+        event = {"agent_type": "herdr-verifier", "agent_id": "child", "session_id": "session-1", "agent_transcript_path": str(transcript)}
+        if last_message is not None:
+            event["last_assistant_message"] = last_message
+        with patch.object(agent.os.path, "expanduser", return_value=str(self.root)), patch("builtins.print"):
+            agent.stop(event)
+
+    def prepared(self, prompt="verify fixture"):
+        self.req = dict(self.req, prompt=prompt, prompt_sha256=agent.sha256(prompt))
+        agent.save(self.requests / "current.json", self.req)
+        return prompt
+
+    def assert_recorded(self, status, result):
+        self.assertEqual((self.read()["status"], self.read().get("result")), (status, result))
+        if result:
+            self.assertEqual([row.split("\t")[7] for row in self.rows()], [result])
+            Path(self.req["record"]).read_bytes().decode("utf-8")
+
+    def test_error_result_that_utf8_cannot_encode_still_closes_the_request(self):
+        # JSON의 \ud800 이스케이프는 단독 대리 문자로 풀리고, 그 글은 UTF-8로 쓸 수 없다
+        self.main_transcript('{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call-1",'
+                             '"is_error":true,"content":"\\ud800 quota"}]}}')
+        with patch("builtins.print"):
+            agent.pending(str(self.requests), "worker-1", "current", "patch")
+        self.assert_recorded("done", "ERROR")
+
+    def test_failure_event_text_that_utf8_cannot_encode_is_recorded(self):
+        agent.fail(dict(self.event, error="\ud800 HTTP 429", error_details="\udfff"))
+        self.assert_recorded("done", "ERROR")
+
+    def test_final_message_that_utf8_cannot_encode_keeps_its_verdict(self):
+        self.stop(self.prepared(), "보고", last_message="확인했다 \ud800\n판정: PASS")
+        self.assert_recorded("done", "PASS")
+
+    def test_interim_message_that_utf8_cannot_encode_is_sent_back(self):
+        self.stop(self.prepared(), "기다린다 \ud800", last_message="기다린다 \ud800")
+        self.assert_recorded("running", None)
+        self.assertEqual(self.read()["interim_stops"], 1)
+
+    def test_received_prompt_that_utf8_cannot_encode_is_a_different_prompt(self):
+        self.prepared()
+        self.stop("verify fixture \ud800", "판정: PASS", last_message="판정: PASS")
+        self.assert_recorded("done", "ERROR")
+
+    def test_verdict_file_that_is_not_utf8_keeps_the_verdict(self):
+        prompt = self.prepared()
+        Path(self.req["out_file"]).write_bytes("판정: PASS\n\n".encode("utf-8") + b"\xff\xfe log\n")
+        self.stop(prompt, "판정: PASS", last_message="판정: PASS")
+        self.assert_recorded("done", "PASS")
+
     def test_final_message_is_the_handback_report_only_when_it_is_the_last_action(self):
         def said(text):
             return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}

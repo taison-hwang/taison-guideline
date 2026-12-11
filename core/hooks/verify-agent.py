@@ -109,7 +109,14 @@ HANDOFF = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff")
 
 
 def sha256(text):
-    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+    # 받은 프롬프트에 UTF-8로 쓸 수 없는 문자(단독 대리 문자)가 있어도 해시는 낸다. 바꿔 쓰면 다른 글이 같은 해시가 될 수 있어 그대로 넣는다
+    return hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def text_file(path, mode):
+    """기록·요청·판정 줄 파일과 검증 에이전트의 판정 파일을 여는 한 자리. 바깥에서 온 글(오류 문구, 에이전트의 메시지·판정 파일)에
+    UTF-8로 쓰거나 읽을 수 없는 문자가 있어도 그 문자만 바꾸고 계속한다. 여기서 멈추면 요청이 수명 동안 running으로 남는다."""
+    return open(path, mode, encoding="utf-8", errors="replace")
 
 
 def load(path):
@@ -122,7 +129,7 @@ def load(path):
 
 def save(path, obj):
     tmp = f"{path}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with text_file(tmp, "w") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
 
@@ -148,7 +155,7 @@ def close(path, r, why):
     started = r.get("status") == "running"
     r.update(status="expired", finished=time.time(), why=why)
     if started:  # 에이전트를 띄웠는데 판정이 오지 않았다(수명 상한): 도구 원인이라 ERROR로 센다
-        with open(r["record"], "w", encoding="utf-8") as f:
+        with text_file(r["record"], "w") as f:
             f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n검증 에이전트를 띄웠지만 판정이 기록되지 않았다: {why}\n")
         append_tsv(r, "ERROR", r["model"], r["effort"], time.time() - r.get("started", time.time()))
         r["result"] = "ERROR"
@@ -328,7 +335,7 @@ def append_tsv(req, result, model, effort, secs):
     tsv = os.path.join(os.path.dirname(os.path.dirname(req["record"])), "verdicts.tsv")
     head = "epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n"
     new = not os.path.exists(tsv) or os.path.getsize(tsv) == 0
-    with open(tsv, "a", encoding="utf-8") as f:
+    with text_file(tsv, "a") as f:
         if new:
             f.write(head)
         f.write("\t".join(str(x) for x in (int(time.time()), time.strftime("%Y-%m-%dT%H:%M:%S%z"), req["role"], req["task"],
@@ -360,7 +367,7 @@ def subagent_transcript(path):
 def close_failed(path, req, why, details=""):
     """표 S-H·S-M. 잠금 안에서 부른다. 접수한 Agent 호출이 판정 없이 실패로 끝났다: ERROR 기록·줄을 남기고 done, 자기 worktree 정리."""
     secs = time.time() - req.get("started", time.time())
-    with open(req["record"], "w", encoding="utf-8") as f:
+    with text_file(req["record"], "w") as f:
         f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{why}\n")
         if details:
             f.write(details + "\n")
@@ -473,12 +480,12 @@ def finish_stop(d, atp, meta, tuid, path, req):
     secs = time.time() - req.get("started", time.time())
     body = ""
     try:
-        with open(req["out_file"], encoding="utf-8") as f:
+        with text_file(req["out_file"], "r") as f:
             body = f.read()
     except OSError:
         pass
     final = result or "ERROR"
-    with open(req["record"], "w", encoding="utf-8") as f:
+    with text_file(req["record"], "w") as f:
         if not result:
             f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{why}\n\n")
         elif not VERDICT_RE.match(body.lstrip()):
