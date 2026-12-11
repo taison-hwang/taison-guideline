@@ -23,9 +23,10 @@
 
 ### 다음 세션 재개 메모
 
-- 2026-12-12 fix/root-auth 브랜치(worktree `docs/.worktrees/fix-integ`, HEAD는 `git log`로 확인)에서 root-auth `docs/error/` 보고 10건의 결함(RA-FIX-A·B·CD·E)과 macOS 실패(MAC-FIX)를 고쳤다. 전체 `tests/smoke.sh`는 이 기계(macOS bash 3.2)에서 통과 936·실패 0, Codex 독립 리뷰는 4차에서 7ac269e까지 승인했고, 그 뒤 코드 변경(실패 알림 읽기, `verify-agent.py`의 `call_error`)은 따로 리뷰를 받았다(결과는 커밋 기록과 보고로 확인). push는 사용자 승인 뒤에 한다.
+- 2026-12-12 fix/root-auth 브랜치(worktree `docs/.worktrees/fix-integ`, HEAD는 `git log`로 확인)에서 root-auth `docs/error/` 보고 10건의 결함(RA-FIX-A·B·CD·E)과 macOS 실패(MAC-FIX)를 고쳤다. 전체 `tests/smoke.sh`는 이 기계(macOS bash 3.2)에서 통과 936·실패 0, Codex 독립 리뷰는 4차에서 7ac269e까지 승인했고, 그 뒤 코드 변경(실패 알림 읽기, `verify-agent.py`의 `call_error`)은 6차에서 9aa6eac까지 승인했다. push는 사용자 승인 뒤에 한다.
 - 실험으로 확인한 것(Claude Code 2.1.339, 헤드리스): 서브에이전트는 최종 보고를 `SubagentHandback` 호출로 넘기고 그때 SubagentStop 입력에 `last_assistant_message`가 없다. 일반 글로 끝낸 중간 멈춤은 `decision: block`으로 이어 가게 할 수 있고, Handback 뒤의 block은 먹히지 않는다.
-- 미확인: Linux bash 5 전체 smoke, 실제 hc 세션에서의 `herdr-clear`(특히 원격 주소 `machine/tN`과 `HC_TERMINAL_ID`가 같은 꼴인지), 실제 `herdr-verifier` 끝-끝 실행, 429 때 어느 hook이 오는지.
+- 실제 경로 확인: 스크래치 프로젝트에 이 브랜치를 깔고 Claude Code 2.1.339에서 `herdr-verify` → `herdr-verifier` → 판정 기록(PASS)까지 한 번 돌았다. 429 실패는 실제 기록(kms-ingest 2026-11-30)에서 도구 결과가 아니라 실패 알림(`task-notification`, `status failed`)으로 남았고, 그 기록을 고친 코드가 닫을 대상으로 읽는 것을 확인했다.
+- 미확인: Linux bash 5 전체 smoke, 실제 hc 세션에서의 `herdr-clear`(새 폴더의 신뢰 확인 창에서 멈춰 돌리지 못했다. 원격 주소 `machine/tN`과 `HC_TERMINAL_ID`가 같은 꼴인지도 모른다), 실제 세션에서의 돌려보내기(S-L)와 오류 닫기(S-M).
 - push 뒤 할 일: root-auth handoff에 `harness-update.md`를 쓰고 Commander가 떠 있으면 `[하네스 수정판]`을 한 번 보낸다. 세션 장부에 터미널 칸이 생겼으니 받는 쪽은 `harness sync` 뒤 `herdr-clear`를 한 번 실제로 돌려 본다.
 - 후속 후보(고치지 않음): `core/bin/herdr-clean:40`이 reclaim hook 실패를 KEEP 아님으로 읽는다. `tests/smoke.sh`가 `export HOME` 앞 구간에서 실제 `~/.claude/herdr/handoff/own/`·`demo/`에 쓴다. smoke 끝의 단위 시험이 `-B` 없이 돌아 `core/hooks/__pycache__`를 남긴다. 임시 파일을 만들 수 없는 환경의 here-string 자리(`herdr-verify` 432, `herdr-check` 141 등).
 - 2026-12-06 light-verify 브랜치에서 KMS-FIX-01(c4d9d2e, V-23 시험 보정 22f5bb7)·KMS-FIX-02(be9ced8)·KMS-FIX-03(73948c9)을 구현했다. 선행 실패와 뮤테이션은 smoke 부분 실행으로 확인했고, 전체 `bash tests/smoke.sh`는 통과 885·실패 0이었고, 독립 리뷰 7건 반영(81a3540) 뒤 다시 통과 894·실패 0이다. main 병합·독립 검증은 메인 세션이 한다. 옛 V-23은 앞 시험(V-01)이 기본 브랜치에 넣은 m.txt와 겹쳐 코드 변경 없이 통과했었다(22f5bb7에서 고침). 전체 smoke의 herdr-timeout 시험은 기계 전체의 `sleep 5`·`sleep 6`을 pgrep으로 보므로, 같은 기계에서 그런 프로세스가 돌면 거짓 실패한다.
