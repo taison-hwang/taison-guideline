@@ -14,6 +14,13 @@ import sys
 sys.dont_write_bytecode = True
 
 
+def forget_inherited_repo():
+    """git hook 안이나 다른 저장소를 가리키는 셸에서 불리면 물려받은 GIT_DIR·GIT_WORK_TREE 등이 -C로 준 자리 대신 그 저장소를 답하게 한다."""
+    names = subprocess.run(["git", "rev-parse", "--local-env-vars"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    for name in os.fsdecode(names.stdout).split():
+        os.environ.pop(name, None)
+
+
 def rev_parse(cwd, *args):
     """git rev-parse 결과. git 저장소가 아니면 None."""
     done = subprocess.run(["git", "-C", cwd, "rev-parse", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -41,6 +48,7 @@ def main(argv):
     if len(argv) < 2:
         print(__doc__.split("\n\n")[1].split("\n")[0].strip(), file=sys.stderr)
         return 2
+    forget_inherited_repo()
     for top, files in group_by_top(argv[1], argv[2:]).items():
         sys.stdout.buffer.write(b"".join(os.fsencode(item) + b"\0" for item in [top, *files, ""]))
     return 0

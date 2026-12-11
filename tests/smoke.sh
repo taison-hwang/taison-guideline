@@ -415,6 +415,12 @@ out="$(printf '{"tool_name":"apply_patch","cwd":"%s","tool_input":{"command":"**
 check "편집 hook: 한 patch가 본체와 worktree를 함께 고치면 각자의 최상위에서 검사" "[ $rc -eq 2 ] && [ \"\$(cat '$WORK/tops.log')\" = \"\$(cd '$OWN' && pwd -P; cd '$OW' && pwd -P)\" ]"
 out="$(cd "$OWN/docs" && ../.agents/bin/herdr-check --files "$OWN/ok.txt" 2>&1)"; rc=$?
 check "herdr-check --files: 상대 경로로 불러도 herdr-timeout을 찾음" "[ $rc -eq 0 ]"
+# git hook 안이나 다른 저장소를 가리키는 셸에서는 GIT_DIR·GIT_WORK_TREE를 물려받는다. 파일의 소속은 그 파일의 자리로만 가린다
+out="$(GIT_DIR="$OWN/.git" GIT_WORK_TREE="$OWN" edit_in "$OWN" "$WORK/out-bad.txt")"; rc=$?
+out2="$(GIT_DIR="$FR/.git" edit_in "$OWN" "$FR/bad.txt")"; rc2=$?
+check "편집 hook: 물려받은 GIT_DIR·GIT_WORK_TREE가 있어도 저장소 밖 파일·다른 저장소의 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ] && [ $rc2 -eq 0 ] && [ -z \"\$out2\" ]"
+out="$(GIT_DIR="$FR/.git" edit_in "$OWN" "$OW/bad.txt")"; rc=$?
+check "편집 hook: 다른 저장소를 가리키는 GIT_DIR을 물려받아도 같은 저장소 worktree의 파일은 검사" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
 NG="$WORK/nogit"; mkdir -p "$NG"; cp -R "$OWN/.agents" "$NG/.agents"
 out="$(edit_in "$NG" "$WORK/out-bad.txt")"; rc=$?
 check "편집 hook: 하네스 프로젝트가 git 저장소가 아니어도 git 저장소 밖 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ]"
