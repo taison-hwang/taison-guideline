@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-06T02:30:00+09:00
+갱신: 2026-12-12T08:30:00+09:00
 
 ## 시작 계약
 
@@ -15,9 +15,19 @@
 | KMS-FIX-01 | root-kms-ingest 결함 | 경량 기준(HERDR_LIGHT_MAX_LINES·DENY_PATHS) 안의 `등급: 경량`은 코드를 바꿔도 자동 독립 검증을 띄우지 않는다. `독립 검증:` 줄이 있거나 기준을 넘으면 지금처럼 검증(사용자 결정 2026-12-06) | smoke V-20·V-21(`독립 검증:` 줄 → 검증), V-23(기준 안 → 검증 없이 [완료]), V-24(금지 경로 → 검증) 통과. 정책·지침 문구 정합 | 없음 | core/bin/herdr-report(need_verify 두 곳: [완료]·[병합대기]), tests/smoke.sh(작성함), docs/policy/rules-and-enforcement.md:45, running-herdr-autopilot SKILL.md:46·114, references/orchestrator.md:126·135·142·154, herdr-report 머리 주석 31-33 |
 | KMS-FIX-02 | root-kms-ingest 결함 | 자동으로 뜬 독립 검증을 끄는 `herdr-verify --cancel [--role R] <작업 ID>`: 잠금(`~/.cache/herdr/verify/<프로젝트>/<역할>-<작업>.lockd/pid`)의 herdr-verify에 TERM. 검증 세션 묶음까지 끝나고 판정 표에 줄을 남기지 않는다(끝 코드 143). 뒤 실행(herdr-report --bg-run)은 vrc 143이면 [완료]·"판정 없음" 알림 대신 취소를 한 번만 알린다 | 취소 뒤 판정 표 줄 없음·검증 프로세스 없음·[완료] 안 감. 작업별 호출 표에 명령 추가 | 없음 | core/bin/herdr-verify, core/bin/herdr-report, running-herdr-autopilot SKILL.md 작업별 호출 표, tests/smoke.sh |
 | KMS-FIX-03 | root-kms-ingest 결함 | [병합완료] 뒤에 늦게 온 하네스 알림([판정]·[검사 …])으로 워커가 새 내용 없는 [진행]을 되풀이(R-05 00:45 두 번). worker-turn start에서 같은 작업의 이 역할 마지막 보고가 [병합완료]인 하네스 알림 턴은 보고를 요구하지 않고, 뒤 실행도 [병합완료] 뒤면 [완료]를 다시 보내지 않는다 | smoke: 병합완료 뒤 [판정] 알림 턴의 stop이 막지 않음, 일반 턴은 그대로 막음 | 없음 | core/hooks/worker-turn.sh, core/bin/herdr-report, tests/smoke.sh |
+| RA-FIX-A | root-auth 결함 | 편집 검사 hook이 저장소 밖 파일(인계 폴더, 스크래치, 다른 저장소)에서 가짜 실패. `herdr-check --files`가 볼 파일을 `herdr-check-files`(Python)로 고르고 git 최상위별로 돌린다 | smoke: git 밖 파일·다른 저장소 파일 → 끝 코드 0, 같은 저장소 worktree 파일 → 검사, 고르기 실패 → 끝 코드 1 | 없음 | `core/bin/herdr-check`, `core/bin/herdr-check-files` |
+| RA-FIX-B | root-auth 결함 | `herdr-clear`가 정리되지 않았는데 성공을 출력. 쉬는 세션에만 치고, Claude Code 세션은 그 터미널의 새 정리 기록(세션 장부 9번째 칸 = 터미널 ID)이 마감 안에 있어야 성공 | smoke herdr-clear 구간(일하는 중 → 3, 기록 없음 → 3, 다른 터미널 기록 → 3, 마감 뒤 기록 → 3, Codex는 화면 판정) | 없음 | `core/bin/herdr-clear`(Python), `core/hooks/session-start.sh` |
+| RA-FIX-CD | root-auth 결함 | 내장 Agent 검증: 오류로 끝난 호출의 요청이 running으로 남음(S-M), 판정 줄 없는 중간 멈춤이 ERROR로 닫힘(S-L), `SubagentHandback`으로 넘긴 최종 보고의 판정을 읽지 못함, 검증 프롬프트에 전경 대기 지시 없음 | smoke `[S-L]`·`[S-M]`·`[S-D]` 시험, `tests/test_verify_agent_lifecycle.py` | 없음 | `core/hooks/verify-agent.py`, `core/bin/herdr-verify`, `core/agents/herdr-verifier.md` |
+| RA-FIX-E | root-auth 결함 | 뮤테이션 OOM: 무거운 실행 상한 50%가 14GB 기계에서 보호가 되지 못함. 설정 설명에 고정값 안내만 더했다 | 기본값 변경은 사용자 결정 뒤 | 사용자 결정 | `templates/harness.env` |
+| MAC-FIX | macOS 호환 | macOS awk가 UTF-8에서 다른 한글 문자열을 같다고 봐 뒤 검사의 `[완료]`가 가지 않음, bash 3.2의 `$p는`, 시험의 `touch -d` | 이 기계 전체 smoke 실패 0 | 없음 | `core/bin/herdr-report`, `core/bin/herdr-verify`, `core/hooks/worker-turn.sh`, `bin/harness`, `tests/smoke.sh` |
 
 ### 다음 세션 재개 메모
 
+- 2026-12-12 fix/root-auth 브랜치(worktree `docs/.worktrees/fix-integ`, HEAD는 `git log`로 확인)에서 root-auth `docs/error/` 보고 10건의 결함(RA-FIX-A·B·CD·E)과 macOS 실패(MAC-FIX)를 고쳤다. 전체 `tests/smoke.sh`는 이 기계(macOS bash 3.2)에서 통과 936·실패 0, Codex 독립 리뷰는 4차에서 승인(7ac269e 기준, 그 뒤는 시험 파일과 이 문서만 바뀜)이다. push는 사용자 승인 뒤에 한다.
+- 실험으로 확인한 것(Claude Code 2.1.339, 헤드리스): 서브에이전트는 최종 보고를 `SubagentHandback` 호출로 넘기고 그때 SubagentStop 입력에 `last_assistant_message`가 없다. 일반 글로 끝낸 중간 멈춤은 `decision: block`으로 이어 가게 할 수 있고, Handback 뒤의 block은 먹히지 않는다.
+- 미확인: Linux bash 5 전체 smoke, 실제 hc 세션에서의 `herdr-clear`(특히 원격 주소 `machine/tN`과 `HC_TERMINAL_ID`가 같은 꼴인지), 실제 `herdr-verifier` 끝-끝 실행, 429 때 어느 hook이 오는지.
+- push 뒤 할 일: root-auth handoff에 `harness-update.md`를 쓰고 Commander가 떠 있으면 `[하네스 수정판]`을 한 번 보낸다. 세션 장부에 터미널 칸이 생겼으니 받는 쪽은 `harness sync` 뒤 `herdr-clear`를 한 번 실제로 돌려 본다.
+- 후속 후보(고치지 않음): `core/bin/herdr-clean:40`이 reclaim hook 실패를 KEEP 아님으로 읽는다. `tests/smoke.sh`가 `export HOME` 앞 구간에서 실제 `~/.claude/herdr/handoff/own/`·`demo/`에 쓴다. smoke 끝의 단위 시험이 `-B` 없이 돌아 `core/hooks/__pycache__`를 남긴다. 임시 파일을 만들 수 없는 환경의 here-string 자리(`herdr-verify` 432, `herdr-check` 141 등).
 - 2026-12-06 light-verify 브랜치에서 KMS-FIX-01(c4d9d2e, V-23 시험 보정 22f5bb7)·KMS-FIX-02(be9ced8)·KMS-FIX-03(73948c9)을 구현했다. 선행 실패와 뮤테이션은 smoke 부분 실행으로 확인했고, 전체 `bash tests/smoke.sh`는 통과 885·실패 0이었고, 독립 리뷰 7건 반영(81a3540) 뒤 다시 통과 894·실패 0이다. main 병합·독립 검증은 메인 세션이 한다. 옛 V-23은 앞 시험(V-01)이 기본 브랜치에 넣은 m.txt와 겹쳐 코드 변경 없이 통과했었다(22f5bb7에서 고침). 전체 smoke의 herdr-timeout 시험은 기계 전체의 `sleep 5`·`sleep 6`을 pgrep으로 보므로, 같은 기계에서 그런 프로세스가 돌면 거짓 실패한다.
 - main은 origin보다 5커밋 앞서고 아직 push하지 않았다(사용자 요청은 pull 뒤 push, 조건은 smoke 통과). 푸시 전 main에서 smoke 전체 통과를 확인한다. 직전 실행 871/2 실패는 GNU stat 시험 결함이었고 3e1af30에서 고쳤다(고친 뒤 결과 미확인).
 - 분석 근거(읽기만): root-kms-ingest `docs/status/decisions.tsv`(2026-12-05~06 A-01·R-04·R-05·A-03 줄), 그 프로젝트 handoff 폴더의 판정 표(A-01 판정 8회), `docs/status/index.md:199·227·235`.

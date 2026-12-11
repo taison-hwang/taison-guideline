@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-06T01:50:00+09:00
+갱신: 2026-12-12T08:30:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -11,6 +11,11 @@
 | KMS-FIX-01 | root-kms-ingest 결함 | 단일 세션(light-verify) | 구현 완료, 병합 대기 | 없음 | c4d9d2e·22f5bb7·81a3540, smoke 894/0 |
 | KMS-FIX-02 | root-kms-ingest 결함 | 단일 세션(light-verify) | 구현 완료, 병합 대기 | 없음 | be9ced8·81a3540, smoke 894/0 |
 | KMS-FIX-03 | root-kms-ingest 결함 | 단일 세션(light-verify) | 구현 완료, 병합 대기 | 없음 | 73948c9·81a3540, smoke 894/0 |
+| RA-FIX-A | root-auth 결함 | 단일 세션(fix/root-auth) | 구현 완료, 병합 대기 | 없음 | f3d4465·8525035·0eab99a·2a84de1·253b55c, smoke 936/0, Codex 리뷰 승인 |
+| RA-FIX-B | root-auth 결함 | 단일 세션(fix/root-auth) | 구현 완료, 병합 대기 | 없음 | 50d6a5a·ca109f5·5bd4e61·a94ae00·7ac269e·0ca4c2a, smoke 936/0, Codex 리뷰 승인. 실제 hc 세션에서는 미확인 |
+| RA-FIX-CD | root-auth 결함 | 단일 세션(fix/root-auth) | 구현 완료, 병합 대기 | 없음 | 411edcd·f8b76b2·04dc4e3·13363da·e0528d0·0934c29·47dd39e, smoke 936/0, Codex 리뷰 승인. 실제 herdr-verifier 끝-끝 실행은 미확인 |
+| RA-FIX-E | root-auth 결함 | 단일 세션(fix/root-auth) | 안내 주석만 반영, 기본값은 사용자 결정 대기 | 없음 | 140a950 |
+| MAC-FIX | macOS 호환 | 단일 세션(fix/root-auth) | 구현 완료, 병합 대기 | 없음 | c75c6ec·94c605c·48a22e9, 기준 e669124는 이 기계에서 실패 17 → 0 |
 
 ## 대기
 
@@ -19,4 +24,6 @@
 
 ## 미확정 사항
 
+- RA-FIX-E: `HERDR_HEAVY_MEM_MAX` 기본값 50%를 낮출지는 사용자 결정이 필요하다(root-auth 사고는 상한에 닿기 전에 기계 전체 메모리가 바닥났다).
+- fix/root-auth 전체는 macOS bash 3.2에서만 돌렸다. Linux bash 5에서는 미확인이다.
 - 유료 계정 quota 소진은 미확인이다. KMS U-02 재개는 기존 프로젝트 경로에서 처리한다.
