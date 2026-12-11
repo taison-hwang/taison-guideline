@@ -9,8 +9,10 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
         prompt가 그 한 줄이 아니거나(덧붙임), 모르는·이미 시작한·만료된 요청이거나, 서브에이전트 안에서 부르면 거부한다.
         주 세션(agent_id 없음)이 판정 기록·verdicts.tsv·요청·검증 worktree·서브에이전트 기록을 직접 쓰는 것을 막는다.
   stop  SubagentStop hook. herdr-verifier가 응답을 끝내면 마지막 메시지에서 판정 줄을 찾아 기록 파일과 verdicts.tsv 줄
-        (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 받은 프롬프트가 준비된 것과 다르면 ERROR. 판정 줄 없이 멈추면
-        닫지 않고 돌려보내고(decision block), INTERIM_STOPS_MAX번 돌려보낸 뒤에도 그러면 ERROR.
+        (도구 칸 claude-agent, 실제 모델·effort)을 만든다. 받은 프롬프트가 준비된 것과 다르면 ERROR. 마지막 메시지는
+        hook 입력의 last_assistant_message, 없으면 서브에이전트 기록의 마지막 행동인 SubagentHandback 호출의 message
+        (최종 보고), 그것도 아니면 기록의 마지막 글이다. 일반 글로 끝내며 판정 줄 없이 멈추면 닫지 않고 돌려보내고
+        (decision block), INTERIM_STOPS_MAX번 돌려보낸 뒤에도 그러면 ERROR. 최종 보고에 판정 줄이 없으면 바로 ERROR.
   fail  PostToolUseFailure hook. 주 세션의 Agent 호출 실패가 요청의 세션·tool_use_id와 맞으면 ERROR 한 줄로 끝낸다.
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
@@ -35,10 +37,10 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
   S-B 맞는 Agent 호출(pre)                      수명 안: running, 바꿔 넣기       거부(이미 시작: 기다린다)          거부
                                                수명 밖: 닫기, 거부(다시 실행)
   S-C 다른 프롬프트·모르는 ID·서브에이전트 안(pre)  거부, 그대로                      거부, 그대로                      거부
-  S-D 에이전트 종료(stop, 세션·tool_use_id 일치) -                                done: 판정 줄(수명 밖·프롬프트 다름은   무시
-                                                                                 ERROR 줄)
-  S-L 판정 줄 없는 멈춤(stop, 일치는 S-D와 같고   -                                INTERIM_STOPS_MAX번까지: 그대로,     무시
-      프롬프트가 맞음)                                                             돌려보냄(block). 그 뒤·수명 밖:
+  S-D 에이전트 종료(stop, 세션·tool_use_id 일치) -                                done: 판정 줄(수명 밖·프롬프트 다름·    무시
+                                                                                 판정 줄 없는 최종 보고는 ERROR 줄)
+  S-L 일반 글로 끝낸 판정 줄 없는 멈춤(stop,      -                                INTERIM_STOPS_MAX번까지: 그대로,     무시
+      일치는 S-D와 같고 프롬프트가 맞음)                                             돌려보냄(block). 그 뒤·수명 밖:
                                                                                  done: ERROR 줄
   S-H Agent 호출 실패(fail, 세션·tool_use_id 일치) 무시                            done: ERROR 줄, 자기 worktree 정리   무시
   S-M herdr-verify 호출이 본 Agent 호출 오류      -                                수명 안: done: ERROR 줄, 자기         -
@@ -55,8 +57,12 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
 
 불변식: 접수한 요청은 그 에이전트의 종료(S-D), 돌려보낸 뒤에도 판정 줄 없는 멈춤(S-L), 호출 실패(S-H·S-M), 수명 상한(S-E·S-J의 '수명 밖',
 S-D·S-L의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에 판정 또는 ERROR 줄이 꼭 하나 남는다. SubagentStop은 에이전트가 자기 백그라운드
-작업을 기다리며 응답을 끝낼 때도 오고 그 에이전트가 깨어나 끝나면 또 온다. 둘을 가르는 입력이 없어 판정 줄 없는 멈춤(S-L)은 요청과
-검증 worktree를 그대로 두고, 뒤에 온 판정 줄(S-D)을 기록한다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
+작업을 기다리며 응답을 끝낼 때도 오고 그 에이전트가 깨어나 끝나면 또 온다. 일반 글로 끝낸 멈춤은 둘을 가르는 입력이 없어, 판정 줄이
+없으면(S-L) 요청과 검증 worktree를 그대로 두고 뒤에 온 판정 줄(S-D)을 기록한다. 최종 보고를 SubagentHandback 호출로 넘긴 멈춤은
+실행이 끝난 것이라 판정 줄이 없으면 돌려보내지 않고 닫는다(S-D).
+Claude Code 2.1.339에서 관찰(2026-12-12, 헤드리스 claude -p의 general-purpose 서브에이전트): 서브에이전트는 최종 보고를 글이 아니라
+SubagentHandback 호출로 넘기고, 그렇게 끝난 SubagentStop 입력에는 last_assistant_message가 없으며, 그때의 decision block은 이어 가게
+하지 못한다. 일반 글로 끝낸 멈춤에는 last_assistant_message가 오고 block이 먹힌다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
 바뀌면 앞의 시작 전 요청을 다시 쓰지 않는다(S-F). herdr-verify는 [배정] 원문을 작업 잠금을 쥔 뒤에 읽어(S-A·S-E·S-F), 잠금을 기다리는
 사이 재배정되어도 옛 원문의 해시로 새 요청을 닫거나 옛 원문으로 요청을 만들지 않는다. 안내(S-G)는 그때의 상태 하나로 고른다. 다만 안내를 고른 뒤 다른 호출이
 그 요청을 시작하거나 끝내면(전경 herdr-verify 둘이 겹쳐 같은 안내를 받고 한쪽이 먼저 부른 경우), 안내대로 한 다른 호출은 S-B로
@@ -68,7 +74,10 @@ S-G를 뒤 실행(codex 실패로 넘어온 --bg 자식·[완료] 관문이 띄�
 주 세션 기록에 그 호출의 오류 결과가 남아 있어야 닫고(S-M), 닫는 때는 그 역할·작업의 다음 herdr-verify 호출이다. 오류 결과도
 남지 않으면(세션 강제 종료, 돌려보낸 에이전트가 다시 멈추지 않음) 수명 상한 전에는 닫지 않는다. herdr-clean(S-J)은 주 세션 기록을
 보지 않는다(새 검증을 막는 것은 S-M이 풀고, S-J에서는 worktree 하나가 수명까지 남을 뿐이다). herdr-verify --cancel은 잠금을 쥔
-herdr-verify 프로세스를 끄는 것이라, 요청만 남기고 끝난 내장 Agent 검증에는 쓸 수 없다. SubagentStart·StopFailure에는 tool_use_id가 없어
+herdr-verify 프로세스를 끄는 것이라, 요청만 남기고 끝난 내장 Agent 검증에는 쓸 수 없다. last_assistant_message도, 기록의
+SubagentHandback 호출도, 글도 없는 멈춤은 S-L로 가므로 돌려보내기가 먹히지 않으면 S-M이나 수명 상한까지 running이다.
+판정 줄로 끝낸 글 뒤에 에이전트가 최종 보고를 따로 넘기면 증거 대조(check)는 그 최종 보고의 마지막 줄을 본다: 거기에 판정 줄이
+없으면 기록된 판정이 --status에서 NONE이 된다. SubagentStart·StopFailure에는 tool_use_id가 없어
 다른 요청의 실패로 추측해 닫지 않는다. 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다.
 """
 import contextlib
@@ -89,6 +98,7 @@ ID_RE = re.compile(r"herdr-verify ([A-Za-z0-9._-]+)")
 VERDICT_RE = re.compile(r"판정:\s*(PASS|ISSUES|BLOCKED)")
 VERDICT_LINE = re.compile(r"[*_`\s]*판정:\s*(PASS|ISSUES|BLOCKED)[*_`\s.]*")  # 마지막 줄 전체가 판정 줄일 때만
 EVIDENCE = "herdr-agent-evidence:"
+HANDBACK = "SubagentHandback"  # 서브에이전트가 최종 보고를 넘기는 도구. 이 호출이 그 실행을 끝낸다
 API_ERROR = "Agent terminated early due to an API error"  # Claude Code가 API 오류(사용 한도 등)로 끝난 Agent의 결과 앞에 붙이는 문구
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 # 판정 줄 없는 멈춤을 돌려보내는 횟수. 첫 번째는 전경에서 기다리라는 지시를 처음 받는 것이고, 두 번째는 긴 대기열 대기를
@@ -276,8 +286,9 @@ def pre(d):
 
 
 def transcript_messages(path):
-    """서브에이전트 기록 → (첫 사용자 메시지, 마지막 assistant 글, 마지막 assistant 모델)."""
-    first, last, model = None, "", ""
+    """서브에이전트 기록 → (첫 사용자 메시지, 마지막 메시지, 마지막 assistant 모델, 최종 보고로 끝났는가).
+    마지막 assistant 행동이 SubagentHandback 호출이면 그 message(최종 보고)가 마지막 메시지고, 아니면 마지막 assistant 글이다."""
+    first, last, model, report = None, "", "", None
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -293,12 +304,16 @@ def transcript_messages(path):
                     first = text
                 elif d.get("type") == "assistant":
                     if text:
-                        last = text
+                        last, report = text, None
+                    for x in c if isinstance(c, list) else []:
+                        if isinstance(x, dict) and x.get("type") == "tool_use":
+                            m = x["input"].get("message") if x.get("name") == HANDBACK and isinstance(x.get("input"), dict) else None
+                            report = m if isinstance(m, str) else None
                     if msg.get("model") and not str(msg.get("model")).startswith("<"):
                         model = msg["model"]
     except OSError:
-        return None, "", ""
-    return first, last, model
+        return None, "", "", False
+    return first, last if report is None else report, model, report is not None
 
 
 def verdict_in(text):
@@ -429,11 +444,11 @@ def send_back(path, req, last):
         f"herdr: 마지막 줄에 판정 줄 없이 멈췄다({n}번째. {INTERIM_STOPS_MAX}번을 넘기면 ERROR로 닫는다). 검증은 아직 끝나지 않았다. "
         "백그라운드로 넣은 실행(herdr-queue 등)은 전경에서 끝까지 기다린다. 한 번의 Bash가 시간 제한에 걸리면 다시 불러 이어 기다린다. "
         "기다리는 동안 응답을 끝내지 않는다. 더 진행할 수 없으면 이유를 적고 마지막 줄에 \"판정: BLOCKED\"를 남기고 끝낸다. "
-        "끝낼 때 마지막 메시지의 마지막 줄은 판정 줄(판정: PASS, 판정: ISSUES, 판정: BLOCKED 중 하나)이다.")}, ensure_ascii=False))
+        "끝낼 때 최종 보고(SubagentHandback으로 넘기면 그 message)의 마지막 줄은 판정 줄(판정: PASS, 판정: ISSUES, 판정: BLOCKED 중 하나)이다.")}, ensure_ascii=False))
 
 
 def finish_stop(d, atp, meta, tuid, path, req):
-    first, t_last, model = transcript_messages(atp)
+    first, t_last, model, reported = transcript_messages(atp)
     last = d.get("last_assistant_message") or t_last
     result, why = verdict_in(last), ""
     if first is None or sha256(first) != req["prompt_sha256"]:
@@ -441,7 +456,8 @@ def finish_stop(d, atp, meta, tuid, path, req):
     elif meta.get("agentType") != AGENT_TYPE:
         result, why = None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
     elif not result:
-        if alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
+        # 최종 보고를 넘긴 실행은 끝났다: 돌려보내도 이어 가지 않는다(Claude Code 2.1.339에서 관찰)
+        if not reported and alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
             send_back(path, req, last)
             return
         why = "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
@@ -517,7 +533,7 @@ def check(record, result, task, patch):
     meta = load(re.sub(r"\.jsonl$", "", atp) + ".meta.json") or {}
     if atp != ev.get("transcript") or meta.get("agentType") != AGENT_TYPE or meta.get("toolUseId") != req.get("tool_use_id"):
         return 1
-    first, last, _ = transcript_messages(atp)
+    first, last, _, _ = transcript_messages(atp)
     if first is None or sha256(first) != req["prompt_sha256"] or verdict_in(last) != result:
         return 1
     return 0

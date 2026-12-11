@@ -1547,7 +1547,8 @@ out="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; rc=$?; id="$(printf '%s' "$ou
 check "[S-A·S-G] 워커 claude·검증 claude: claude -p를 띄우지 않고 내장 Agent 요청을 만들어 부를 방법을 알림(끝 코드 8)" "[ $rc -eq 8 ] && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && [ -s '$rq' ] && printf '%s' \"\$out\" | grep -q 'subagent_type \"herdr-verifier\"' && [ \"\$(jq -r .status '$rq')\" = pending ]"
 check "요청: 설정 모델·effort(비면 fable·medium), 검증 전용 worktree, [배정] 원문 프롬프트" "[ \"\$(jq -r '.model + \" \" + .effort' '$rq')\" = 'fable medium' ] && [ -d \"\$(jq -r .wt '$rq')\" ] && jq -r .prompt '$rq' | grep -q '목표: x' && jq -r .prompt '$rq' | grep -qF \"\$(jq -r .wt '$rq')\""
 jq -r .prompt "$rq" >"$V/prompt.agent"; both() { [ "$(grep -l -- "$1" "$V/prompt.last" "$V/prompt.agent" 2>/dev/null | wc -l | tr -d ' ')" = 2 ]; } # 헤드리스(앞 시험의 마지막 프롬프트)와 내장 Agent 프롬프트 둘 다
-check "검증 프롬프트(헤드리스·내장 Agent 공통): 대기열 실행은 전경에서 끝까지 기다리고(백그라운드로 넣고 응답을 끝내지 않음), 마지막 메시지의 마지막 줄이 판정 줄" "both '전경에서 끝까지 기다린다' && both '백그라운드로 넣고 응답을 끝내지 않는다' && both '마지막 메시지의 마지막 줄에 판정 줄'"
+check "검증 프롬프트(헤드리스·내장 Agent 공통): 대기열 실행은 전경에서 끝까지 기다리고(백그라운드로 넣고 응답을 끝내지 않음), 최종 보고(마지막 메시지)의 마지막 줄이 판정 줄" "both '전경에서 끝까지 기다린다' && both '백그라운드로 넣고 응답을 끝내지 않는다' && both '최종 보고(마지막 메시지)의 마지막 줄에 판정 줄'"
+check "내장 Agent 프롬프트·에이전트 정의: 판정을 읽는 자리는 최종 보고(SubagentHandback으로 넘기면 그 message)의 마지막 줄" "grep -q '최종 보고(SubagentHandback으로 넘기면 그 message, 아니면 마지막 메시지)의 마지막 줄로 기록한다' '$V/prompt.agent' && ! grep -q '최종 보고(SubagentHandback' '$V/prompt.last' && grep -q '^- 최종 보고의 마지막 줄은 정확히' '$P/.claude/agents/herdr-verifier.md'"
 out2="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; rc=$?
 check "[S-E] 같은 패치로 다시 부르면 같은 요청을 다시 알림(새 요청·worktree 없음)" "[ $rc -eq 8 ] && printf '%s' \"\$out2\" | grep -qF 'herdr-verify $id' && [ \"\$(ls '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = 1 ]"
 d1="$(pre_json "herdr-verify $id 참고: 작성자는 안전하다고 본다" | dec)"; d2="$(pre_json "herdr-verify $id" general-purpose | dec)"
@@ -1766,6 +1767,33 @@ pre_json "herdr-verify $i22" herdr-verifier toolu_s22 >/dev/null; d22="$(fake_ag
 echo s23 >s23.txt; vcommit s23; i23="$("$VF" --criteria "$V/crit.txt" S-23 2>&1 | req_id)"; q23="$D/agent-verify/$i23.json"
 pre_json "herdr-verify $i23" herdr-verifier toolu_s23 >/dev/null; life "$q23" -5; d23="$(fake_agent "$i23" toolu_s23 '대기열을 기다린다.' | blocked)"
 check "[S-L] 받은 프롬프트가 다르거나 수명이 지난 요청은 판정 줄 없이 멈춰도 돌려보내지 않고 바로 ERROR" "[ '$d22 $d23' = 'none none' ] && [ \"\$(rows S-22)\$(rows S-23)\" = 'ERROR ERROR ' ] && grep -q '프롬프트가 준비된 것과 다르다' \"\$(jq -r .record '$q22')\" && grep -q '판정 줄을 남기지 않았다' \"\$(jq -r .record '$q23')\""
+# Claude Code 2.1.339: 서브에이전트는 최종 보고를 글이 아니라 SubagentHandback 호출로 넘기고, 그렇게 끝난 SubagentStop 입력에는 last_assistant_message가 없다
+fake_handback() { # 요청 ID, tool_use_id, Handback message[, 그 앞에 일반 글로 끝낸 응답] → 그 꼴의 서브에이전트 기록(블록마다 한 줄)을 두고 SubagentStop hook을 부른다
+  local f="$D/agent-verify/$1.json" sd="$HOME/.claude/projects/demo proj/s-$1/subagents" t; mkdir -p "$sd"; t="$sd/agent-a1.jsonl"
+  asst() { jq -nc --argjson c "$1" '{type:"assistant",message:{role:"assistant",model:"claude-fable-5-2",content:[$c]}}' >>"$t"; }
+  jq -nc --arg p "$(jq -r .prompt "$f")" '{type:"user",message:{role:"user",content:$p}}' >"$t"
+  if [ -n "${4:-}" ]; then
+    asst "$(jq -nc --arg x "$4" '{type:"text",text:$x}')"; jq -nc '{type:"user",message:{role:"user",content:"Stop hook feedback:\nherdr: …"}}' >>"$t"
+    asst '{"type":"thinking","thinking":""}'; asst '{"type":"tool_use","id":"toolu_r","name":"Read","input":{"file_path":"/x"}}'
+    jq -nc '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"toolu_r",content:"ok"}]}}' >>"$t"
+  fi
+  asst '{"type":"thinking","thinking":""}'; asst "$(jq -nc --arg m "$3" '{type:"tool_use",id:"toolu_hb",name:"SubagentHandback",input:{message:$m}}')"
+  jq -nc '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"toolu_hb",content:[{type:"text",text:"{\"success\":true,\"message\":\"Report delivered to your caller.\"}"}]}]}}' >>"$t"
+  jq -nc --arg tu "$2" --arg e "$(jq -r .effort "$f")" '{agentType:"herdr-verifier",toolUseId:$tu,model:"fable",effort:$e}' >"$sd/agent-a1.meta.json"
+  jq -nc --arg a "$t" '{hook_event_name:"SubagentStop",session_id:"s1",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,stop_hook_active:false}' | python3 "$AH" stop
+}
+echo s30 >s30.txt; vcommit s30; i30="$("$VF" --criteria "$V/crit.txt" S-30 2>&1 | req_id)"; q30="$D/agent-verify/$i30.json"
+pre_json "herdr-verify $i30" herdr-verifier toolu_s30 >/dev/null; d30="$(fake_handback "$i30" toolu_s30 $'항목을 확인했다.\n판정: PASS' | blocked)"
+check "[S-D] 최종 보고를 SubagentHandback으로 넘겨 last_assistant_message 없이 끝나면 그 message의 마지막 줄로 판정을 기록(--status도 그 판정)" "[ '$d30' = none ] && [ \"\$(rows S-30)\" = 'PASS ' ] && [ \"\$(jq -r .status '$q30')\" = done ] && '$VF' --status S-30 | grep -q '^PASS ' && grep -q '항목을 확인했다' \"\$(jq -r .record '$q30')\""
+echo s31 >s31.txt; vcommit s31; i31="$("$VF" --criteria "$V/crit.txt" S-31 2>&1 | req_id)"; q31="$D/agent-verify/$i31.json"
+pre_json "herdr-verify $i31" herdr-verifier toolu_s31 >/dev/null; d31="$(fake_handback "$i31" toolu_s31 'WAITING' | blocked)"
+echo s32 >s32.txt; vcommit s32; i32="$("$VF" --criteria "$V/crit.txt" S-32 2>&1 | req_id)"; q32="$D/agent-verify/$i32.json"
+pre_json "herdr-verify $i32" herdr-verifier toolu_s32 >/dev/null; d32="$(fake_handback "$i32" toolu_s32 '보고를 마친다.' '판정: PASS' | blocked)"
+check "[S-D] SubagentHandback으로 끝났는데 그 message의 마지막 줄이 판정 줄이 아니면 돌려보내지 않고 바로 ERROR 한 줄(그 앞 글의 판정 줄은 판정이 아님)" "[ '$d31 $d32' = 'none none' ] && [ \"\$(rows S-31)\$(rows S-32)\" = 'ERROR ERROR ' ] && [ \"\$(jq -r '.status + \" \" + .result + \" \" + (.interim_stops | tostring)' '$q31')\" = 'done ERROR null' ] && [ ! -e \"\$(jq -r .wt '$q31')\" ] && [ \"\$('$VF' --status S-32)\" = NONE ] && grep -q '보고를 마친다' \"\$(jq -r .record '$q32')\""
+echo s33 >s33.txt; vcommit s33; i33="$("$VF" --criteria "$V/crit.txt" S-33 2>&1 | req_id)"; q33="$D/agent-verify/$i33.json"
+pre_json "herdr-verify $i33" herdr-verifier toolu_s33 >/dev/null; d33a="$(fake_agent "$i33" toolu_s33 'WAITING' | blocked)"
+d33b="$(fake_handback "$i33" toolu_s33 $'DONE-AFTER-WAIT\n판정: PASS' 'WAITING' | blocked)"
+check "[S-L·S-D] 일반 글로 끝낸 판정 줄 없는 멈춤은 돌려보내고, 이어서 SubagentHandback으로 끝내면 그 앞 글이 아니라 Handback message의 판정을 기록" "[ '$d33a $d33b' = 'block none' ] && [ \"\$(rows S-33)\" = 'PASS ' ] && [ \"\$(jq -r '.status + \" \" + (.interim_stops | tostring)' '$q33')\" = 'done 1' ] && '$VF' --status S-33 | grep -q '^PASS '"
 # S-M: Agent 호출이 오류로 끝났는데(API 사용 한도 등) 실패 이벤트가 오지 않아 running으로 남은 요청은, 다시 부를 때 주 세션 기록의 그 호출 결과를 보고 닫는다(root-auth 2026-12-05: 수명 3시간 동안 새 검증을 막음)
 tres() { # 기록 파일, tool_use_id, 내용(JSON), is_error(JSON) → 주 세션 기록에 그 호출의 tool_result 한 줄을 더한다
   jq -nc --arg tu "$2" --argjson c "$3" --argjson e "$4" '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:$tu,content:$c} + (if $e == null then {} else {is_error:$e} end)]}}' >>"$1"

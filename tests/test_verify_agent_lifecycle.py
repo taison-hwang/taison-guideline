@@ -152,6 +152,30 @@ class FailureLifecycleTest(unittest.TestCase):
         self.assertTrue(Path(self.req["wt"]).exists())
         self.assertEqual(self.rows(), [])
 
+    def test_final_message_is_the_handback_report_only_when_it_is_the_last_action(self):
+        def said(text):
+            return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+
+        def called(name, tool_input):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": tool_input}]}}
+
+        thinking = {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": ""}]}}
+        delivered = {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "text", "text": "delivered"}]}]}}
+        report = called("SubagentHandback", {"message": "보고\n판정: PASS"})
+        cases = [("글 뒤의 최종 보고", [said("WAITING"), thinking, report, delivered], ("보고\n판정: PASS", True)),
+                 ("최종 보고 뒤의 글", [report, said("판정: ISSUES")], ("판정: ISSUES", False)),
+                 ("최종 보고 뒤의 다른 도구 호출", [said("글"), report, called("Read", {"file_path": "/x"})], ("글", False)),
+                 ("다른 도구의 message 인자", [said("글"), called("SendMessage", {"message": "판정: PASS"})], ("글", False)),
+                 ("글이 아닌 message", [said("글"), called("SubagentHandback", {"message": ["판정: PASS"]})], ("글", False)),
+                 ("최종 보고만", [thinking, report], ("보고\n판정: PASS", True))]
+        for name, lines, expected in cases:
+            with self.subTest(name):
+                path = self.root / "transcript.jsonl"
+                path.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n"
+                                        for x in [{"type": "user", "message": {"content": "prompt"}}, *lines]))
+                first, last, _, reported = agent.transcript_messages(str(path))
+                self.assertEqual((first, last, reported), ("prompt", *expected))
+
     def test_stop_with_reused_tool_id_only_finishes_the_matching_session(self):
         prompt = "verify fixture"
         for req, session in [(self.other, "session-1"), (self.req, "session-2")]:
