@@ -103,7 +103,7 @@ HERDR_LIGHT_DENY_PATHS="migrations/* */auth/*"                     # 바꾸면 �
 - 시간 제한은 정상 실행의 가장 긴 시간보다 넉넉하게 둔다. 두 단계의 실행 시간에만 걸고 대기열에서 기다린 시간은 세지 않는다. 넘기면 FAIL로 끊기고, 지난 PASS 중 가장 긴 검사 시간을 함께 알려 준다.
 - 무거운 단계는 이 기계의 모든 프로젝트가 함께 쓰는 대기열(`herdr-queue`) 아래서 돈다. 아래 "공용 검사 대기열"을 본다.
 - 전체 검사 결과는 HEAD SHA에 묶여 기록된다. 이미 통과한 커밋은 `herdr-check`를 다시 불러도 돌지 않는다. 워커가 먼저 `herdr-check`를 돌려 통과했으면 보고 때 다시 돌리지 않는다. `herdr-check --status-of <SHA>`로 커밋 하나의 기록을 본다. 검사가 오래 걸리면 `herdr-report --bg`로 뒤에서 돌린다(아래 "뒤에서 도는 검사와 쌓기").
-- `HERDR_CHECK_CMD`가 비어 있으면 막지 않고 보고에 `검사 미설정`을 붙인다. `HERDR_CHECK_FILE_CMD`가 비어 있으면 편집 hook은 아무것도 하지 않는다.
+- `HERDR_CHECK_CMD`가 비어 있으면 막지 않고 보고에 `검사 미설정`을 붙인다. `HERDR_CHECK_FILE_CMD`가 비어 있으면 편집 hook은 아무것도 하지 않는다. 이 프로젝트 저장소(worktree 포함) 밖의 파일(인계 폴더, 스크래치패드, 다른 저장소)을 고칠 때도 검사하지 않는다.
 - 테스트는 편집마다 돌지 않도록 `HERDR_CHECK_FILE_CMD`에 넣지 않는다.
 - worktree에는 `node_modules` 같은 설치물이 없을 수 있다. 검사는 고친 파일이 있는 작업 트리에서 돌므로, 검사 명령이 거기서 돌 수 있게 준비하는 것은 프로젝트 몫이다.
 - 직접 돌려 보기: `.agents/bin/herdr-check`(전체), `.agents/bin/herdr-check --files <파일>`(빠른 검사), `.agents/bin/herdr-check --status`(지금 HEAD의 기록).

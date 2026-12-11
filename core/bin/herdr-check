@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 프로젝트 검사 실행기. 검사 명령은 .agents/harness.env에서 읽는다(하네스는 언어별 설정을 담지 않는다).
 #   herdr-check                전체 검사를 지금 폴더의 git 작업 트리 최상위에서 돌리고 결과를 기록한다
-#   herdr-check --files <파일…>  빠른 파일 검사(HERDR_CHECK_FILE_CMD). 기록하지 않는다. 편집 hook이 쓴다
+#   herdr-check --files <파일…>  빠른 파일 검사(HERDR_CHECK_FILE_CMD). 이 프로젝트 저장소(worktree 포함)의 파일만 본다. 기록하지 않는다. 편집 hook이 쓴다
 #   herdr-check --status       지금 HEAD의 기록을 출력한다: PASS <sha> [이어받음 <sha>] | FAIL <sha> | NONE | UNSET
 #   herdr-check --status-of <SHA>  그 커밋의 기록을 출력한다. 작업 트리의 커밋 안 된 변경은 보지 않는다(병합 확인용)
 #   herdr-check --affected <기준>  일반 작업의 관문: 기준과 갈라진 뒤 바뀐 파일을 HERDR_CHECK_AFFECTED_CMD에 넘겨 그 파일에
@@ -18,7 +18,9 @@
 # 정리(herdr-clean)하고 다시 본다. 그래도 모자라면 검사를 돌리지 않고 끝 코드 5로 끝낸다(코드 문제가 아니다. [차단]으로 올린다).
 set -uo pipefail
 
-SELF_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# 검사는 작업 트리 최상위로 cd한 뒤 돈다. 상대 경로로 불려도 옆의 명령을 찾도록 절대 경로로 둔다
+BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF_ROOT="$(cd "$BIN/../.." && pwd)"
 HERDR_CHECK_CMD="" HERDR_CHECK_HEAVY_CMD="" HERDR_CHECK_FILE_CMD="" HERDR_CHECK_AFFECTED_CMD="" HERDR_CHECK_TIMEOUT=3600 HERDR_CHECK_SKIP_PATHS=""
 HERDR_HEAVY_SLOTS=1 HERDR_HEAVY_MIN_MEM_GB=0 HERDR_HEAVY_MAX_LOAD=0 HERDR_HEAVY_MEM_MAX=50% HERDR_MIN_DISK_GB=0
 # shellcheck disable=SC1091
@@ -39,7 +41,7 @@ record="$dir/.$role.check"
 log="${HERDR_CHECK_LOG:-$dir/.$role.check.log}" # 뒤에서 도는 검사는 SHA별 로그를 넘긴다
 
 run_limited() { # 명령 문자열 [제한초]. 시간 제한 안에서 돌린다
-  "$(dirname "${BASH_SOURCE[0]}")/herdr-timeout" "${2:-$HERDR_CHECK_TIMEOUT}" bash -c "$1"
+  "$BIN/herdr-timeout" "${2:-$HERDR_CHECK_TIMEOUT}" bash -c "$1"
 }
 
 # 기록 파일은 한 줄에 "결과 키 시각 [이어받은 키]"이고 뒤에 붙인다. 뒤에서 도는 검사와 앞의 검사가 함께 써도 된다.
@@ -173,15 +175,15 @@ case "${1:-}" in
   --files)
     shift
     [[ -n "$HERDR_CHECK_FILE_CMD" ]] || exit 3
-    files=()
-    for f in "$@"; do [[ -f "$f" ]] && files+=("$f"); done
-    [[ ${#files[@]} -gt 0 ]] || exit 0
-    top="$(git -C "$(dirname "${files[0]}")" rev-parse --show-toplevel 2>/dev/null)" || top="$(dirname "${files[0]}")"
-    cmd="$(with_files "$HERDR_CHECK_FILE_CMD" "${files[@]}")"
-    out="$(cd "$top" && run_limited "$cmd" 2>&1)"; rc=$?
-    [[ $rc -eq 0 ]] && exit 0
-    printf '빠른 검사 실패: %s\n%s\n' "$cmd" "$(printf '%s\n' "$out" | tail -n 40)" >&2
-    exit 1
+    rc=0 group=()
+    # herdr-check-files가 묶음마다 최상위, 파일들, 빈 항목을 NUL로 끊어 낸다. 검사 명령이 표준 입력을 읽어도 되게 3번으로 받는다
+    while IFS= read -r -d '' item <&3; do
+      if [[ -n "$item" ]]; then group+=("$item"); continue; fi
+      cmd="$(with_files "$HERDR_CHECK_FILE_CMD" "${group[@]:1}")"
+      out="$(cd "${group[0]}" && run_limited "$cmd" 2>&1)" || { rc=1; printf '빠른 검사 실패: %s\n%s\n' "$cmd" "$(printf '%s\n' "$out" | tail -n 40)" >&2; }
+      group=()
+    done 3< <("$BIN/herdr-check-files" "$SELF_ROOT" "$@")
+    exit $rc
     ;;
   '') ;;
   *) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# *//' >&2; exit 2 ;;
@@ -207,7 +209,7 @@ fi
 # 잠금은 herdr-lock.sh(mkdir — flock 없는 맥에서도 걸림)이고 이 프로세스가 끝나면 푼다(죽어도 다음 쪽이 버려진 잠금으로 걷는다).
 if [[ "$key" != *+dirty ]]; then
   entered=$(date +%s)
-  . "$(dirname "${BASH_SOURCE[0]}")/herdr-lock.sh"
+  . "$BIN/herdr-lock.sh"
   dup_lock="$dir/.$role.check-${key:0:12}"
   if ! herdr_lock "$dup_lock" try; then
     echo "같은 SHA(${key:0:12})의 검사가 이미 돌고 있다. 끝나기를 기다려 그 결과를 쓴다" >&2
@@ -227,7 +229,7 @@ if [[ "${HERDR_MIN_DISK_GB:-0}" -gt 0 ]]; then
   free="$(disk_free_gb "$top" "$cache")"
   if [[ "$free" -lt "$HERDR_MIN_DISK_GB" ]]; then
     echo "디스크 여유 ${free}GB < HERDR_MIN_DISK_GB ${HERDR_MIN_DISK_GB}GB. 하네스 캐시를 정리한다" >&2
-    HERDR_PROJECT="$project" "$(dirname "${BASH_SOURCE[0]}")/herdr-clean" >&2
+    HERDR_PROJECT="$project" "$BIN/herdr-clean" >&2
     free="$(disk_free_gb "$top" "$cache")"
     if [[ "$free" -lt "$HERDR_MIN_DISK_GB" ]]; then
       { echo "디스크 여유 ${free}GB < HERDR_MIN_DISK_GB ${HERDR_MIN_DISK_GB}GB라 검사를 돌리지 않았다. 코드 문제가 아니다."
@@ -249,7 +251,7 @@ if [[ $rc -eq 0 && -n "$HERDR_CHECK_HEAVY_CMD" ]]; then
   echo "무거운 검사: $HERDR_CHECK_HEAVY_CMD (공용 대기열, 순서는 herdr-queue로 본다)" >&2
   wait_file="$(mktemp)"
   sup=(); [[ $role == merged ]] && sup=(--supersede) # 병합 뒤 기본 브랜치 전체 검사: 이 커밋이 품는 앞 커밋의 검사를 거둔다
-  "$(dirname "${BASH_SOURCE[0]}")/herdr-queue" run --project "$project" --role "$role" --sha "$key" ${sup[@]+"${sup[@]}"} \
+  "$BIN/herdr-queue" run --project "$project" --role "$role" --sha "$key" ${sup[@]+"${sup[@]}"} \
     --timeout "$left" --log "$log" --wait-file "$wait_file" -- bash -c "$HERDR_CHECK_HEAVY_CMD"; rc=$?
   queued="$(cat "$wait_file" 2>/dev/null)"; queued="${queued:-0}"
   rm -f "$wait_file"

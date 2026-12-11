@@ -41,7 +41,7 @@ P="$WORK/demo"
 "$ROOT/bin/harness" init "$P" >/dev/null
 
 echo "== 설치"
-for f in AGENTS.md CLAUDE.md intent.md .gitignore .agents/harness.env .claude/settings.json .codex/hooks.json docs/status/work-plan.md docs/status/decisions.tsv .agents/bin/herdr-session .agents/bin/herdr-view .agents/bin/herdr-check .agents/hooks/check-edit.sh .agents/hooks/context-signal.sh .agents/skills/running-herdr-autopilot/SKILL.md .agents/skills/implementing-with-tdd/SKILL.md .agents/skills/writing-project-docs/scripts/check_md_links.py; do
+for f in AGENTS.md CLAUDE.md intent.md .gitignore .agents/harness.env .claude/settings.json .codex/hooks.json docs/status/work-plan.md docs/status/decisions.tsv .agents/bin/herdr-session .agents/bin/herdr-view .agents/bin/herdr-check .agents/bin/herdr-check-files .agents/hooks/check-edit.sh .agents/hooks/context-signal.sh .agents/skills/running-herdr-autopilot/SKILL.md .agents/skills/implementing-with-tdd/SKILL.md .agents/skills/writing-project-docs/scripts/check_md_links.py; do
   check "파일 없음: $f" "[ -e '$P/$f' ]"
 done
 check "skills 링크" "[ \"\$(readlink '$P/.claude/skills')\" = ../.agents/skills ]"
@@ -397,6 +397,27 @@ git -C "$OWN" worktree add -q "$OWN/docs/.worktrees/w" -b w
 check "같은 저장소의 worktree에서는 그대로 검사" "[ -e '$OWN/docs/.worktrees/ran-check' ]"
 (cd "$FR" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$FR/.agents/bin/herdr-check" >/dev/null 2>&1)
 check "그 저장소의 herdr-check로는 그 저장소의 검사 명령을 돌림" "[ -e '$WORK/ran-foreign' ] && [ ! -e '$WORK/ran-check' ]"
+# 편집 hook의 빠른 검사가 인계 폴더·스크래치패드·다른 저장소의 파일에도 돌아, 그 자리에 없는 검사 명령 때문에 편집이 막혔다(root-auth 2026-12-04)
+OW="$OWN/docs/.worktrees/w"
+set_env "s|^HERDR_CHECK_FILE_CMD=.*|HERDR_CHECK_FILE_CMD=\"pwd -P >>$WORK/tops.log; ! grep -n BAD {files}\"|" "$OWN/.agents/harness.env"
+edit_in() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$2" | HERDR_ROLE=worker-1 "$1/.agents/hooks/check-edit.sh" 2>&1; } # 하네스 프로젝트, 고친 파일
+echo BAD >"$WORK/out-bad.txt"; echo BAD >"$FR/bad.txt"; echo BAD >"$OW/bad.txt"; echo ok >"$OWN/ok.txt"; : >"$WORK/tops.log"
+out="$(edit_in "$OWN" "$WORK/out-bad.txt")"; rc=$?
+check "편집 hook: git 저장소 밖 파일은 검사하지 않음(끝 코드 0, 출력 없음)" "[ $rc -eq 0 ] && [ -z \"\$out\" ]"
+out="$(edit_in "$OWN" "$FR/bad.txt")"; rc=$?
+check "편집 hook: 다른 저장소의 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ] && [ ! -s '$WORK/tops.log' ]"
+out="$(edit_in "$OWN" "$OW/bad.txt")"; rc=$?
+check "편집 hook: 같은 저장소 worktree의 파일은 검사(실패하면 끝 코드 2)" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
+: >"$WORK/tops.log"
+out="$(printf '{"tool_name":"apply_patch","cwd":"%s","tool_input":{"command":"*** Begin Patch\\n*** Update File: ok.txt\\n*** Update File: docs/.worktrees/w/bad.txt\\n*** End Patch"}}' "$OWN" | HERDR_ROLE=worker-1 "$OWN/.agents/hooks/check-edit.sh" 2>&1)"; rc=$?
+check "편집 hook: 한 patch가 본체와 worktree를 함께 고치면 각자의 최상위에서 검사" "[ $rc -eq 2 ] && [ \"\$(cat '$WORK/tops.log')\" = \"\$(cd '$OWN' && pwd -P; cd '$OW' && pwd -P)\" ]"
+out="$(cd "$OWN/docs" && ../.agents/bin/herdr-check --files "$OWN/ok.txt" 2>&1)"; rc=$?
+check "herdr-check --files: 상대 경로로 불러도 herdr-timeout을 찾음" "[ $rc -eq 0 ]"
+NG="$WORK/nogit"; mkdir -p "$NG"; cp -R "$OWN/.agents" "$NG/.agents"
+out="$(edit_in "$NG" "$WORK/out-bad.txt")"; rc=$?
+check "편집 hook: 하네스 프로젝트가 git 저장소가 아니어도 git 저장소 밖 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ]"
+out="$(edit_in "$NG" "$FR/bad.txt")"; rc=$?
+check "편집 hook: 하네스 프로젝트가 git 저장소가 아니면 파일의 저장소를 가리지 않고 검사" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
 
 echo "== 하네스 고장 보고함(herdr-harness-report)"
 HR="$P/.agents/bin/herdr-harness-report"; HI="$WORK/hr-inbox"
@@ -474,8 +495,8 @@ check "herdr-timeout: 제한을 넘으면 묶음째 끊고 끝 코드 124" "[ $r
 PATH="$nott" "$TT" 5 /bin/sh -c 'exit 3'; rc=$?
 check "herdr-timeout: 제한 안에 끝나면 명령의 끝 코드" "[ $rc -eq 3 ]"
 set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD="sleep 4; true"/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=1/' "$P/.agents/harness.env"
-echo x >"$WORK/tt.txt"; t0=$(date +%s); (cd "$P" && PATH="$nott" .agents/bin/herdr-check --files "$WORK/tt.txt" >/dev/null 2>&1); rc=$?; el=$(($(date +%s) - t0))
-check "timeout 명령이 없어도 HERDR_CHECK_TIMEOUT이 빠른 파일 검사에 걸려 실패" "[ $rc -eq 1 ] && [ $el -lt 4 ]"
+echo x >"$P/tt.txt"; t0=$(date +%s); (cd "$P" && PATH="$nott" .agents/bin/herdr-check --files "$P/tt.txt" >/dev/null 2>&1); rc=$?; el=$(($(date +%s) - t0)); rm -f "$P/tt.txt"
+check "timeout 명령이 없어도 HERDR_CHECK_TIMEOUT이 빠른 파일 검사에 걸려 실패" "[ $rc -eq 1 ] && [ $el -ge 1 ] && [ $el -lt 4 ]"
 set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$P/.agents/harness.env"
 set_env "s|^HERDR_NOTIFY_CMD=.*|HERDR_NOTIFY_CMD='printf \"%s\\\\n\" \"\$HERDR_NOTIFY_TITLE\" >>$WORK/push.log'|" "$P/.agents/harness.env"
 out="$(PATH="$nott" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_PROJECT=demo /bin/bash "$P/.agents/bin/herdr-notify" 승인 본문 2>&1)"; rc=$?
@@ -642,23 +663,25 @@ check "메인 체크아웃의 [완료]는 커밋된 HEAD를 뒤에서 검사해 
 rm -f "$G/stray.txt"; git -C "$G" worktree remove --force "$WORK/repo-wt"
 cd "$ROOT"
 
-echo BAD >"$G/bad.txt"; echo ok >"$G/ok.txt"
-check "빠른 검사 명령이 없으면 편집 hook은 통과" "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$G/bad.txt\"}}' | '$E'"
+# 빠른 검사는 하네스 프로젝트 저장소의 파일에만 돈다. harness init이 $P를 git 저장소로 만들므로 $G의 파일은 다른 저장소의 파일이다
+echo BAD >"$P/bad.txt"; echo ok >"$P/ok.txt"
+check "빠른 검사 명령이 없으면 편집 hook은 통과" "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P/bad.txt\"}}' | '$E'"
 set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD="! grep -n BAD {files}"/' "$P/.agents/harness.env"
-check "Claude 편집: 문제 없으면 통과" "echo '{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$G/ok.txt\"}}' | '$E'"
-out="$(echo "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$G/bad.txt\"}}" | "$E" 2>&1)"; rc=$?
+check "Claude 편집: 문제 없으면 통과" "echo '{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$P/ok.txt\"}}' | '$E'"
+out="$(echo "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P/bad.txt\"}}" | "$E" 2>&1)"; rc=$?
 check "Claude 편집: 실패하면 끝 코드 2와 출력" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q 'bad.txt' && printf '%s' \"\$out\" | grep -q '1:BAD'"
 patch='*** Begin Patch\n*** Update File: bad.txt\n@@\n-x\n+BAD\n*** Delete File: gone.txt\n*** End Patch'
-out="$(printf '{"tool_name":"apply_patch","cwd":"%s","tool_input":{"command":"%s"}}' "$G" "$patch" | "$E" 2>&1)"; rc=$?
+out="$(printf '{"tool_name":"apply_patch","cwd":"%s","tool_input":{"command":"%s"}}' "$P" "$patch" | "$E" 2>&1)"; rc=$?
 check "Codex apply_patch: 상대 경로를 cwd 기준으로 검사" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q 'bad.txt'"
-out="$(printf '{"tool_name":"apply_patch","cwd":"%s","tool_input":{"command":["apply_patch","%s"]}}' "$G" "$patch" | "$E" 2>&1)"; rc=$?
+out="$(printf '{"tool_name":"apply_patch","cwd":"%s","tool_input":{"command":["apply_patch","%s"]}}' "$P" "$patch" | "$E" 2>&1)"; rc=$?
 check "Codex apply_patch: command 배열도 읽음" "[ $rc -eq 2 ]"
-check "Codex apply_patch: 문제 없는 파일은 통과" "printf '{\"tool_name\":\"apply_patch\",\"cwd\":\"%s\",\"tool_input\":{\"command\":\"*** Begin Patch\\\\n*** Add File: ok.txt\\\\n*** End Patch\"}}' '$G' | '$E'"
-check "Orchestrator 편집은 검사하지 않음" "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$G/bad.txt\"}}' | HERDR_ROLE=orchestrator '$E'"
+check "Codex apply_patch: 문제 없는 파일은 통과" "printf '{\"tool_name\":\"apply_patch\",\"cwd\":\"%s\",\"tool_input\":{\"command\":\"*** Begin Patch\\\\n*** Add File: ok.txt\\\\n*** End Patch\"}}' '$P' | '$E'"
+check "Orchestrator 편집은 검사하지 않음" "echo '{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P/bad.txt\"}}' | HERDR_ROLE=orchestrator '$E'"
 check "다른 도구는 검사하지 않음" "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' | '$E'"
 check "hook 설정: Claude 편집 matcher" "jq -e '.hooks.PostToolUse[] | select(.matcher == \"Edit|Write|MultiEdit|NotebookEdit\")' '$P/.claude/settings.json' >/dev/null"
 check "hook 설정: Codex apply_patch matcher" "jq -e '.hooks.PostToolUse[] | select(.matcher == \"^apply_patch\$\")' '$P/.codex/hooks.json' >/dev/null"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/' "$P/.agents/harness.env"
+set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/' "$P/.agents/harness.env"; rm -f "$P/bad.txt" "$P/ok.txt"
+echo BAD >"$G/bad.txt"; echo ok >"$G/ok.txt" # 뒤의 메인 체크아웃 [완료] 시험은 $G에 커밋 안 된 파일이 있어야 보낸다(없으면 커밋 없는 [완료]로 거부)
 rm -f "$D/.worker-1.check" "$D/.worker-1.check.log"
 export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT
 
