@@ -180,6 +180,28 @@ class FailureLifecycleTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(agent.call_error(dict(self.main_transcript(result("HTTP 429", is_error=True)), **change)), "")
 
+    def test_failed_task_notification_of_the_call_is_an_error(self):
+        # Claude Code 2.1.332의 실제 기록 꼴: Agent 호출은 띄웠다는 결과만 돌려주고, 실패는 뒤에 알림으로 온다
+        def note(status, tuid="call-1", summary='Agent "herdr 독립 검증" failed: Agent terminated early due to an API error: 429'):
+            return (f"<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>{tuid}</tool-use-id>\n<output-file>/x</output-file>\n"
+                    f"<status>{status}</status>\n<summary>{summary}</summary>\n<note>n</note>\n</task-notification>")
+
+        failed = 'Agent "herdr 독립 검증" failed: Agent terminated early due to an API error: 429'
+        quoted = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "other", "content": note("failed")}]}}
+        cases = [("대기열에 넣은 실패 알림", [{"type": "queue-operation", "operation": "enqueue", "content": note("failed")}], failed),
+                 ("주 세션에 전달된 실패 알림", [{"type": "attachment", "attachment": {"type": "queued_command", "prompt": note("failed")}}], failed),
+                 ("요약이 없는 실패 알림", [{"type": "queue-operation", "operation": "enqueue", "content": note("failed").replace("<summary>", "<s>")}],
+                  "내용 없는 실패 알림(task-notification failed)"),
+                 ("끝났다는 알림", [{"type": "queue-operation", "operation": "enqueue", "content": note("completed", summary="finished")}], ""),
+                 ("다른 호출의 실패 알림(그 ID는 요약 글에만 있음)",
+                  [{"type": "queue-operation", "operation": "enqueue", "content": note("failed", tuid="other", summary="call-1 failed")}], ""),
+                 ("다른 도구 결과에 인용된 실패 알림", [quoted], ""),
+                 ("알림이 문자열이 아님", [{"type": "queue-operation", "content": ["call-1", note("failed")]},
+                                  {"type": "attachment", "attachment": {"type": "queued_command", "prompt": {"x": "call-1"}}}], "")]
+        for name, lines, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(agent.call_error(self.main_transcript(*lines)), expected)
+
     def test_rerun_closes_running_request_whose_error_result_has_no_text(self):
         self.main_transcript({"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": "call-1", "is_error": True, "content": [{"type": "text", "text": None}]}]}})

@@ -72,7 +72,7 @@ S-G를 뒤 실행(codex 실패로 넘어온 --bg 자식·[완료] 관문이 띄�
 보류(rc 7, 줄 없음)로 전경 호출을 안내한다(Agent는 작성 세션만 부른다).
 
 한계: 실패 이벤트(S-H)는 오지 않을 수 있다(root-auth 2026-12-05: API 사용 한도로 끝난 Agent의 요청이 running으로 남음). 그때는
-주 세션 기록에 그 호출의 오류 결과가 남아 있어야 닫고(S-M), 닫는 때는 그 역할·작업의 다음 herdr-verify 호출이다. 오류 결과도
+주 세션 기록에 그 호출의 오류 결과나 실패 알림이 남아 있어야 닫고(S-M), 닫는 때는 그 역할·작업의 다음 herdr-verify 호출이다. 그것도
 남지 않으면(세션 강제 종료, 돌려보낸 에이전트가 다시 멈추지 않음) 수명 상한 전에는 닫지 않는다. herdr-clean(S-J)은 주 세션 기록을
 보지 않는다(새 검증을 막는 것은 S-M이 풀고, S-J에서는 worktree 하나가 수명까지 남을 뿐이다). herdr-verify --cancel은 잠금을 쥔
 herdr-verify 프로세스를 끄는 것이라, 요청만 남기고 끝난 내장 Agent 검증에는 쓸 수 없다. last_assistant_message도, 기록의
@@ -394,9 +394,11 @@ def fail(d):
 
 
 def call_error(req):
-    """주 세션 기록에 남은 그 Agent 호출의 결과(tool_result)가 오류면 그 내용. 결과가 없거나 오류가 아니거나(정상 결과, 에이전트가
-    자기 백그라운드 작업을 기다린다는 중간 안내) 기록을 읽지 못하면 빈 값. 기록은 Claude Code가 쓰는 파일이라 꼴을 믿지 않는다:
-    기대한 꼴이 아닌 줄·조각은 건너뛴다."""
+    """주 세션 기록에 남은 그 Agent 호출의 결과(tool_result)가 오류이거나, 그 호출의 실패 알림(task-notification, status failed)이
+    있으면 그 내용. 결과가 없거나 오류가 아니거나(정상 결과, 에이전트가 자기 백그라운드 작업을 기다린다는 중간 안내) 기록을 읽지
+    못하면 빈 값. 기록은 Claude Code가 쓰는 파일이라 꼴을 믿지 않는다: 기대한 꼴이 아닌 줄·조각은 건너뛴다.
+    Claude Code 2.1.332의 실제 기록(2026-11-30 kms-ingest, 사용 한도 429)에서는 Agent 호출이 띄웠다는 결과만 돌려주고 실패는
+    queue-operation 줄과 queued_command attachment 줄의 알림으로 남았다. 도구 결과에 인용된 알림 글은 근거로 쓰지 않는다."""
     tuid, path = req.get("tool_use_id"), req.get("main_transcript")
     if not isinstance(tuid, str) or not tuid or not isinstance(path, str):
         return ""
@@ -409,7 +411,15 @@ def call_error(req):
                     d = json.loads(line)
                 except (ValueError, RecursionError):
                     continue
-                message = d.get("message") if isinstance(d, dict) else None
+                if not isinstance(d, dict):
+                    continue
+                attachment = d.get("attachment")
+                note = (d.get("content") if d.get("type") == "queue-operation" else
+                        attachment.get("prompt") if isinstance(attachment, dict) and attachment.get("type") == "queued_command" else None)
+                if isinstance(note, str) and f"<tool-use-id>{tuid}</tool-use-id>" in note and "<status>failed</status>" in note:
+                    summary = re.search(r"<summary>(.*?)</summary>", note, re.S)
+                    return (summary.group(1).strip() if summary else "") or "내용 없는 실패 알림(task-notification failed)"
+                message = d.get("message")
                 content = message.get("content") if isinstance(message, dict) else None
                 for x in content if isinstance(content, list) else []:
                     if not isinstance(x, dict) or x.get("type") != "tool_result" or x.get("tool_use_id") != tuid:
