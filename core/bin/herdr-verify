@@ -73,7 +73,7 @@ if [[ $mode == cancel ]]; then
   is_verify() { ps -o command= -p "$1" 2>/dev/null | grep -q 'herdr-verify'; }
   p="$(cat "$lk/pid" 2>/dev/null)"
   [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null || { echo "취소할 검증이 없다($role $task)." >&2; exit 1; }
-  is_verify "$p" || { echo "잠금의 PID $p는 herdr-verify가 아니다(낡은 잠금의 번호가 다른 프로세스에 다시 쓰임). 끄지 않았다: $lk" >&2; exit 1; }
+  is_verify "$p" || { echo "잠금의 PID ${p}는 herdr-verify가 아니다(낡은 잠금의 번호가 다른 프로세스에 다시 쓰임). 끄지 않았다: $lk" >&2; exit 1; }
   while [[ -n "$p" ]]; do
     kill -TERM "$p"
     for _ in $(seq 1 600); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
