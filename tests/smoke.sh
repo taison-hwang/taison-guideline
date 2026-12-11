@@ -658,6 +658,8 @@ cl_reset "$idle"; echo compact >"$WORK/clstub.source"; : >"$WORK/clstub.slowwait
 check "herdr-clear: 친 뒤의 기다림은 모두 합쳐 HERDR_CLEAR_CONFIRM_WAIT 안에서 끝남(hc wait의 기본 180초를 따로 기다리지 않음)" "[ $rc -eq 3 ] && [ $el -le 12 ] && cl_untouched && ! grep -qx 'wait t61' '$WORK/hccl.log'"
 cl_reset "$idle"; echo 2 >"$WORK/clstub.slowkeys"; CLW=1 clr 0 orchestrator >/dev/null 2>&1; rc=$?
 check "herdr-clear: 마감 뒤에 생긴 정리 기록은 성공으로 받지 않음(끝 코드 3, 메시지를 보내지 않음)" "[ $rc -eq 3 ] && grep -q '^keys t61 ' '$WORK/hccl.log' && ! grep -q '^send' '$WORK/hccl.log' && [ -f '$D/.orchestrator.clear-request' ]"
+cl_reset "$idle"; CLW=2 clr 0 orchestrator >/dev/null 2>&1; rc=$?
+check "herdr-clear: 확인 시간이 짧아도 친 뒤 가라앉기를 기다리느라 다 쓰지 않고 정리 기록을 봄" "[ $rc -eq 0 ] && grep -qx 'send t61 재개' '$WORK/hccl.log'"
 cl_reset "$idle_na"; echo compact >"$WORK/clstub.source"; clr 0 orchestrator >/dev/null 2>&1; rc=$?
 check "herdr-clear: hc가 앱을 알려 주지 않으면 장부에서 이 터미널의 도구로 가림(Claude Code면 정리된 기록이 없을 때 끝 코드 3)" "[ $rc -eq 3 ] && grep -q '^keys' '$WORK/hccl.log' && cl_untouched"
 # Codex는 /clear 뒤 첫 메시지를 받을 때에야 SessionStart hook을 부른다. 보내기 전에는 근거가 없어 화면의 거부 문구만 본다
@@ -1918,7 +1920,7 @@ check "[S-M] 다시 부를 때 닫은 ERROR로 HERDR_VERIFY_MAX_ERRORS에 닿으
 # 샌드박스)에서는 "OPEN <ID>"가 빈 값으로 읽혔다. 그 임시 파일만 막는 샌드박스는 macOS(sandbox-exec)에서만 만들 수 있어 거기서만 본다
 # (bash 5.1부터는 작은 here-string에 임시 파일을 쓰지 않는다)
 echo s27 >s27.txt; vcommit s27; i27="$("$VF" --criteria "$V/crit.txt" S-27 2>&1 | req_id)"; q27="$D/agent-verify/$i27.json"; w27="$(jq -r .wt "$q27")"
-pre_json "herdr-verify $i27" herdr-verifier toolu_s27 >/dev/null
+mt27="$V/main27.jsonl"; pre_json "herdr-verify $i27" herdr-verifier toolu_s27 "$mt27" >/dev/null
 kept27() { [ "$(cat "$w27/.herdr-owner")" = "agent:$i27" ] && [ "$(jq -r .status "$q27")" = running ] && [ "$(ls "$D"/agent-verify/hv.worker-13.S-27.*.json | wc -l | tr -d ' ')" = 1 ]; }
 SBX='(version 1)(allow default)(deny file-write* (regex #"/sh-thd-[^/]*$"))'
 if sandbox-exec -p "$SBX" /usr/bin/true 2>/dev/null; then
@@ -1927,6 +1929,10 @@ if sandbox-exec -p "$SBX" /usr/bin/true 2>/dev/null; then
 fi
 mv "$AH" "$AH.real"; printf 'import os, sys\nif sys.argv[1:2] == ["pending"]:\n    print("WHAT x")\nelse:\n    os.execv(sys.executable, [sys.executable, sys.argv[0] + ".real"] + sys.argv[1:])\n' >"$AH"; chmod +x "$AH"; out="$("$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?; mv "$AH.real" "$AH"
 check "[S-E] 열린 요청을 확인하는 hook이 예상하지 못한 출력을 내면 멈춤(끝 코드 2, 실행 중인 검증의 worktree·요청 그대로)" "[ $rc -eq 2 ] && kept27"
+# jq는 단독 대리 문자를 다른 글자로 바꿔 쓰므로 JSON 이스케이프 그대로 한 줄을 쓴다
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s27","is_error":true,"content":"\ud800 quota"}]}}' >"$mt27"
+out="$("$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?; i27b="$(printf '%s' "$out" | req_id)"
+check "[S-M] 오류 결과의 글에 UTF-8로 쓸 수 없는 문자(단독 대리 문자)가 있어도 ERROR 한 줄로 닫고 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i27b' ] && [ '$i27b' != '$i27' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q27')\" = 'done ERROR' ] && [ \"\$(rows S-27)\" = 'ERROR ' ] && grep -q quota \"\$(jq -r .record '$q27')\""
 # 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
 echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
 python3 -c 'import fcntl, sys, time, json

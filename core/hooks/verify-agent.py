@@ -114,7 +114,7 @@ def sha256(text):
 
 
 def text_file(path, mode):
-    """기록·요청·판정 줄 파일과 검증 에이전트의 판정 파일을 여는 한 자리. 바깥에서 온 글(오류 문구, 에이전트의 메시지·판정 파일)에
+    """기록·요청·판정 줄 파일과 검증 에이전트의 판정 파일·대화 기록을 여는 한 자리. 바깥에서 온 글(오류 문구, 에이전트의 메시지·판정 파일)에
     UTF-8로 쓰거나 읽을 수 없는 문자가 있어도 그 문자만 바꾸고 계속한다. 여기서 멈추면 요청이 수명 동안 running으로 남는다."""
     return open(path, mode, encoding="utf-8", errors="replace")
 
@@ -298,7 +298,7 @@ def transcript_messages(path):
     마지막 assistant 행동이 SubagentHandback 호출이면 그 message(최종 보고)가 마지막 메시지고, 아니면 마지막 assistant 글이다."""
     first, last, model, report = None, "", "", None
     try:
-        with open(path, encoding="utf-8") as f:
+        with text_file(path, "r") as f:
             for line in f:
                 try:
                     d = json.loads(line)

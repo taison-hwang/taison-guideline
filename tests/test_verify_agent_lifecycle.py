@@ -245,6 +245,14 @@ class FailureLifecycleTest(unittest.TestCase):
         self.stop(prompt, "판정: PASS", last_message="판정: PASS")
         self.assert_recorded("done", "PASS")
 
+    def test_agent_transcript_that_is_not_utf8_is_still_read(self):
+        path = self.root / "agent.jsonl"
+        path.write_bytes(json.dumps({"type": "user", "message": {"content": "first"}}).encode("utf-8") + b"\n" +
+                         b'{"type":"assistant","message":{"content":[{"type":"text","text":"\xff log\\n' +
+                         "판정: PASS".encode("utf-8") + b'"}]}}\n')
+        first, last, _, _ = agent.transcript_messages(str(path))
+        self.assertEqual((first, agent.verdict_in(last)), ("first", "PASS"))
+
     def test_final_message_is_the_handback_report_only_when_it_is_the_last_action(self):
         def said(text):
             return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}

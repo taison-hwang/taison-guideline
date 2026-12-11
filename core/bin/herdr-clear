@@ -150,7 +150,7 @@ def clear(role, message, idle_only, idle_wait, confirm_wait):
 
     if hc("keys", terminal, "/", "c", "l", "e", "a", "r", "enter")[0] != 0:
         return fail(1, f"{terminal} 에 /clear를 치지 못했다")
-    time.sleep(min(2, left()))
+    time.sleep(min(2, left() / 2))  # 가라앉기를 기다리느라 기록을 볼 시간까지 쓰지 않는다
     if left() >= 2:  # 기다린 뒤에도 기록·화면을 볼 시간을 1초 남긴다
         hc("wait", terminal, "--timeout", str(int(left()) - 1), timeout=left())
     while True:
