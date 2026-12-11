@@ -169,7 +169,8 @@ reuse_verdict() { # 같은 패치의 판정이 있으면 다시 검증하지 않
 [[ $mode == probe ]] || reuse_verdict
 
 # 횟수: 이 작업의 마지막 [배정] 뒤로 센다. 같은 지적을 두고 고치고 다시 받기를 끝없이 돌지 않게 한다
-since="$(awk -F'\t' -v t="$task" '$5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv" 2>/dev/null)"
+# macOS awk는 en_US.UTF-8에서 한글 문자열을 모두 같다고 본다("진행" == "병합완료"가 참). 한글을 비교하는 awk는 LC_ALL=C로 돌린다
+since="$(LC_ALL=C awk -F'\t' -v t="$task" '$5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv" 2>/dev/null)"
 rounds="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 != "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
 errors="$(awk -F'\t' -v t="$task" -v s="${since:-0}" 'NR > 1 && $4 == t && $1 + 0 >= s + 0 && $8 == "ERROR" { n++ } END { print n + 0 }' "$tsv" 2>/dev/null)"
 if [[ $mode != probe && "${rounds:-0}" -ge "$HERDR_VERIFY_MAX_ROUNDS" ]]; then

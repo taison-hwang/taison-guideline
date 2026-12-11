@@ -31,8 +31,9 @@ case "${1:-}" in
     if [[ "$prompt" =~ $note_re ]]; then
       ntask="${BASH_REMATCH[3]}"
       if ! [[ "$full" =~ $order_re ]] && [[ "$(printf '%s' "$full" | grep -o '<hc' | wc -l)" -le 1 ]]; then
-        merged="$(awk -F'\t' -v r="$HERDR_ROLE" -v t="$ntask" '$3 == r && $6 == t { g = $5; e = $1 } END { if (g == "병합완료") print e }' "$dir/reports.tsv")"
-        assigned="$(awk -F'\t' -v r="$HERDR_ROLE" -v t="$ntask" '$3 == r && $5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv")"
+        # macOS awk는 en_US.UTF-8에서 한글 문자열을 모두 같다고 본다("진행" == "병합완료"가 참). 한글을 비교하는 awk는 LC_ALL=C로 돌린다
+        merged="$(LC_ALL=C awk -F'\t' -v r="$HERDR_ROLE" -v t="$ntask" '$3 == r && $6 == t { g = $5; e = $1 } END { if (g == "병합완료") print e }' "$dir/reports.tsv")"
+        assigned="$(LC_ALL=C awk -F'\t' -v r="$HERDR_ROLE" -v t="$ntask" '$3 == r && $5 == "배정" && $6 == t { e = $1 } END { print e + 0 }' "$dir/received.tsv")"
         [[ -n "$merged" && "$assigned" -lt "$merged" ]] && date +%s >"$reported_file"
       fi
     fi

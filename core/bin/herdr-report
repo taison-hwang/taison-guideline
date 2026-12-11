@@ -144,8 +144,9 @@ after_merge() { # 병합한 SHA. 기본 브랜치의 전체 검사를 뒤에서 
   HERDR_BG_AFTER_MERGE=1 "$BIN/herdr-detach" "$dir/.$HERDR_ROLE.merged-${1:0:12}.out" "$BIN/herdr-report" --bg-run "$1" "$message" >/dev/null
 }
 
+# macOS awk는 en_US.UTF-8에서 한글 문자열을 모두 같다고 본다("진행" == "병합완료"가 참). 한글을 비교하는 awk는 LC_ALL=C로 돌린다
 verify_of() { # 작업 ID → 이 역할이 받은 마지막 [배정]이 독립 검증을 요구하면 "필요"
-  awk -F'\t' -v r="$HERDR_ROLE" -v t="$1" '$3 == r && $5 == "배정" && $6 == t { v = $8 } END { print v }' "$dir/received.tsv" 2>/dev/null
+  LC_ALL=C awk -F'\t' -v r="$HERDR_ROLE" -v t="$1" '$3 == r && $5 == "배정" && $6 == t { v = $8 } END { print v }' "$dir/received.tsv" 2>/dev/null
 }
 
 verify_label() { # herdr-verify --status 결과 → 보고에 붙일 표시
@@ -156,7 +157,7 @@ verify_label() { # herdr-verify --status 결과 → 보고에 붙일 표시
 
 grade_of() { # 작업 ID → 이 역할이 받은 마지막 [배정]의 등급(경량|일반)
   local g
-  g="$(awk -F'\t' -v r="$HERDR_ROLE" -v t="$1" '$3 == r && $5 == "배정" && $6 == t { g = $7 } END { print g }' "$dir/received.tsv" 2>/dev/null)"
+  g="$(LC_ALL=C awk -F'\t' -v r="$HERDR_ROLE" -v t="$1" '$3 == r && $5 == "배정" && $6 == t { g = $7 } END { print g }' "$dir/received.tsv" 2>/dev/null)"
   printf '%s' "${g:-일반}"
 }
 
@@ -426,7 +427,7 @@ if [[ $mode == run ]]; then
             exit 0 ;;
         esac
       fi
-      if [[ "$message" == "[완료]"* ]] && awk -F'\t' -v r="$HERDR_ROLE" -v t="$task" -v s="$(cat "$mark/started" 2>/dev/null || echo 0)" \
+      if [[ "$message" == "[완료]"* ]] && LC_ALL=C awk -F'\t' -v r="$HERDR_ROLE" -v t="$task" -v s="$(cat "$mark/started" 2>/dev/null || echo 0)" \
           '$3 == r && $6 == t && $5 == "병합완료" && $1 + 0 >= s + 0 { f = 1 } END { exit !f }' "$dir/reports.tsv" 2>/dev/null; then
         echo "이 실행이 도는 사이 $task 의 [병합완료]를 보냈다. [완료]를 다시 보내지 않는다($label)."; exit 0
       fi

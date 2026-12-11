@@ -85,7 +85,8 @@ project_rules() { # body|rest. 표준 입력의 AGENTS.md에서 코드 블록 �
   # body: 그 절의 본문. rest: 본문 자리에 옮긴 곳을 가리키는 줄만 남긴 파일 전체.
   # 절은 다음 1·2단계 제목(세 칸까지 들여쓴 것 포함)이나 하네스 표시 앞에서 끝난다. 코드 블록(들여쓴 것 포함) 안의 '#' 줄은 제목이 아니다.
   # 코드 블록은 연 문자(` 또는 ~)와 같은 문자로, 연 길이 이상인 줄만 닫는다(CommonMark)
-  awk -v mode="$1" -v heading="$RULES_HEADING" -v moved="$RULES_MOVED" -v begin="$BEGIN" '
+  # macOS awk는 en_US.UTF-8에서 한글 문자열을 모두 같다고 본다("진행" == "병합완료"가 참). 한글을 비교하는 awk는 LC_ALL=C로 돌린다
+  LC_ALL=C awk -v mode="$1" -v heading="$RULES_HEADING" -v moved="$RULES_MOVED" -v begin="$BEGIN" '
     {
       isf = 0
       if (match($0, /^[ \t]*(```+|~~~+)/)) {
@@ -150,7 +151,7 @@ place_project() { # 프로젝트 고유 지침의 자리(.agents/project/). 없�
   fi
   # 장치를 먼저 쓰고 AGENTS.md를 줄인다. 그 사이에 끊기면 지침이 두 곳에 남을 뿐 사라지지 않는다
   tmp="$(new_file "$file")" &&
-    render "$template" | awk -v heading="$RULES_HEADING" '{ print } $0 == heading { exit }' >"$tmp" &&
+    render "$template" | LC_ALL=C awk -v heading="$RULES_HEADING" '{ print } $0 == heading { exit }' >"$tmp" &&
     printf '\n%s\n' "$body" | relink >>"$tmp" && mv "$tmp" "$file" ||
     { rm -f "${tmp:-}"; say "오류: 프로젝트 지침을 옮기지 못했다: $file" >&2; exit 1; }
   # AGENTS.md도 교체본을 다 쓴 뒤 바꾼다. 권한은 그대로 두고, 링크면 링크를 남기고 대상에 쓴다

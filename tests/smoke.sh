@@ -191,6 +191,8 @@ check "herdr-verify는 잠금을 herdr-lock.sh로 쥔다(걷기 코드를 따로
 
 echo "== 변수 이름 뒤에 한글이 붙지 않음(bash 3.2·UTF-8에서 변수 이름으로 읽힌다)"
 check "\$이름한글 꼴 없음" "! LC_ALL=en_US.UTF-8 grep -nE '\\\$[A-Za-z_][A-Za-z0-9_]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness'"
+echo "== 한글을 비교하는 awk는 LC_ALL=C로 돎(macOS awk는 en_US.UTF-8에서 서로 다른 한글 문자열을 같다고 본다)"
+check "한글 비교 awk에 LC_ALL=C" "! LC_ALL=en_US.UTF-8 grep -nE 'awk .*(==|!=) *\"[^\"]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness' | grep -qv 'LC_ALL=C awk'"
 
 echo "== 기존 프로젝트 보호"
 Q="$WORK/existing"; mkdir -p "$Q/.agents/skills/writing-project-docs"; echo mine >"$Q/.agents/skills/writing-project-docs/SKILL.md"
