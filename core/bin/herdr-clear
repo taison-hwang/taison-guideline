@@ -7,8 +7,8 @@
 
 끝 코드: 0 정리를 확인하고 메시지를 보냄, 1 세션이 없거나 hc가 실패, 2 사용법,
 3 정리하지 못함(세션이 쉬지 않음, /clear 거부, 정리된 기록 없음). 3이면 메시지를 보내지 않고 표시 파일도 그대로 둔다. 다시 실행한다.
-쉬기를 기다리는 시간은 HERDR_CLEAR_IDLE_WAIT(기본 600초), 친 뒤 정리 기록을 기다리는 시간은 HERDR_CLEAR_CONFIRM_WAIT(기본 30초)다.
-정리된 기록은 Claude Code 세션에서만 확인한다. Codex 세션과 세션 장부에 기록이 없는 세션은 화면의 거부 문구만 보고 그 사실을 stderr로 알린다.
+쉬기를 기다리는 시간은 HERDR_CLEAR_IDLE_WAIT(기본 600초), 친 뒤 정리 기록을 기다리는 시간은 모두 합쳐 HERDR_CLEAR_CONFIRM_WAIT(기본 30초)다.
+정리된 기록은 Claude Code 세션에서만, 세션 장부의 그 터미널 줄로 확인한다. Codex 세션과 장부에 그 터미널의 줄이 없는 세션은 화면의 거부 문구만 보고 그 사실을 stderr로 알린다.
 
 /clear는 hc send로 보내면 <hc from>에 싸여 명령으로 듣지 않으므로 hc keys로 한 글자씩 친다.
 Claude 세션에 esc를 두 번 보내지 않는다(되감기 창이 열린다). 입력창 정리는 이 명령에 맡긴다.
@@ -74,22 +74,23 @@ def state_of(terminal):
     return (status.get("state") if isinstance(status, dict) else status) or ""
 
 
-def ledger_rows(handoff, role):
-    """세션 장부(session-start.sh가 SessionStart hook에서 한 줄씩 남긴다)에서 그 역할의 (시각, 도구, source)."""
+def ledger_rows(handoff, role, terminal):
+    """세션 장부(session-start.sh가 SessionStart hook에서 한 줄씩 남긴다)에서 그 역할·그 터미널의 (시각, 도구, source).
+    터미널 칸이 없는 줄(그 칸을 쓰기 전 판의 hook이 남김)은 같은 역할의 어느 터미널 것인지 알 수 없어 넣지 않는다."""
     rows = []
     try:
         with open(os.path.join(handoff, "sessions.tsv"), encoding="utf-8", errors="replace") as ledger:
             for line in ledger:
                 cols = line.rstrip("\n").split("\t")
-                if len(cols) > 6 and cols[2] == role and cols[0].isdigit():
+                if len(cols) > 8 and cols[2] == role and cols[8] == terminal and cols[0].isdigit():
                     rows.append((int(cols[0]), cols[3], cols[6]))
     except OSError:
         pass
     return rows
 
 
-def clear_count(handoff, role):
-    return sum(1 for _, _, source in ledger_rows(handoff, role) if source == "clear")
+def clear_count(handoff, role, terminal):
+    return sum(1 for _, _, source in ledger_rows(handoff, role, terminal) if source == "clear")
 
 
 def refused(terminal):
@@ -123,23 +124,28 @@ def clear(role, message, idle_only, idle_wait, confirm_wait):
     # Claude Code는 /clear가 적용될 때 SessionStart hook을 불러 장부에 source=clear 줄이 남는다. Codex는 /clear 뒤 첫 메시지를
     # 받을 때에야 hook을 불러(2026-11~12 장부와 rollout 시각으로 확인) 메시지를 보내기 전에는 그 줄이 없다. 이 터미널이 뜬 뒤의
     # 줄이 장부에 없는 세션(hook이 기록하지 않음)도 마찬가지다. 근거를 얻을 수 없는 세션은 화면의 거부 문구만 본다
-    tools = [tool for at, tool, _ in ledger_rows(handoff, role) if at >= born]
+    tools = [tool for at, tool, _ in ledger_rows(handoff, role, terminal) if at >= born]
     confirmable = bool(tools) and tools[-1] == "claude"
-    before = clear_count(handoff, role)
+    before = clear_count(handoff, role, terminal)
+    deadline = time.monotonic() + confirm_wait
+
+    def left():
+        return max(0.0, deadline - time.monotonic())
+
     if hc("keys", terminal, "/", "c", "l", "e", "a", "r", "enter")[0] != 0:
         return fail(1, f"{terminal} 에 /clear를 치지 못했다")
-    time.sleep(2)
-    hc("wait", terminal)
-    deadline = time.time() + confirm_wait
-    while clear_count(handoff, role) <= before:
+    time.sleep(min(2, left()))
+    if left() >= 1:
+        hc("wait", terminal, "--timeout", str(int(left())))
+    while clear_count(handoff, role, terminal) <= before:
         if refused(terminal):
             return fail(3, f"{who}이 /clear를 거부했다(작업 중). 끝나기를 기다렸다가 다시 한다")
         if not confirmable:
-            print(f"{who}은 정리된 기록을 남기지 않는 세션(Codex, 또는 세션 장부에 기록 없음)이라 정리됐는지 확인하지 못했다. 화면에 거부 문구가 없어 정리한 것으로 본다", file=sys.stderr)
+            print(f"{who}은 정리된 기록을 남기지 않는 세션(Codex, 또는 세션 장부에 이 터미널의 기록 없음)이라 정리됐는지 확인하지 못했다. 화면에 거부 문구가 없어 정리한 것으로 본다", file=sys.stderr)
             break
-        if time.time() >= deadline:
+        if not left():
             return fail(3, f"{who}에 /clear를 쳤지만 세션 장부에 정리된 기록이 없다. 메시지를 보내지 않았다. 세션이 쉬는지 보고 다시 실행한다")
-        time.sleep(1)
+        time.sleep(min(1, left()))
 
     if hc("send", terminal, message)[0] != 0:
         return fail(1, f"{terminal} 에 '{message}'를 보내지 못했다")

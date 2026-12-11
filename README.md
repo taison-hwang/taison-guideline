@@ -249,7 +249,7 @@ Commander에게 목표를 말한다. Orchestrator가 없으면 Commander가 띄�
 
 | 기록 | 누가 언제 | 내용 |
 | --- | --- | --- |
-| `~/.claude/herdr/handoff/<프로젝트>/sessions.tsv` | `session-start.sh` hook, 세션 시작·`/clear`·compact마다 | 시각, 역할, 도구, 모델, session_id, 시작 종류, transcript 경로 |
+| `~/.claude/herdr/handoff/<프로젝트>/sessions.tsv` | `session-start.sh` hook, 세션 시작·`/clear`·compact마다 | 시각, 역할, 도구, 모델, session_id, 시작 종류, transcript 경로, 터미널(`HC_TERMINAL_ID`) |
 | `~/.claude/herdr/handoff/<프로젝트>/reports.tsv` | `herdr-report`, 보고를 보낼 때마다 | 시각, 역할, session_id, 보고 종류, 작업 ID(태그 뒤 첫 낱말), 검사 SHA |
 
 - 대화 본문은 남기지 않는다. 메타데이터만 쓰고, 기록에 실패해도 역할 주입과 보고는 막지 않는다.

@@ -17,6 +17,7 @@ esac
 
 # 사용량 집계(herdr-usage)가 세션을 역할에 잇도록 세션 장부를 남긴다. /clear마다 session_id가 바뀌므로
 # 시작·clear·compact 때마다 한 줄씩 쓴다. 메타데이터만 쓰고, 실패해도 역할 주입은 계속한다.
+# 끝 칸은 터미널이다: 같은 역할의 세션이 둘일 때 herdr-clear가 /clear를 친 터미널의 줄만 가린다(/clear 전후로 같은 것은 터미널뿐이다).
 sid="$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null)"
 case "$sid" in '' | *[!A-Za-z0-9_.-]*) ;; *)
   {
@@ -25,9 +26,9 @@ case "$sid" in '' | *[!A-Za-z0-9_.-]*) ;; *)
     tool="${HERDR_TOOL:-}"
     if [ -z "$tool" ]; then case "$transcript" in */.codex/*) tool=codex ;; ?*) tool=claude ;; esac; fi
     ledger="$dir/sessions.tsv"
-    [ -s "$ledger" ] || printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n' >"$ledger"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date +%Y-%m-%dT%H:%M:%S%z)" "$HERDR_ROLE" "$tool" \
-      "$model" "$sid" "$source_name" "$transcript" | tr -d '\r' >>"$ledger"
+    [ -s "$ledger" ] || printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n' >"$ledger"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$(date +%Y-%m-%dT%H:%M:%S%z)" "$HERDR_ROLE" "$tool" \
+      "$model" "$sid" "$source_name" "$transcript" "${HC_TERMINAL_ID:-}" | tr -d '\r' >>"$ledger"
     printf '%s\n' "$sid" >"$dir/.$HERDR_ROLE.session"
   } 2>/dev/null
   ;;
