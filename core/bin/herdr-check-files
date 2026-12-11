@@ -7,6 +7,7 @@
 그 자리에 없거나 맞지 않는다. 같은 저장소의 worktree 파일은 남긴다(한 편집이 여러 worktree를 건드릴 수 있어 최상위별로 묶는다).
 하네스 프로젝트가 git 저장소가 아니면 파일의 소속을 알 수 없으므로 저장소로 가리지 않는다.
 """
+import functools
 import os
 import subprocess
 import sys
@@ -21,6 +22,7 @@ def forget_inherited_repo():
         os.environ.pop(name, None)
 
 
+@functools.lru_cache(maxsize=None)
 def rev_parse(cwd, *args):
     """git rev-parse 결과. git 저장소가 아니면 None."""
     done = subprocess.run(["git", "-C", cwd, "rev-parse", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
