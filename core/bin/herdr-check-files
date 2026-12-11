@@ -16,9 +16,10 @@ sys.dont_write_bytecode = True
 
 
 def forget_inherited_repo():
-    """git hook 안이나 다른 저장소를 가리키는 셸에서 불리면 물려받은 GIT_DIR·GIT_WORK_TREE 등이 -C로 준 자리 대신 그 저장소를 답하게 한다."""
+    """git hook 안이나 다른 저장소를 가리키는 셸에서 불리면 물려받은 GIT_DIR·GIT_WORK_TREE 등이 -C로 준 자리 대신 그 저장소를 답하게 한다.
+    GIT_CEILING_DIRECTORIES는 git이 알려 주는 목록(--local-env-vars)에 없지만, 저장소 최상위를 가리면 그 아래 파일을 저장소 밖으로 보게 한다."""
     names = subprocess.run(["git", "rev-parse", "--local-env-vars"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    for name in os.fsdecode(names.stdout).split():
+    for name in [*os.fsdecode(names.stdout).split(), "GIT_CEILING_DIRECTORIES"]:
         os.environ.pop(name, None)
 
 
