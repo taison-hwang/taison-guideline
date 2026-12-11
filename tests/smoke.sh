@@ -1527,9 +1527,9 @@ check "--bg는 끝나면 이 세션에 [판정]을 보냄" "grep -q 'send t13 \\
 AH="$P/.agents/hooks/verify-agent.py"; export HERDR_TOOL=claude
 set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/' "$P/.agents/harness.env"
 req_id() { grep -oE 'herdr-verify hv\.[A-Za-z0-9._-]+' | head -n 1 | cut -d' ' -f2; }
-pre_json() { # prompt [subagent_type] [tool_use_id] → PreToolUse hook 출력
-  jq -nc --arg p "$1" --arg st "${2:-herdr-verifier}" --arg tu "${3:-toolu_1}" \
-    '{tool_name:"Agent",tool_use_id:$tu,session_id:"s1",transcript_path:"/x",tool_input:{description:"d",prompt:$p,subagent_type:$st}}' | python3 "$AH" pre
+pre_json() { # prompt [subagent_type] [tool_use_id] [주 세션 기록] → PreToolUse hook 출력
+  jq -nc --arg p "$1" --arg st "${2:-herdr-verifier}" --arg tu "${3:-toolu_1}" --arg tp "${4:-/x}" \
+    '{tool_name:"Agent",tool_use_id:$tu,session_id:"s1",transcript_path:$tp,tool_input:{description:"d",prompt:$p,subagent_type:$st}}' | python3 "$AH" pre
 }
 dec() { local o; o="$(cat)"; if [ -n "$o" ]; then printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // "none"'; else echo none; fi; } # 출력 없음 = 막지 않음
 fake_agent() { # 요청 ID, tool_use_id, 마지막 메시지[, 받은 프롬프트] → 가짜 서브에이전트 기록을 두고 SubagentStop hook을 부른다
@@ -1764,6 +1764,26 @@ pre_json "herdr-verify $i22" herdr-verifier toolu_s22 >/dev/null; d22="$(fake_ag
 echo s23 >s23.txt; vcommit s23; i23="$("$VF" --criteria "$V/crit.txt" S-23 2>&1 | req_id)"; q23="$D/agent-verify/$i23.json"
 pre_json "herdr-verify $i23" herdr-verifier toolu_s23 >/dev/null; life "$q23" -5; d23="$(fake_agent "$i23" toolu_s23 '대기열을 기다린다.' | blocked)"
 check "[S-L] 받은 프롬프트가 다르거나 수명이 지난 요청은 판정 줄 없이 멈춰도 돌려보내지 않고 바로 ERROR" "[ '$d22 $d23' = 'none none' ] && [ \"\$(rows S-22)\$(rows S-23)\" = 'ERROR ERROR ' ] && grep -q '프롬프트가 준비된 것과 다르다' \"\$(jq -r .record '$q22')\" && grep -q '판정 줄을 남기지 않았다' \"\$(jq -r .record '$q23')\""
+# S-M: Agent 호출이 오류로 끝났는데(API 사용 한도 등) 실패 이벤트가 오지 않아 running으로 남은 요청은, 다시 부를 때 주 세션 기록의 그 호출 결과를 보고 닫는다(root-auth 2026-12-05: 수명 3시간 동안 새 검증을 막음)
+tres() { # 기록 파일, tool_use_id, 내용(JSON), is_error(JSON) → 주 세션 기록에 그 호출의 tool_result 한 줄을 더한다
+  jq -nc --arg tu "$2" --argjson c "$3" --argjson e "$4" '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:$tu,content:$c} + (if $e == null then {} else {is_error:$e} end)]}}' >>"$1"
+}
+echo s24 >s24.txt; vcommit s24; i24="$("$VF" --criteria "$V/crit.txt" S-24 2>&1 | req_id)"; q24="$D/agent-verify/$i24.json"; mt24="$V/main24.jsonl"
+pre_json "herdr-verify $i24" herdr-verifier toolu_s24 "$mt24" >/dev/null
+o24a="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"
+jq -nc '{type:"assistant",message:{content:[{type:"tool_use",id:"toolu_s24",name:"Agent",input:{}}]}}' >"$mt24"; echo '{"깨진 줄 toolu_s24' >>"$mt24"
+tres "$mt24" toolu_other '"요청의 tool_use_id toolu_s24 를 조회했다"' true
+tres "$mt24" toolu_s24 '"Async agent is waiting on its own background work; the result below may be interim"' false
+o24b="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"; rc24b=$?
+check "[S-M] 주 세션 기록이 없거나 그 호출의 결과가 오류가 아니면(중간 멈춤 안내, 그 ID가 글자로만 든 다른 호출의 오류) 닫지 않고 같은 요청을 알림" "printf '%s' \"\$o24a\" | grep -qF '요청 $i24 은 이미 돌고 있다' && [ $rc24b -eq 8 ] && printf '%s' \"\$o24b\" | grep -qF '요청 $i24 은 이미 돌고 있다' && [ \"\$(jq -r .status '$q24')\" = running ] && [ -z \"\$(rows S-24)\" ]"
+tres "$mt24" toolu_s24 "\"You've hit your Fable limit · resets Dec 6, 4pm (error type rate_limit, HTTP 429)\"" true
+out="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"; rc=$?; i24b="$(printf '%s' "$out" | req_id)"
+check "[S-M] 그 호출의 결과가 오류면 다시 부를 때 ERROR 한 줄로 닫고(닫았다고 알림) 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i24b' ] && [ '$i24b' != '$i24' ] && printf '%s' \"\$out\" | grep -qF '$i24' && printf '%s' \"\$out\" | grep -q 'ERROR로 닫았다' && [ \"\$(jq -r '.status + \" \" + .result' '$q24')\" = 'done ERROR' ] && [ \"\$(rows S-24)\" = 'ERROR ' ] && grep -q 'Fable limit' \"\$(jq -r .record '$q24')\" && [ \"\$(cat \"\$(jq -r .wt '$q24')/.herdr-owner\")\" = 'agent:$i24b' ] && [ \"\$('$VF' --status S-24)\" = NONE ]"
+echo s25 >s25.txt; vcommit s25; i25="$("$VF" --criteria "$V/crit.txt" S-25 2>&1 | req_id)"; q25="$D/agent-verify/$i25.json"; mt25="$V/main25.jsonl"
+pre_json "herdr-verify $i25" herdr-verifier toolu_s25 "$mt25" >/dev/null
+tres "$mt25" toolu_s25 '[{"type":"text","text":"Agent terminated early due to an API error: 429"}]' null
+echo s25b >s25.txt; vcommit s25b; out="$("$VF" --criteria "$V/crit.txt" S-25 2>&1)"; rc=$?; i25b="$(printf '%s' "$out" | req_id)"
+check "[S-M] 다른 패치로 부를 때도 오류로 끝난 실행 중 요청은 닫고 보류 없이 새 요청(결과 내용이 목록이고 is_error가 없어도 API 오류 문구로 알아봄)" "[ $rc -eq 8 ] && [ -n '$i25b' ] && [ '$i25b' != '$i25' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q25')\" = 'done ERROR' ] && [ \"\$(rows S-25)\" = 'ERROR ' ]"
 # 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
 echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
 python3 -c 'import fcntl, sys, time, json

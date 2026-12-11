@@ -14,7 +14,8 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
   fail  PostToolUseFailure hook. 주 세션의 Agent 호출 실패가 요청의 세션·tool_use_id와 맞으면 ERROR 한 줄로 끝낸다.
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
   pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
-        같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다.
+        같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다. 실행 중인 요청의 Agent 호출이 오류로
+        끝난 것이 주 세션 기록에 남아 있으면 ERROR 한 줄로 닫고 열린 요청으로 치지 않는다.
   reclaim <요청 파일> [dry]   herdr-clean: 검증 worktree를 지워도 되면 FREE, 쓰는 중이면 KEEP.
 
 요청 상태 표 — 상태와 그것을 바꾸는 사건은 여기 한 곳에 적는다(README·정책 문서는 이 표를 가리킨다).
@@ -23,7 +24,7 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
 상태: pending(만들고 부르기 전) · running(PreToolUse에서 Agent 호출을 접수함) · done · expired · superseded. 뒤의 셋은 끝 상태로 다시 바뀌지 않는다.
 running은 SubagentStart나 모델 응답을 보장하지 않는다. 호출 접수와 종료·실패는 별개 사건이다.
 수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX). 수명은 사용 기한이다: 지나도 저절로 바뀌지 않고,
-그 요청을 다음에 다루는 사건(S-B·S-D·S-E·S-J)이 닫는다. "닫기"는 pending이면 줄 없이 expired, running이면 ERROR 기록·
+그 요청을 다음에 다루는 사건(S-B·S-D·S-L·S-E·S-J)이 닫는다. "닫기"는 pending이면 줄 없이 expired, running이면 ERROR 기록·
 verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 지운다(.herdr-owner가 그 요청일 때만).
 모든 사건은 요청 폴더의 잠금(agent-verify/.lock, flock) 안에서 상태를 다시 읽고 판단해 바꾼다. 잠금을 풀고 나서 앞서 본 상태로
 닫거나 지우지 않는다. 시험 이름(tests/smoke.sh)의 [S-x]가 칸이다.
@@ -40,16 +41,19 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
       프롬프트가 맞음)                                                             돌려보냄(block). 그 뒤·수명 밖:
                                                                                  done: ERROR 줄
   S-H Agent 호출 실패(fail, 세션·tool_use_id 일치) 무시                            done: ERROR 줄, 자기 worktree 정리   무시
-  S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G             (새로 만든다: S-A)
+  S-M herdr-verify 호출이 본 Agent 호출 오류      -                                수명 안: done: ERROR 줄, 자기         -
+      (pending. 주 세션 기록에 그 tool_use_id의                                     worktree 정리 → S-A(패치·원문이
+      tool_result가 is_error이거나 API 오류 문구)                                   같든 다르든)
+  S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G(S-M이 아니면)  (새로 만든다: S-A)
       (pending)                                수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
-  S-F herdr-verify 호출·패치나 [배정] 원문이       superseded(줄 없음) → S-A         그대로, 보류 rc 7(줄 없음.          (S-A)
-      바뀜(pending)                                                              그 판정은 --status --sha <앞 SHA>)
+  S-F herdr-verify 호출·패치나 [배정] 원문이       superseded(줄 없음) → S-A         그대로, 보류 rc 7(S-M이 아니면. 줄   (S-A)
+      바뀜(pending)                                                              없음. 그 판정은 --status --sha <앞 SHA>)
   S-G herdr-verify 안내(바꾸지 않음, --bg 같음)    Agent 부를 방법, rc 8             --status 안내, rc 8               그 판정을 알림(부르라고 않음)
   S-K herdr-verify --status(읽기만)             NONE                             NONE                             done의 판정(증거가 맞을 때만)
   S-J herdr-clean(reclaim)                     수명 안: KEEP. 밖: 닫기, FREE      수명 안: KEEP. 밖: 닫기, FREE     FREE
       (--dry-run이면 바꾸지 않고 수명 밖은 FREE)
 
-불변식: 접수한 요청은 그 에이전트의 종료(S-D), 돌려보낸 뒤에도 판정 줄 없는 멈춤(S-L), 호출 실패(S-H), 수명 상한(S-E·S-J의 '수명 밖',
+불변식: 접수한 요청은 그 에이전트의 종료(S-D), 돌려보낸 뒤에도 판정 줄 없는 멈춤(S-L), 호출 실패(S-H·S-M), 수명 상한(S-E·S-J의 '수명 밖',
 S-D·S-L의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에 판정 또는 ERROR 줄이 꼭 하나 남는다. SubagentStop은 에이전트가 자기 백그라운드
 작업을 기다리며 응답을 끝낼 때도 오고 그 에이전트가 깨어나 끝나면 또 온다. 둘을 가르는 입력이 없어 판정 줄 없는 멈춤(S-L)은 요청과
 검증 worktree를 그대로 두고, 뒤에 온 판정 줄(S-D)을 기록한다. 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 패치나 원문이
@@ -60,7 +64,11 @@ S-D·S-L의 수명 밖 종료)으로만 끝나고, 그때 verdicts.tsv에 판정
 S-G를 뒤 실행(codex 실패로 넘어온 --bg 자식·[완료] 관문이 띄운 검증)이 만나면 pending·running이어도 Agent 호출문을 내지 않고
 보류(rc 7, 줄 없음)로 전경 호출을 안내한다(Agent는 작성 세션만 부른다).
 
-한계: 실패 이벤트 자체가 오지 않으면 수명 상한 전에는 닫지 않는다. SubagentStart·StopFailure에는 tool_use_id가 없어
+한계: 실패 이벤트(S-H)는 오지 않을 수 있다(root-auth 2026-12-05: API 사용 한도로 끝난 Agent의 요청이 running으로 남음). 그때는
+주 세션 기록에 그 호출의 오류 결과가 남아 있어야 닫고(S-M), 닫는 때는 그 역할·작업의 다음 herdr-verify 호출이다. 오류 결과도
+남지 않으면(세션 강제 종료, 돌려보낸 에이전트가 다시 멈추지 않음) 수명 상한 전에는 닫지 않는다. herdr-clean(S-J)은 주 세션 기록을
+보지 않는다(새 검증을 막는 것은 S-M이 풀고, S-J에서는 worktree 하나가 수명까지 남을 뿐이다). herdr-verify --cancel은 잠금을 쥔
+herdr-verify 프로세스를 끄는 것이라, 요청만 남기고 끝난 내장 Agent 검증에는 쓸 수 없다. SubagentStart·StopFailure에는 tool_use_id가 없어
 다른 요청의 실패로 추측해 닫지 않는다. 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다.
 """
 import contextlib
@@ -81,6 +89,7 @@ ID_RE = re.compile(r"herdr-verify ([A-Za-z0-9._-]+)")
 VERDICT_RE = re.compile(r"판정:\s*(PASS|ISSUES|BLOCKED)")
 VERDICT_LINE = re.compile(r"[*_`\s]*판정:\s*(PASS|ISSUES|BLOCKED)[*_`\s.]*")  # 마지막 줄 전체가 판정 줄일 때만
 EVIDENCE = "herdr-agent-evidence:"
+API_ERROR = "Agent terminated early due to an API error"  # Claude Code가 API 오류(사용 한도 등)로 끝난 Agent의 결과 앞에 붙이는 문구
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 # 판정 줄 없는 멈춤을 돌려보내는 횟수. 첫 번째는 전경에서 기다리라는 지시를 처음 받는 것이고, 두 번째는 긴 대기열 대기를
 # (Bash 한 번의 시간 제한 때문에) 여러 번 나눠 기다리다 한 번 더 놓친 경우를 받아 준다. 그 뒤는 지시를 따르지 않는 것으로 보고 닫는다
@@ -332,6 +341,20 @@ def subagent_transcript(path):
     return p.startswith(root) and "/subagents/agent-" in p and p.endswith(".jsonl") and os.path.isfile(p)
 
 
+def close_failed(path, req, why, details=""):
+    """표 S-H·S-M. 잠금 안에서 부른다. 접수한 Agent 호출이 판정 없이 실패로 끝났다: ERROR 기록·줄을 남기고 done, 자기 worktree 정리."""
+    secs = time.time() - req.get("started", time.time())
+    with open(req["record"], "w", encoding="utf-8") as f:
+        f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{why}\n")
+        if details:
+            f.write(details + "\n")
+        f.write(f"\n요청: {req['id']}\n세션: {req.get('session_id')}\n도구 호출: {req.get('tool_use_id')}\n")
+    append_tsv(req, "ERROR", req["model"], req["effort"], secs)
+    req.update(status="done", result="ERROR", seconds=int(secs + 0.5), finished=time.time(), why=why)
+    save(path, req)
+    remove_worktree(req)
+
+
 def fail(d):
     if d.get("hook_event_name") != "PostToolUseFailure" or d.get("tool_name") != "Agent" or d.get("agent_id"):
         return
@@ -343,18 +366,37 @@ def fail(d):
             req = load(path)
             if not req or req.get("status") != "running" or req.get("tool_use_id") != tuid or req.get("session_id") != d["session_id"]:
                 continue
-            secs = time.time() - req.get("started", time.time())
-            why = str(d.get("error") or "검증 Agent 호출 실패")
-            with open(req["record"], "w", encoding="utf-8") as f:
-                f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{event}: {why}\n")
-                if d.get("error_details"):
-                    f.write(str(d["error_details"]) + "\n")
-                f.write(f"\n요청: {req['id']}\n세션: {d['session_id']}\n도구 호출: {tuid}\n")
-            append_tsv(req, "ERROR", req["model"], req["effort"], secs)
-            req.update(status="done", result="ERROR", seconds=int(secs + 0.5), finished=time.time(), why=f"{event}: {why}")
-            save(path, req)
-            remove_worktree(req)
+            close_failed(path, req, f"{event}: {d.get('error') or '검증 Agent 호출 실패'}", str(d.get("error_details") or ""))
             return
+
+
+def call_error(req):
+    """주 세션 기록에 남은 그 Agent 호출의 결과(tool_result)가 오류면 그 내용. 결과가 없거나 오류가 아니거나(정상 결과, 에이전트가
+    자기 백그라운드 작업을 기다린다는 중간 안내) 기록을 읽지 못하면 빈 값."""
+    tuid = req.get("tool_use_id") or ""
+    if not tuid:
+        return ""
+    try:
+        with open(req.get("main_transcript") or "", "rb") as f:
+            for line in f:
+                if tuid.encode("utf-8") not in line:  # 주 세션 기록은 수십 MB일 수 있어 그 호출이 든 줄만 JSON으로 푼다
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                content = (d.get("message") or {}).get("content") if isinstance(d, dict) else None
+                for x in content if isinstance(content, list) else []:
+                    if not isinstance(x, dict) or x.get("type") != "tool_result" or x.get("tool_use_id") != tuid:
+                        continue
+                    body = x.get("content")
+                    text = body if isinstance(body, str) else "".join(
+                        y.get("text", "") for y in (body or []) if isinstance(y, dict) and y.get("type") == "text")
+                    if x.get("is_error") is True or text.lstrip().startswith(API_ERROR):
+                        return text.strip() or "내용 없는 오류 결과(is_error)"
+    except OSError:
+        return ""
+    return ""
 
 
 def stop(d):
@@ -482,16 +524,20 @@ def check(record, result, task, patch):
 
 
 def pending(folder, role, task, patch, spec=""):
-    """표 S-E·S-F: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치·같은 [배정] 원문(spec 해시)이면 OPEN <ID>,
-    다른 패치나 바뀐 원문의 요청이 실행 중이면 BUSY <ID>."""
+    """표 S-E·S-F·S-M: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치·같은 [배정] 원문(spec 해시)이면 OPEN <ID>,
+    다른 패치나 바뀐 원문의 요청이 실행 중이면 BUSY <ID>. Agent 호출이 오류로 끝난 실행 중 요청은 닫고 둘 다 내지 않는다."""
     out = ""
     with locked(folder):
         for p in sorted(glob.glob(os.path.join(folder, "*.json")), key=os.path.getmtime):
             r = load(p)
             if not r or r.get("role") != role or r.get("task") != task or r.get("status") not in ("pending", "running"):
                 continue
+            err = call_error(r) if r.get("status") == "running" and alive(r) else ""
             if not alive(r):
                 close(p, r, "검증 요청 수명(실행·대기 상한)이 지났다")
+            elif err:  # 표 S-M
+                close_failed(p, r, f"주 세션 기록에 남은 Agent 호출 결과가 오류다(실패 이벤트는 오지 않았다): {err}")
+                print(f"앞 검증 요청 {r['id']}은 Agent 호출이 오류로 끝나 ERROR로 닫았다(기록 {r['record']}).", file=sys.stderr)
             elif r.get("patch") == patch and (not spec or r.get("spec_sha256") == spec) and not out.startswith("OPEN"):
                 out = f"OPEN {r['id']}"
             elif r.get("status") == "running":  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)

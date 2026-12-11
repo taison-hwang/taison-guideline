@@ -380,7 +380,7 @@ trap release EXIT
 reuse_verdict
 read_spec
 # 같은 역할·작업의 열린 요청(상태 표: core/hooks/verify-agent.py 머리 주석 S-E·S-F): 같은 패치면 그 요청을 다시 알리고,
-# 다른 패치의 시작 전 요청·수명이 지난 요청은 닫는다. 다른 패치가 실행 중이면 닫지 않고 보류한다(그 worktree를 덮지 않게).
+# 다른 패치의 시작 전 요청·수명이 지난 요청·Agent 호출이 오류로 끝난 요청(S-M)은 닫는다. 다른 패치가 실행 중이면 닫지 않고 보류한다(그 worktree를 덮지 않게).
 # 워커가 Claude Code면 codex를 고른 경우에도 본다(codex 실패 뒤 내장 Agent로 넘어간 요청을 다시 돌리거나 그 worktree를 덮지 않게)
 if [[ -n "$agent" || "$worker_tool" == claude ]]; then
   mkdir -p "$areq"
