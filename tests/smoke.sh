@@ -1903,6 +1903,19 @@ check "[S-M] 오류 결과의 글이 문자열이 아니어도(text null) ERROR 
 pre_json "herdr-verify $i26b" herdr-verifier toolu_s26b "$mt26" >/dev/null; tres "$mt26" toolu_s26b '"HTTP 429"' true
 out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?
 check "[S-M] 다시 부를 때 닫은 ERROR로 HERDR_VERIFY_MAX_ERRORS에 닿으면 새 요청을 만들지 않고 끝 코드 7" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '검증 도구 오류 반복' && [ \"\$(rows S-26)\" = 'ERROR ERROR ' ] && [ \"\$(n26)\" = 2 ] && [ ! -e '$w26' ]"
+# 열린 요청을 알리는 hook의 출력을 읽는 자리: bash 3.2의 here-string은 임시 파일(sh-thd-…)을 써서, 그것을 만들 수 없는 환경(쓰기를 막은
+# 샌드박스)에서는 "OPEN <ID>"가 빈 값으로 읽혔다. 그 임시 파일만 막는 샌드박스는 macOS(sandbox-exec)에서만 만들 수 있어 거기서만 본다
+# (bash 5.1부터는 작은 here-string에 임시 파일을 쓰지 않는다)
+echo s27 >s27.txt; vcommit s27; i27="$("$VF" --criteria "$V/crit.txt" S-27 2>&1 | req_id)"; q27="$D/agent-verify/$i27.json"; w27="$(jq -r .wt "$q27")"
+pre_json "herdr-verify $i27" herdr-verifier toolu_s27 >/dev/null
+kept27() { [ "$(cat "$w27/.herdr-owner")" = "agent:$i27" ] && [ "$(jq -r .status "$q27")" = running ] && [ "$(ls "$D"/agent-verify/hv.worker-13.S-27.*.json | wc -l | tr -d ' ')" = 1 ]; }
+SBX='(version 1)(allow default)(deny file-write* (regex #"/sh-thd-[^/]*$"))'
+if sandbox-exec -p "$SBX" /usr/bin/true 2>/dev/null; then
+  out="$(sandbox-exec -p "$SBX" "$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?
+  check "[S-G] here-string의 임시 파일을 만들 수 없는 환경에서도 열린 요청을 읽어 같은 요청을 알림(실행 중인 검증의 worktree·요청 그대로)" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $i27 은 이미 돌고 있다' && kept27"
+fi
+mv "$AH" "$AH.real"; printf 'import os, sys\nif sys.argv[1:2] == ["pending"]:\n    print("WHAT x")\nelse:\n    os.execv(sys.executable, [sys.executable, sys.argv[0] + ".real"] + sys.argv[1:])\n' >"$AH"; chmod +x "$AH"; out="$("$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?; mv "$AH.real" "$AH"
+check "[S-E] 열린 요청을 확인하는 hook이 예상하지 못한 출력을 내면 멈춤(끝 코드 2, 실행 중인 검증의 worktree·요청 그대로)" "[ $rc -eq 2 ] && kept27"
 # 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
 echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
 python3 -c 'import fcntl, sys, time, json
