@@ -103,9 +103,9 @@ def clear_count(handoff, role, terminal):
 
 
 def refused(terminal, timeout):
-    """화면 끝에 /clear 거부 문구가 있는가. timeout 초 안에 화면을 읽지 못하면 None(거부 문구가 없다는 근거가 아니다)."""
+    """화면 끝에 /clear 거부 문구가 있는가. timeout 초 안에 화면을 읽지 못하거나 읽기가 실패하면 None(거부 문구가 없다는 근거가 아니다)."""
     code, screen = hc("read", terminal, timeout=timeout)
-    return None if code == 124 else "is disabled" in "\n".join(screen.splitlines()[-30:])
+    return None if code != 0 else "is disabled" in "\n".join(screen.splitlines()[-30:])
 
 
 def clear(role, message, idle_only, idle_wait, confirm_wait):
@@ -154,9 +154,10 @@ def clear(role, message, idle_only, idle_wait, confirm_wait):
     if left() >= 2:  # 기다린 뒤에도 기록·화면을 볼 시간을 1초 남긴다
         hc("wait", terminal, "--timeout", str(int(left()) - 1), timeout=left())
     while True:
+        cleared = clear_count(handoff, role, terminal) > before
         if not left():
             return fail(3, f"{who}에 /clear를 쳤지만 {confirm_wait}초 안에 정리됐는지 확인하지 못했다(세션 장부에 그 안에 생긴 정리 기록이 없다). 메시지를 보내지 않았다. 세션이 쉬는지 보고 다시 실행한다")
-        if clear_count(handoff, role, terminal) > before:
+        if cleared:
             break
         denied = refused(terminal, left())
         if denied:
