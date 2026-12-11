@@ -398,7 +398,8 @@ def call_error(req):
     있으면 그 내용. 결과가 없거나 오류가 아니거나(정상 결과, 에이전트가 자기 백그라운드 작업을 기다린다는 중간 안내) 기록을 읽지
     못하면 빈 값. 기록은 Claude Code가 쓰는 파일이라 꼴을 믿지 않는다: 기대한 꼴이 아닌 줄·조각은 건너뛴다.
     Claude Code 2.1.332의 실제 기록(2026-11-30 kms-ingest, 사용 한도 429)에서는 Agent 호출이 띄웠다는 결과만 돌려주고 실패는
-    queue-operation 줄과 queued_command attachment 줄의 알림으로 남았다. 도구 결과에 인용된 알림 글은 근거로 쓰지 않는다."""
+    알림으로 남았다. 알림 글은 사람이 보낸 메시지에도 인용될 수 있어, Claude Code가 알림으로 전달했다고 표시한 줄(queued_command
+    attachment의 commandMode·origin.kind가 task-notification)만 근거로 쓴다."""
     tuid, path = req.get("tool_use_id"), req.get("main_transcript")
     if not isinstance(tuid, str) or not tuid or not isinstance(path, str):
         return ""
@@ -414,11 +415,15 @@ def call_error(req):
                 if not isinstance(d, dict):
                     continue
                 attachment = d.get("attachment")
-                note = (d.get("content") if d.get("type") == "queue-operation" else
-                        attachment.get("prompt") if isinstance(attachment, dict) and attachment.get("type") == "queued_command" else None)
-                if isinstance(note, str) and f"<tool-use-id>{tuid}</tool-use-id>" in note and "<status>failed</status>" in note:
-                    summary = re.search(r"<summary>(.*?)</summary>", note, re.S)
-                    return (summary.group(1).strip() if summary else "") or "내용 없는 실패 알림(task-notification failed)"
+                origin = attachment.get("origin") if isinstance(attachment, dict) else None
+                note = attachment.get("prompt") if isinstance(origin, dict) else None
+                if (isinstance(note, str) and attachment.get("type") == "queued_command"
+                        and attachment.get("commandMode") == "task-notification" and origin.get("kind") == "task-notification"):
+                    for block in re.findall(r"<task-notification>(.*?)</task-notification>", note, re.S):
+                        call, status = (re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S) for tag in ("tool-use-id", "status"))
+                        if call and status and call.group(1) == tuid and status.group(1) == "failed":
+                            summary = re.search(r"<summary>(.*?)</summary>", block, re.S)
+                            return (summary.group(1).strip() if summary else "") or "내용 없는 실패 알림(task-notification failed)"
                 message = d.get("message")
                 content = message.get("content") if isinstance(message, dict) else None
                 for x in content if isinstance(content, list) else []:

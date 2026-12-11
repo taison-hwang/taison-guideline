@@ -23,7 +23,7 @@
 
 ### 다음 세션 재개 메모
 
-- 2026-12-12 fix/root-auth 브랜치(worktree `docs/.worktrees/fix-integ`, HEAD는 `git log`로 확인)에서 root-auth `docs/error/` 보고 10건의 결함(RA-FIX-A·B·CD·E)과 macOS 실패(MAC-FIX)를 고쳤다. 전체 `tests/smoke.sh`는 이 기계(macOS bash 3.2)에서 통과 936·실패 0, Codex 독립 리뷰는 4차에서 승인(7ac269e 기준, 그 뒤는 시험 파일과 이 문서만 바뀜)이다. push는 사용자 승인 뒤에 한다.
+- 2026-12-12 fix/root-auth 브랜치(worktree `docs/.worktrees/fix-integ`, HEAD는 `git log`로 확인)에서 root-auth `docs/error/` 보고 10건의 결함(RA-FIX-A·B·CD·E)과 macOS 실패(MAC-FIX)를 고쳤다. 전체 `tests/smoke.sh`는 이 기계(macOS bash 3.2)에서 통과 936·실패 0, Codex 독립 리뷰는 4차에서 7ac269e까지 승인했고, 그 뒤 코드 변경(실패 알림 읽기, `verify-agent.py`의 `call_error`)은 따로 리뷰를 받았다(결과는 커밋 기록과 보고로 확인). push는 사용자 승인 뒤에 한다.
 - 실험으로 확인한 것(Claude Code 2.1.339, 헤드리스): 서브에이전트는 최종 보고를 `SubagentHandback` 호출로 넘기고 그때 SubagentStop 입력에 `last_assistant_message`가 없다. 일반 글로 끝낸 중간 멈춤은 `decision: block`으로 이어 가게 할 수 있고, Handback 뒤의 block은 먹히지 않는다.
 - 미확인: Linux bash 5 전체 smoke, 실제 hc 세션에서의 `herdr-clear`(특히 원격 주소 `machine/tN`과 `HC_TERMINAL_ID`가 같은 꼴인지), 실제 `herdr-verifier` 끝-끝 실행, 429 때 어느 hook이 오는지.
 - push 뒤 할 일: root-auth handoff에 `harness-update.md`를 쓰고 Commander가 떠 있으면 `[하네스 수정판]`을 한 번 보낸다. 세션 장부에 터미널 칸이 생겼으니 받는 쪽은 `harness sync` 뒤 `herdr-clear`를 한 번 실제로 돌려 본다.

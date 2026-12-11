@@ -187,17 +187,22 @@ class FailureLifecycleTest(unittest.TestCase):
                     f"<status>{status}</status>\n<summary>{summary}</summary>\n<note>n</note>\n</task-notification>")
 
         failed = 'Agent "herdr 독립 검증" failed: Agent terminated early due to an API error: 429'
+
+        def delivered(prompt, mode="task-notification", origin={"kind": "task-notification", "producer": "session-task"}):
+            return {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": mode, "origin": origin, "prompt": prompt}}
+
         quoted = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "other", "content": note("failed")}]}}
-        cases = [("대기열에 넣은 실패 알림", [{"type": "queue-operation", "operation": "enqueue", "content": note("failed")}], failed),
-                 ("주 세션에 전달된 실패 알림", [{"type": "attachment", "attachment": {"type": "queued_command", "prompt": note("failed")}}], failed),
-                 ("요약이 없는 실패 알림", [{"type": "queue-operation", "operation": "enqueue", "content": note("failed").replace("<summary>", "<s>")}],
-                  "내용 없는 실패 알림(task-notification failed)"),
-                 ("끝났다는 알림", [{"type": "queue-operation", "operation": "enqueue", "content": note("completed", summary="finished")}], ""),
-                 ("다른 호출의 실패 알림(그 ID는 요약 글에만 있음)",
-                  [{"type": "queue-operation", "operation": "enqueue", "content": note("failed", tuid="other", summary="call-1 failed")}], ""),
+        cases = [("주 세션에 전달된 실패 알림", [delivered(note("failed"))], failed),
+                 ("요약이 없는 실패 알림", [delivered(note("failed").replace("<summary>", "<s>"))], "내용 없는 실패 알림(task-notification failed)"),
+                 ("끝났다는 알림", [delivered(note("completed", summary="finished"))], ""),
+                 ("다른 호출의 실패 알림(그 ID와 상태는 요약 글에만 있음)",
+                  [delivered(note("completed", tuid="other", summary="<tool-use-id>call-1</tool-use-id> <status>failed</status>"))], ""),
+                 ("사람이 보낸 글에 인용된 실패 알림", [delivered("이 알림을 봐 줘: " + note("failed"), mode="prompt", origin={"kind": "human"})], ""),
+                 ("출처 표시가 없는 대기열 줄", [{"type": "queue-operation", "operation": "enqueue", "content": note("failed")},
+                                       delivered(note("failed"), origin=None), delivered(note("failed"), mode=None)], ""),
+                 ("닫히지 않은 알림", [delivered(note("failed").replace("</task-notification>", ""))], ""),
                  ("다른 도구 결과에 인용된 실패 알림", [quoted], ""),
-                 ("알림이 문자열이 아님", [{"type": "queue-operation", "content": ["call-1", note("failed")]},
-                                  {"type": "attachment", "attachment": {"type": "queued_command", "prompt": {"x": "call-1"}}}], "")]
+                 ("알림이 문자열이 아님", [delivered({"x": "call-1"}), delivered(["call-1", note("failed")])], "")]
         for name, lines, expected in cases:
             with self.subTest(name):
                 self.assertEqual(agent.call_error(self.main_transcript(*lines)), expected)
