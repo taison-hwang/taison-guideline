@@ -1,9 +1,12 @@
 # 상태판
 
-갱신: 2026-12-12T08:30:00+09:00
+갱신: 2026-12-15T12:24:17+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
+| PY-01 | py-port | worker-1 | 진행 | 없음 | 브랜치 py-port WIP b7bda31에서 이어 감 |
+| PY-02 | py-port | worker-1 예약 | 대기 | PY-01 | |
+| PY-03 | py-port | worker-1 예약 | 대기 | PY-02 | |
 | TGH-VERIFY-PREP-01 | 복구 | worker-2·t1ky | 완료 | 없음 | f70169d에 포함, 준비 검사·독립 검증 PASS |
 | TGH-VERIFY-FIX-01 | 복구 | worker-2·t1ky | 완료 | PREP-01 | f70169d 병합, smoke 691/0·독립 검증 PASS |
 | TGH-VERIFY-MERGE-PREP-01 | 복구 | worker-2·t1ky | 완료 | FIX-01 | f70169d 통합·병합, 원문 및 링크 보존 |
@@ -22,6 +25,7 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
+| PY-01 | 세션 worker-1 구현·검사·검증 | 12:24 | `[완료]` PY-01 | 18:30 (예측 4h: 이식 1h, 검사 대기열을 taffice-neo와 함께 씀, 전체 smoke·독립 검증. 지난 기록 없음) | worker-1 화면과 `herdr-queue` 순번 확인 |
 
 ## 미확정 사항
 

@@ -1,8 +1,22 @@
 # 작업 계획
 
-갱신: 2026-12-12T08:30:00+09:00
+갱신: 2026-12-15T12:24:17+09:00
 
-## 시작 계약
+## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
+
+- 목표(사용자 2026-12-15): 하네스 셸 스크립트 중 Python에 맞는 기능을 모두 Python으로 바꾼다. 1차는 기능을 그대로 두고 구현만 바꾼다.
+- 완료 조건: 아래 PY-01~03의 대상에 셸 구현이 남지 않는다(셸 유지: `herdr-scope`, `tests/smoke.sh`). 로컬 main의 HEAD에서 전체 `tests/smoke.sh` 실패 0. `bin/harness init`으로 새로 깐 프로젝트의 실제 herdr 세션에서 hook·첫 임무 수신·보고가 확인된다. 작업마다 독립 검증 PASS 뒤 로컬 main에 들어간다.
+- 허용 범위: `core/bin`, `core/hooks`, `bin/harness`, `tests/`, 구현 이름을 가리키는 문서. 파일 이름·호출 경로·인자·출력·끝 코드·기록 형식은 바꾸지 않는다. 기능 추가·동작 개선, 원격 push, 설치 사본 `.agents/` 직접 수정은 하지 않는다.
+- 탈출 조건: 기존 동작을 유지할 수 없어 계약을 바꿔야 하거나, 재배정 2번과 재계획 뒤에도 통과하지 못하면 근거와 함께 보고한다.
+- 기준: 변환 전 smoke 통과 936·실패 0(이 Mac, 9aa6eac). 그 뒤 a45131f까지 `core`·`bin`·`tests`·`templates` 변경이 없다.
+
+| 작업 ID | 묶음 | 내용 | 수용 기준 | 의존 | 바꿀 파일·모듈 |
+| --- | --- | --- | --- | --- | --- |
+| PY-01 | py-port | main 위로 rebase, 이식한 hook 7개·공용 모듈 검증, 작은 명령 이식 | 대상이 Python, 전체 smoke 실패 0, 헤드리스 Claude 세션에서 hook 동작 | 없음 | `core/bin/herdr_lib.py`, `core/hooks/*.sh`, `core/bin/herdr-{notify,tell,harness-report,clean}`, `tests/smoke.sh` |
+| PY-02 | py-port | 실행기·검사·설치기·감시자·보기 패널 이식 | 대상이 Python, 전체 smoke 실패 0, 새 설치에서 세션 시작·감시자 확인 | PY-01 | `core/bin/herdr-{check,session,watch,view}`, `bin/harness` |
+| PY-03 | py-port | 보고·독립 검증 이식, 셸 공용 파일 삭제, 문서 정합 | 셸 공용 파일 3개와 그 참조 없음, 전체 smoke 실패 0, 새 설치의 herdr 세션에서 첫 임무 수신·보고 | PY-02 | `core/bin/herdr-{report,verify}`, `core/bin/herdr-{lock,merge-mode,usage}.sh`, `core/hooks/role-guard.py`, README·docs/policy |
+
+## 이전 시작 계약
 
 - 완료 조건: 공식 이벤트 경로에서 조기 실패가 기존 판정·횟수를 보존하며 terminal ERROR로 기록되고 안전하게 정리되며, 지정 회귀와 실제 사용 경로 확인 및 독립 검증 PASS 뒤 main에 반영된다. 사용자 변경과 TGH-KEEP-01을 보존하고 개선 기록에 반영한다. 설치·인계 근거를 기록한다.
 - 허용 범위: myharness 설치 산출물의 선택적 정리, 지침 통합 검토, 새 worktree의 lifecycle 소스·테스트·관련 문서. KMS 코드, 수동 검증 JSON 수정, hook 위조, 보호 우회, push·공개 배포는 금지한다.
