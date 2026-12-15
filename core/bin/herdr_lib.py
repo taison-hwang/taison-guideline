@@ -226,7 +226,9 @@ def source_env(path, defaults, names=(), flags="", quiet=False):
     env = dict(orig)
     env.update({k: str(v) for k, v in defaults.items()})
     r, w = os.pipe()
-    script = ("%s[[ -f \"$1\" ]] && . \"$1\"%s; shift; for v in \"$@\"; do printf '%%s\\0' \"${!v-}\" >&%d; done; "
+    # defaults는 셸 판의 export 안 한 셸 변수다. 파일이 export하지 않으면 자식에게 가지 않는다
+    hide = [k for k in defaults if k not in orig and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k)]
+    script = ("export -n %s; " % " ".join(hide) if hide else "") + ("%s[[ -f \"$1\" ]] && . \"$1\"%s; shift; for v in \"$@\"; do printf '%%s\\0' \"${!v-}\" >&%d; done; "
               "printf '\\1' >&%d; env -0 >&%d") % (("set %s; " % flags) if flags else "", " >/dev/null 2>&1" if quiet else "", w, w, w)
     try:
         flush()
@@ -255,13 +257,78 @@ def source_env(path, defaults, names=(), flags="", quiet=False):
         if b"=" in item:
             k, v = item.decode("utf-8", "surrogateescape").split("=", 1)
             after[k] = v
-    new = {k: v for k, v in after.items() if k not in _SHELL_OWN and not (k in defaults and k not in orig)}
+    new = {k: v for k, v in after.items() if k not in _SHELL_OWN}
     for k in _SHELL_OWN:
         if k in orig:
             new[k] = orig[k]
+    new["PWD"] = pwd()  # bash는 시작할 때 PWD를 지금 폴더로 맞춰 export한다
     os.environ.clear()
     os.environ.update(new)
     return got
+
+
+def codex_used_pct():
+    """herdr-usage.sh의 codex_used_pct: codex 최근 rollout의 rate_limits에서 아직 재설정되지 않은 창의 쓴 비율 중 큰 값.
+    (정수, "월-일 시:분" 또는 "?"). 모르면 None"""
+    import glob
+    root = os.environ.get("CODEX_HOME") or os.path.join(os.environ.get("HOME", HOME), ".codex")
+    files = []
+    for f in glob.glob(os.path.join(glob.escape(root), "sessions", "*", "*", "*", "rollout-*.jsonl")):
+        try:
+            files.append((-os.stat(f).st_mtime, f))
+        except OSError:
+            pass
+    if not files:
+        return None
+    key = '"rate_limits":{'
+    line = None
+    try:
+        with open(min(files)[1], "rb") as fh:
+            for raw in fh:
+                t = raw.decode("utf-8", "surrogateescape").rstrip("\n")
+                if key in t:
+                    line = t[t.index(key):]
+    except OSError:
+        return None
+    if line is None:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(line[len('"rate_limits":'):])
+        now, used = time.time(), []
+        for k in ("primary", "secondary"):
+            w = obj.get(k) or {}
+            if w.get("used_percent") is not None and (w.get("resets_at") or now + 1) > now:
+                used.append((w["used_percent"], w.get("resets_at")))
+        if not used:
+            return None
+        pct, at = max(used)
+        return int(pct), (time.strftime("%m-%d %H:%M", time.localtime(at)) if at else "?")
+    except Exception:  # 셸 판은 python3의 오류를 버리고 빈 값으로 본다
+        return None
+
+
+def claude_used_pct():
+    """herdr-usage.sh의 claude_used_pct: 상태줄이 남긴 Claude 구독 한도(~/.claude/herdr/claude-usage.json)에서
+    아직 재설정되지 않은 창의 쓴 비율 중 큰 값. (정수, "월-일 시:분"). 모르면 None"""
+    f = os.path.join(os.environ.get("HOME", HOME), ".claude", "herdr", "claude-usage.json")
+    if not os.path.isfile(f):
+        return None
+    try:
+        with open(f) as fh:
+            d = json.load(fh)
+        now, used = time.time(), []
+        for k in ("five_hour", "seven_day"):
+            w = (d.get("rate_limits") or {}).get(k) or {}
+            at = w.get("resets_at")
+            if w.get("used_percentage") is None or (at or 0) <= now:
+                continue
+            used.append((w["used_percentage"], at))
+        if not used:
+            return None
+        pct, at = max(used)
+        return int(pct), time.strftime("%m-%d %H:%M", time.localtime(at))
+    except Exception:  # 셸 판은 python3의 오류를 버리고 빈 값으로 본다
+        return None
 
 
 def flush():
