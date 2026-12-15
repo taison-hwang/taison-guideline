@@ -11,6 +11,7 @@ import locale
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -211,6 +212,183 @@ def load_env(defaults, names=(), keep_env=()):
         if k in os.environ:
             os.environ[k] = v
     return got
+
+
+_SHELL_OWN = ("SHLVL", "_", "PWD", "OLDPWD")
+
+
+def source_env(path, defaults, names=(), flags="", quiet=False):
+    """셸 판의 `<flags>; [[ -f path ]] && . path` 를 그대로 한다. defaults를 먼저 두고 읽은 뒤 defaults·names의 값을 낸다.
+    파일이 export한(또는 이미 환경에 있던 이름에 넣은) 값은 셸처럼 os.environ에 들어가 자식에게 간다.
+    파일의 출력은 셸처럼 이 프로세스의 출력으로 나간다(quiet면 버린다). 파일을 읽다 셸이 끝나면(set -u·-e·exit) 그 끝 코드로 끝낸다"""
+    keys = list(dict.fromkeys(list(defaults) + list(names)))
+    orig = dict(os.environ)
+    env = dict(orig)
+    env.update({k: str(v) for k, v in defaults.items()})
+    r, w = os.pipe()
+    script = ("%s[[ -f \"$1\" ]] && . \"$1\"%s; shift; for v in \"$@\"; do printf '%%s\\0' \"${!v-}\" >&%d; done; "
+              "printf '\\1' >&%d; env -0 >&%d") % (("set %s; " % flags) if flags else "", " >/dev/null 2>&1" if quiet else "", w, w, w)
+    try:
+        flush()
+        # 셸 판은 스크립트 안에서 읽는다. bash -c는 set -u 오류를 127로 끝내지만 스크립트(-s)는 1로 끝내 같은 끝 코드를 낸다
+        p = subprocess.Popen(["bash", "-s", path] + keys, env=env, pass_fds=(w,), stdin=subprocess.PIPE)
+    except OSError:
+        os.close(r)
+        os.close(w)
+        return {k: env.get(k, "") for k in keys}
+    os.close(w)
+    try:
+        p.stdin.write(script.encode() + b"\n")
+        p.stdin.close()
+    except OSError:
+        pass
+    with os.fdopen(r, "rb") as f:
+        data = f.read()
+    rc = p.wait()
+    if b"\1" not in data:
+        sys.exit(rc)
+    head, tail = data.split(b"\1", 1)
+    vals = head.decode("utf-8", "surrogateescape").split("\0")[:len(keys)]
+    got = dict(zip(keys, vals))
+    after = {}
+    for item in tail.split(b"\0"):
+        if b"=" in item:
+            k, v = item.decode("utf-8", "surrogateescape").split("=", 1)
+            after[k] = v
+    new = {k: v for k, v in after.items() if k not in _SHELL_OWN and not (k in defaults and k not in orig)}
+    for k in _SHELL_OWN:
+        if k in orig:
+            new[k] = orig[k]
+    os.environ.clear()
+    os.environ.update(new)
+    return got
+
+
+def flush():
+    """자식이 같은 출력에 쓰기 전에 이 프로세스가 버퍼에 둔 글을 먼저 낸다(셸은 버퍼를 두지 않는다)"""
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except (OSError, ValueError):
+            pass
+
+
+def logical_dir(path):
+    """셸의 "$(cd "$(dirname "$path")" && pwd)": 심볼릭 링크를 풀지 않은 절대 경로"""
+    d = os.path.dirname(path) or "."
+    return os.path.normpath(d if d.startswith("/") else os.path.join(pwd(), d))
+
+
+def chomp(s):
+    """$(…)가 끝 줄바꿈만 떼는 것"""
+    return s.rstrip("\n")
+
+
+def cat(path):
+    """$(cat path 2>/dev/null): 끝 줄바꿈만 뗀다. 없으면 빈 값"""
+    try:
+        with open(path, "rb") as f:
+            return chomp(f.read().decode("utf-8", "surrogateescape"))
+    except OSError:
+        return ""
+
+
+def tail_bytes(data, n):
+    """tail -n n: 마지막 n줄(끝 줄바꿈이 없으면 그 조각도 한 줄)"""
+    if not data:
+        return b""
+    lines = data.split(b"\n")
+    if data.endswith(b"\n"):
+        lines = [x + b"\n" for x in lines[:-1]]
+    else:
+        lines = [x + b"\n" for x in lines[:-1]] + [lines[-1]]
+    return b"".join(lines[-n:]) if n > 0 else b""
+
+
+def tail_file(path, n, out=None):
+    """tail -n n path >&2 (out이 주어지면 거기로)"""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        sys.stderr.write("tail: %s: %s\n" % (path, e.strerror))
+        return
+    flush()
+    (out or sys.stderr.buffer).write(tail_bytes(data, n))
+    (out or sys.stderr.buffer).flush()
+
+
+def awk_num(s):
+    """awk의 문자열 → 수(앞의 수만 읽고 아니면 0)"""
+    m = re.match(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", s or "")
+    return float(m.group(0)) if m else 0.0
+
+
+def shell_quote_q(args):
+    """bash의 printf '%q ' 와 같은 글(판마다 다르므로 bash에 맡긴다)"""
+    if not args:
+        return ""
+    return subprocess.run(["bash", "-c", 'printf "%q " "$@"', "_"] + list(args), stdout=subprocess.PIPE,
+                          check=True).stdout.decode("utf-8", "surrogateescape")
+
+
+class Children:
+    """셸이 앞에서 돌리는 자식 하나를 둔다. bash처럼 신호를 다룬다:
+    TERM·HUP은 돌던 자식(묶음을 거느린 herdr-timeout·herdr-queue)에 넘기고 EXIT trap(atexit)을 돈 뒤 같은 신호로 죽는다.
+    INT는 자식에 넘기고 자식이 끝나기를 기다려 그 끝 코드로 이어 간다(bash는 자식이 INT로 죽었을 때만 따라 죽는다).
+    돌던 자식이 없으면 INT도 TERM처럼 끝낸다"""
+    current = None
+    dying = 0
+
+    @classmethod
+    def run(cls, args, **kw):
+        flush()
+        try:
+            p = subprocess.Popen(args, **kw)
+        except OSError as e:
+            sys.stderr.write("%s: %s\n" % (args[0], e.strerror))
+            return 127
+        cls.current = p
+        try:
+            code = p.wait()
+        finally:
+            cls.current = None
+        if code == -signal.SIGINT:
+            cls.die(signal.SIGINT)
+        return code
+
+    @classmethod
+    def die(cls, sig):
+        cls.dying = sig
+        sys.exit(128 + sig)
+
+    @classmethod
+    def install(cls):
+        def again():
+            if cls.dying:
+                flush()
+                signal.signal(cls.dying, signal.SIG_DFL)
+                os.kill(os.getpid(), cls.dying)
+
+        def on_signal(sig, _frame):
+            p = cls.current
+            if p is not None and p.poll() is None:
+                try:
+                    p.send_signal(sig)
+                except OSError:
+                    pass
+                if sig == signal.SIGINT:
+                    return
+            cls.die(sig)
+        import atexit
+        atexit.register(again)
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, on_signal)
+
+
+def rc_of(code):
+    """Popen 끝 코드 → 셸의 $?(신호로 죽으면 128+신호)"""
+    return 128 - code if code < 0 else code
 
 
 def alive(pid):

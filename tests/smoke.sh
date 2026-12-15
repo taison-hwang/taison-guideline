@@ -901,7 +901,7 @@ rm docs/z.md
 set_env 's/^HERDR_CHECK_SKIP_PATHS=.*/HERDR_CHECK_SKIP_PATHS=/' "$P/.agents/harness.env"
 echo y >docs/y.md; fcommit docs2
 check "건너뛸 경로가 비면 이어받지 않음" "[ \"\$('$C' --status)\" = NONE ]"
-check "검사 시간 제한 기본값은 넉넉하게" "grep -q '^HERDR_CHECK_TIMEOUT=3600' '$P/.agents/harness.env' && grep -q 'HERDR_CHECK_TIMEOUT=3600' '$C'"
+check "검사 시간 제한 기본값은 넉넉하게" "grep -q '^HERDR_CHECK_TIMEOUT=3600' '$P/.agents/harness.env' && grep -Eq 'HERDR_CHECK_TIMEOUT(=|\": \")3600' '$C'"
 if command -v timeout >/dev/null; then
   set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="sleep 3"/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=1/' "$P/.agents/harness.env"
   echo t >t.txt; fcommit slow; out="$("$C" 2>&1)"
