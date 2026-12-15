@@ -9,6 +9,10 @@ import os
 import re
 import sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib as h  # noqa: E402
+
 HOME = os.path.expanduser("~")
 
 
@@ -45,13 +49,10 @@ def main():
     step = os.environ.get("HERDR_SOFT_SIGNAL_STEP") or "100000"
     if not re.fullmatch(r"[0-9]+", threshold) or not re.fullmatch(r"[0-9]+", step):
         return
-    try:
-        d = json.loads(sys.stdin.read())
-    except ValueError:
-        return
-    sid, transcript = str(d.get("session_id") or ""), str(d.get("transcript_path") or "")
-    event = str(d.get("hook_event_name") or "")
-    if d.get("agent_id"):  # 서브에이전트에는 알리지 않는다
+    d = h.hook_input()
+    sid, transcript = h.jq_text(d.get("session_id")), h.jq_text(d.get("transcript_path"))
+    event = h.jq_text(d.get("hook_event_name"))
+    if h.jq_text(d.get("agent_id")):  # 서브에이전트에는 알리지 않는다
         return
     if not re.fullmatch(r"[A-Za-z0-9_-]+", sid) or not os.path.isfile(transcript):
         return
@@ -95,8 +96,7 @@ def main():
         todo = ("지금 작업은 수용 기준까지 계속한다. 맥락이 차면 자동 compact가 처리하므로 이 신호 때문에 서두르거나 "
                 "미완성 작업을 [완료]로 보고하지 않는다. 신호만으로 /clear를 요청하지 않는다.")
     message = "[컨텍스트 소프트 신호 %dk] %s 규칙: managing-session-context 스킬." % (tokens // 1000, todo)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": message}},
-                     ensure_ascii=False, separators=(",", ":")))
+    print(h.jq_json({"hookSpecificOutput": {"hookEventName": event, "additionalContext": message}}, compact=True))
 
 
 if __name__ == "__main__":

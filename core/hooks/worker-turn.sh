@@ -9,7 +9,6 @@
 #   worker-turn.sh stop    Stop: 이 턴에 herdr-report를 보내지 않았으면 한 번 막는다.
 #                          그래도 보내지 않으면 Orchestrator에 [미보고]를 직접 보내고 끝낸다.
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
-import json
 import os
 import re
 import sys
@@ -29,7 +28,7 @@ def last_row(path, match):
     """match에 맞는 마지막 줄의 칸(TSV). 없으면 None"""
     found = None
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace", newline="\n") as f:  # awk처럼 \n으로만 줄을 나눈다
             for line in f:
                 c = line.rstrip("\n").split("\t")
                 if match(c):
@@ -97,10 +96,7 @@ def stop(d, role, project, start_file, reported_file, active):
         pass
     if active:
         # Orchestrator가 둘이면(교체 중) 가장 최근에 띄운 세션에 보낸다
-        seen = []
-        for a in h.hc_addresses(project, "orchestrator"):
-            ms = (h.hc_json("get", a, "--json") or {}).get("created_ms") or 0
-            seen.append((ms if isinstance(ms, (int, float)) else 0, a))
+        seen = [(h.created_ms(a), a) for a in h.hc_addresses(project, "orchestrator")]
         if seen:
             h.hc_send(max(seen)[1], "[미보고] %s %s: 보고 없이 턴을 끝냈다. hc read로 화면을 확인한다."
                       % (role, os.environ.get("HC_TERMINAL_ID", "")))
@@ -111,7 +107,7 @@ def stop(d, role, project, start_file, reported_file, active):
               '<작업 ID> <PR 또는 브랜치>"), 질문에 답하는 턴이면 "[답변] <내용>"을 보낸다. 끝나지 않았으면 [진행](기다릴 대상과 다시 움직일 '
               '조건), [승인요청](사용자 승인 대기), [차단](실제 진행 불가 원인) 중 상태에 맞게 보낸다. 다른 말머리로 대신하거나 hc send로 '
               '직접 보내지 않는다.')
-    print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False, separators=(",", ":")))
+    print(h.jq_json({"decision": "block", "reason": reason}, compact=True))
 
 
 def main():
@@ -119,21 +115,14 @@ def main():
     if role in ("", "commander", "orchestrator") or not project:
         return
     sys.stderr = open(os.devnull, "w")
-    raw = sys.stdin.buffer.read().decode("utf-8", "replace")
-    try:
-        d = json.loads(raw)
-        d = d if isinstance(d, dict) else {}
-    except ValueError:
-        d = {}
+    d = h.hook_input()
     hd = h.handoff(project)
     start_file, reported_file = os.path.join(hd, ".%s.turn-start" % role), os.path.join(hd, ".%s.reported" % role)
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "start":
-        p = d.get("prompt")
-        start(p if isinstance(p, str) else "" if p is None else json.dumps(p, ensure_ascii=False),
-              role, hd, start_file, reported_file)
+        start(h.jq_text(d.get("prompt")), role, hd, start_file, reported_file)
     elif cmd == "stop":
-        stop(hd, role, project, start_file, reported_file, d.get("stop_hook_active") is True)
+        stop(hd, role, project, start_file, reported_file, h.jq_text(h.jq_alt(d.get("stop_hook_active"), False)) == "true")
 
 
 if __name__ == "__main__":

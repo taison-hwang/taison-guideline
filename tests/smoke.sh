@@ -140,6 +140,8 @@ HC="$WORK/harness-copy"; mkdir -p "$HC"; (cd "$ROOT" && git ls-files -z bin core
 git -C "$HC" init -q; git -C "$HC" add -A; git -C "$HC" -c user.email=t@t -c user.name=t commit -q -m c
 "$HC/bin/harness" init "$WORK/hv1" >/dev/null; echo '# 고치는 중' >>"$HC/core/bin/herdr-notify"; "$HC/bin/harness" init "$WORK/hv2" >/dev/null
 check "하네스 원본에 커밋 안 된 변경이 있으면 판 번호에 +dirty" "grep -qx \"\$(git -C '$HC' rev-parse --short HEAD)\" '$WORK/hv1/.agents/harness.version' && grep -qx \"\$(git -C '$HC' rev-parse --short HEAD)+dirty\" '$WORK/hv2/.agents/harness.version'"
+mkdir -p "$HC/core/bin/__pycache__"; : >"$HC/core/bin/__pycache__/herdr_lib.cpython-39.pyc"; "$HC/bin/harness" init "$WORK/hv3" >/dev/null
+check "설치는 core/bin의 바이트코드 캐시를 옮기지 않음" "[ ! -e '$WORK/hv3/.agents/bin/__pycache__' ] && [ -f '$WORK/hv3/.agents/bin/herdr_lib.py' ]"
 echo "== 한 설명 묶음 아래 연달아 있는 새 칸도 설명과 함께"
 H5="$WORK/h5"; "$ROOT/bin/harness" init "$H5" >/dev/null
 set_env '/^HERDR_CHECK_FILE_CMD=/d' "$H5/.agents/harness.env"; "$ROOT/bin/harness" sync "$H5" >/dev/null
@@ -187,6 +189,57 @@ check "잠금: 여럿이 동시에 버려진 잠금을 걷어도 둘이 함께 �
 mkdir -p "$L2.lockd.reap"; touch -t 202001010000 "$L2.lockd.reap"; mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"
 check "잠금: 걷기 잠금이 버려져 있어도(1분 넘음) 결국 걷고 쥠" "bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock \"$L2\" try' 2>/dev/null"
 rm -rf "$L2.lockd" "$L2.lockd.reap"
+# 셸 명령(herdr-lock.sh)과 Python 명령(herdr_lib.py)이 같은 잠금을 쥔다. 어느 쪽이 쥐든 다른 쪽은 기다리고, 버려진 잠금은 서로 걷는다
+pylock() { python3 -c '
+import os, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import herdr_lib as h
+op, p = sys.argv[2], sys.argv[3]
+if op == "try":
+    sys.exit(0 if h.lock(p, try_=True) else 1)
+if op == "unlock":
+    h.unlock(p)
+if op == "hold":
+    h.lock(p)
+    open(sys.argv[5], "w").write("%d\n" % os.getpid())
+    time.sleep(float(sys.argv[4]))
+    h.unlock(p)
+if op == "race" and h.lock(p, try_=True):
+    open(sys.argv[4], "a").write("%d\n" % os.getpid())
+    time.sleep(0.5)
+' "$ROOT/core/bin" "$@"; }
+L3="$WORK/lkmix"; rm -f "$WORK/lkmix.held"
+pylock hold "$L3" 3 "$WORK/lkmix.held" & pyh=$!
+wait_for . "$WORK/lkmix.held"
+check "잠금: Python이 쥐면 셸은 try 실패·busy로 보고, 셸은 그 잠금을 풀지 못함" "! bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock \"$L3\" try' 2>/dev/null && bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock_busy \"$L3\" && herdr_unlock \"$L3\"' && [ \"\$(cat '$L3.lockd/pid')\" = \"\$(cat '$WORK/lkmix.held')\" ]"
+check "잠금: Python이 쥔 잠금은 다른 Python 프로세스도 try 실패, 풀지 못함" "! pylock try '$L3' 2>/dev/null && pylock unlock '$L3' && [ \"\$(cat '$L3.lockd/pid')\" = \"\$(cat '$WORK/lkmix.held')\" ]"
+wait "$pyh"
+check "잠금: Python은 자기 잠금을 풂" "[ ! -e '$L3.lockd' ]"
+herdr_lock "$L3"
+check "잠금: 셸이 쥐면 Python은 try 실패, 풀지 못함" "! pylock try '$L3' 2>/dev/null && pylock unlock '$L3' && [ \"\$(cat '$L3.lockd/pid')\" = $$ ]"
+herdr_unlock "$L3"
+mkdir "$L3.lockd"; echo 999999 >"$L3.lockd/pid"
+check "잠금: 죽은 셸 프로세스의 잠금을 Python이 걷고 쥠" "pylock try '$L3' 2>'$WORK/lkmix.err' && grep -q '버려진 잠금을 걷는다' '$WORK/lkmix.err' && [ \"\$(cat '$L3.lockd/pid')\" != 999999 ]"
+check "잠금: 끝난 Python 프로세스의 잠금을 셸이 걷고 쥠" "herdr_lock '$L3' try 2>/dev/null && [ \"\$(cat '$L3.lockd/pid')\" = $$ ]"
+herdr_unlock "$L3"
+mkdir "$L3.lockd"
+check "잠금: 번호를 아직 적지 않은 잠금(1분 안)은 Python도 걷지 않음" "! pylock try '$L3' 2>/dev/null && [ -d '$L3.lockd' ]"
+rm -rf "$L3.lockd"
+over=0
+for i in $(seq 1 15); do
+  mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"; : >"$WORK/lkrace.in"
+  for j in 1 2 3 4; do
+    bash -c '. "$1"; herdr_lock "$2" try 2>/dev/null && { echo $$ >>"$3"; sleep 0.5; }' _ "$ROOT/core/bin/herdr-lock.sh" "$L2" "$WORK/lkrace.in" &
+    pylock race "$L2" "$WORK/lkrace.in" 2>/dev/null &
+  done; wait
+  [ "$(wc -l <"$WORK/lkrace.in")" -le 1 ] || over=$((over + 1)); rm -rf "$L2.lockd" "$L2.lockd.reap"
+done
+check "잠금: 셸·Python이 섞여 동시에 버려진 잠금을 걷어도 둘이 함께 쥐지 않음(15회)" "[ $over -eq 0 ]"
+mkdir -p "$L2.lockd.reap"; touch -t 202001010000 "$L2.lockd.reap"; mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"
+check "잠금: 걷기 잠금이 버려져 있어도(1분 넘음) Python도 결국 걷고 쥠" "pylock try '$L2' 2>/dev/null"
+rm -rf "$L2.lockd" "$L2.lockd.reap"
+check "core/bin에 바이트코드 캐시가 생기지 않음" "[ ! -e '$ROOT/core/bin/__pycache__' ]"
 check "herdr-verify는 잠금을 herdr-lock.sh로 쥔다(걷기 코드를 따로 두지 않음)" "grep -q 'herdr-lock.sh' '$ROOT/core/bin/herdr-verify' && ! grep -q '[.]stale[.]' '$ROOT/core/bin/herdr-verify'"
 
 echo "== 변수 이름 뒤에 한글이 붙지 않음(bash 3.2·UTF-8에서 변수 이름으로 읽힌다)"
@@ -446,7 +499,8 @@ check "보고함: 같은 고장은 같은 파일에 다시 남은 시각만 더�
 check "보고함: 인자가 모자라면 사용법(끝 코드 2)" "{ '$HR' role-guard >/dev/null 2>&1; [ \$? = 2 ]; } && { '$HR' >/dev/null 2>&1; [ \$? = 2 ]; }"
 nojq="$(mask_path "$WORK/mask-jq" jq)"
 printf '{}' | PATH="$nojq" HERDR_ROLE=worker-1 HERDR_PROJECT=demo HERDR_HARNESS_INBOX="$HI" "$P/.agents/hooks/bash-guard.sh"; bg_rc=$?
-check "jq가 없으면 bash-guard는 막지 않고 보고함에 남김" "[ $bg_rc = 0 ] && grep -l 'jq가 없어' '$HI'/demo-bash-guard-*.md >/dev/null"
+printf '{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x"}}' | PATH="$nojq" HERDR_ROLE=worker-1 HERDR_PROJECT=demo HERDR_HARNESS_INBOX="$HI" "$P/.agents/hooks/bash-guard.sh" 2>/dev/null; bg_rc2=$?
+check "jq가 없어도 bash-guard는 빈 입력을 막지 않고 막을 명령은 막음(Python 판은 jq를 쓰지 않아 보고함에 남길 고장이 없다)" "[ $bg_rc = 0 ] && [ $bg_rc2 = 2 ] && ! ls '$HI'/demo-bash-guard-*.md >/dev/null 2>&1"
 
 echo "== 소프트 신호"
 export HOME="$WORK/home"; mkdir -p "$HOME"
@@ -516,8 +570,8 @@ echo x >"$P/tt.txt"; t0=$(date +%s); (cd "$P" && PATH="$nott" .agents/bin/herdr-
 check "timeout 명령이 없어도 HERDR_CHECK_TIMEOUT이 빠른 파일 검사에 걸려 실패" "[ $rc -eq 1 ] && [ $el -ge 1 ] && [ $el -lt 4 ]"
 set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$P/.agents/harness.env"
 set_env "s|^HERDR_NOTIFY_CMD=.*|HERDR_NOTIFY_CMD='printf \"%s\\\\n\" \"\$HERDR_NOTIFY_TITLE\" >>$WORK/push.log'|" "$P/.agents/harness.env"
-out="$(PATH="$nott" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_PROJECT=demo /bin/bash "$P/.agents/bin/herdr-notify" 승인 본문 2>&1)"; rc=$?
-check "timeout 명령이 없는 bash 3.2에서도 HERDR_NOTIFY_CMD 알림이 나가고 끝 코드 0" "[ $rc -eq 0 ] && grep -q '승인' '$WORK/push.log' && grep -q 'cmd' '$D/notify.log'"
+out="$(PATH="$nott" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_PROJECT=demo "$P/.agents/bin/herdr-notify" 승인 본문 2>&1)"; rc=$?
+check "timeout 명령이 없어도 HERDR_NOTIFY_CMD 알림이 나가고 끝 코드 0" "[ $rc -eq 0 ] && grep -q '승인' '$WORK/push.log' && grep -q 'cmd' '$D/notify.log'"
 set_env 's/^HERDR_NOTIFY_CMD=.*/HERDR_NOTIFY_CMD=/' "$P/.agents/harness.env"
 
 echo "== 캐시 정리의 인자"
@@ -3169,6 +3223,7 @@ check "측정: 코드 직접 읽기는 참고로 따로 센다" "aud --audit | g
 out="$(aud --audit --tsv --since 2026-11-11)"
 check "측정: --since 뒤만" "[ \"\$(kinds)\" = 'git ' ]"
 check "측정은 hook 디렉터리에 __pycache__를 남기지 않음" "[ ! -e '$P/.agents/hooks/__pycache__' ]"
+check "hook·명령을 돌린 뒤에도 .agents/bin에 __pycache__가 없음(herdr_lib를 가져다 쓰는 쪽이 바이트코드를 쓰지 않음)" "[ ! -e '$P/.agents/bin/__pycache__' ]"
 check "측정: 다른 역할도 잴 수 있음" "aud --audit worker-1 --tsv | grep -q 'make check'"
 check "Orchestrator는 완료 선언 때 역할 경계를 잰다" "grep -q 'herdr-usage --audit --since' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md'"
 rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"

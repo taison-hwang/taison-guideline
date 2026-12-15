@@ -12,10 +12,13 @@
 #     파일(bash x.sh, ./x.sh)의 본문도 본다. HERDR_HEAVY_GUARD=0(환경 또는 harness.env)이면 보지 않는다
 # 따옴표 안 글자와 히어독 본문은 보지 않는다. 명령을 읽지 못하면 막지 않는다.
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
-import json
 import os
 import re
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib as h  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SP = " \t\r\f\v"
@@ -132,21 +135,15 @@ def heavy_guard_on():
 
 
 def main():
-    try:
-        d = json.loads(sys.stdin.read())
-        d = d if isinstance(d, dict) else {}
-    except ValueError:
-        return
+    d = h.hook_input()
     # Codex는 셸 도구 이름을 확인하지 못해 matcher 없이 등록한다. patch 본문은 명령이 아니다.
-    if d.get("tool_name") in ("apply_patch", "Edit", "Write", "MultiEdit", "NotebookEdit"):
+    if h.jq_text(d.get("tool_name")) in ("apply_patch", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         return
     ti = d.get("tool_input") if isinstance(d.get("tool_input"), dict) else {}
-    cmd = ti.get("command") or ""
-    cmd = " ".join(c if isinstance(c, str) else json.dumps(c) for c in cmd) if isinstance(cmd, list) else str(cmd)
-    cmd = cmd.rstrip("\n")
+    cmd = h.jq_join(ti.get("command"), " ")
     if not cmd:
         return
-    bg = ti.get("run_in_background") is True
+    bg = h.jq_text(h.jq_alt(ti.get("run_in_background"), False)) == "true"
     plain = plain_of(cmd)
 
     if os.path.basename(os.environ.get("SHELL", "")) == "zsh" and any_line(ZSH_EQ, plain):
@@ -173,11 +170,11 @@ def main():
         if is_heavy(plain):
             hit = "이 명령"
         else:
-            cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
+            cwd = h.jq_text(d.get("cwd"))
             scripts = [SCRIPT_HEAD.sub("", m.group(0), count=1) for line in plain.split("\n") for m in SCRIPT.finditer(line)]
             for s in scripts:
                 if not s.startswith("/"):
-                    s = (cwd or os.getcwd()) + "/" + s
+                    s = (cwd or h.pwd()) + "/" + s
                 if not os.path.isfile(s):
                     continue
                 try:
@@ -198,5 +195,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:  # 명령을 읽지 못하면 막지 않는다
+        pass
     sys.exit(0)

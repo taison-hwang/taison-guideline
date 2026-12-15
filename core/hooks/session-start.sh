@@ -4,47 +4,49 @@
 # compact 직후에는 작업 상태 파일과 스냅샷도 함께 주입한다. 이후 모든 턴이 다시 읽으므로 길이를 제한한다.
 # JSON으로 낸다. Codex 0.166은 이 시점의 평문 출력을 컨텍스트에 넣지 않는다(실측 2026-11-06).
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
-import json
 import os
 import re
 import sys
 import time
 
-
-def text(v):
-    """jq -r '.x // ""'"""
-    if v is None or v is False:
-        return ""
-    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, indent=2)
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib as h  # noqa: E402
 
 
 def head(path, n=None, nbytes=None):
-    with open(path, "rb") as f:
-        data = f.read(nbytes) if nbytes else f.read()
+    """head -n·-c. 줄은 \n으로만 나눈다. 읽지 못하면 빈 값"""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(nbytes) if nbytes else f.read()
+    except OSError:
+        return ""
     s = data.decode("utf-8", "replace")
-    return "".join(s.splitlines(True)[:n]) if n else s
+    return "".join(x + "\n" for x in s.split("\n")[:n])[:len(s)] if n else s
 
 
 def main():
     role, project = os.environ.get("HERDR_ROLE", ""), os.environ.get("HERDR_PROJECT", "")
     if not role or not project:
         return
-    try:
-        d = json.loads(sys.stdin.read())
-        d = d if isinstance(d, dict) else {}
-    except ValueError:
-        d = {}
-    source = text(d.get("source"))
+    d = h.hook_input()
+    source = h.jq_text(d.get("source"))
     dirp = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
-    os.makedirs(dirp, exist_ok=True)
+    try:
+        os.makedirs(dirp, exist_ok=True)
+    except OSError:
+        pass
     compacts = os.path.join(dirp, ".%s.compacts" % role)
     if source == "compact":
         try:
             n = int(open(compacts).read().strip())
         except (OSError, ValueError):
             n = 0
-        with open(compacts, "w") as f:
-            f.write("%d\n" % (n + 1))
+        try:
+            with open(compacts, "w") as f:
+                f.write("%d\n" % (n + 1))
+        except OSError:
+            pass
     elif source != "resume":
         for f in (compacts, os.path.join(dirp, ".%s.ctx" % role)):
             try:
@@ -55,10 +57,10 @@ def main():
     # 사용량 집계(herdr-usage)가 세션을 역할에 잇도록 세션 장부를 남긴다. /clear마다 session_id가 바뀌므로
     # 시작·clear·compact 때마다 한 줄씩 쓴다. 메타데이터만 쓰고, 실패해도 역할 주입은 계속한다.
     # 끝 칸은 터미널이다: 같은 역할의 세션이 둘일 때 herdr-clear가 /clear를 친 터미널의 줄만 가린다(/clear 전후로 같은 것은 터미널뿐이다).
-    sid = text(d.get("session_id"))
+    sid = h.jq_text(d.get("session_id"))
     if re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
         try:
-            transcript, model = text(d.get("transcript_path")), text(d.get("model"))
+            transcript, model = h.jq_text(d.get("transcript_path")), h.jq_text(d.get("model"))
             tool = os.environ.get("HERDR_TOOL", "")
             if not tool:
                 tool = "codex" if "/.codex/" in transcript else ("claude" if transcript else "")
@@ -90,7 +92,7 @@ def main():
                    "하네스 규칙을, 도메인·코드 규약과 검사 명령은 이 지침을 따른다." % notes)
     pending = os.path.join(dirp, "pending-decisions.md")
     if role == "commander" and os.path.isfile(pending) and os.path.getsize(pending) > 0:
-        n = sum(1 for x in head(pending).splitlines() if x.startswith("- "))
+        n = sum(1 for x in head(pending).split("\n") if x.startswith("- "))
         out.append("[전하지 못한 보고] Commander가 없는 동안 Orchestrator가 남긴 보고가 %d 건 있다(%s)." % (n, pending))
         out.append("먼저 그 파일을 읽어 [승인요청]을 사용자에게 전하고, [차단]은 실제 진행 불가로 구분해 알린다. 전한 줄은 "
                    "pending-decisions.done.md 끝으로 옮긴다(감시자가 이 파일이 비어 있지 않으면 계속 알린다).")
@@ -99,10 +101,7 @@ def main():
         out.append("[하네스 수정판] 이 프로젝트가 보고한 하네스 고장을 원본에서 고쳤다(%s). 읽고 Orchestrator에 그 파일 경로와 함께 "
                    "작업 경계에서 harness sync를 하라고 전한다." % update)
     if role == "commander" and os.path.isfile(os.path.join(dirp, "watch", "poll")):
-        try:
-            goal = head(os.path.join(dirp, "watch", "poll.goal"), nbytes=200)
-        except OSError:
-            goal = ""
+        goal = head(os.path.join(dirp, "watch", "poll.goal"), nbytes=200)
         out.append("[상태 주기 조회 켜짐] 사용자 입력이 없는 동안 감시자가 [상태 조회]를 보낸다(목표: %s). 받으면 상태판과 hc ls로 읽고 "
                    "사용자가 알아야 할 변화만 짧게 알린다. Orchestrator에 상태를 묻지 않는다." % goal)
         out.append("Orchestrator의 최종 [완료]를 시작 계약 전체로 확인하면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 끝낸다. "
@@ -121,8 +120,7 @@ def main():
         snap = os.path.join(dirp, role + ".snapshot.md")
         if os.path.isfile(snap):
             body += "--- compact 직전 스냅샷\n" + head(snap, 40)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": body}},
-                     ensure_ascii=False, indent=2))
+    print(h.jq_json({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": body}}))
 
 
 if __name__ == "__main__":

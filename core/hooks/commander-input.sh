@@ -5,11 +5,14 @@
 # 감싸지 않는다), 감시자의 [상태 조회], 도구가 넣는 글(<environment_context>, <command-name> 등 <로 시작하는 것).
 #   commander-input.sh --classify   stdin {"prompt": …}가 사용자 입력이면 끝 코드 0(감시자가 대화 기록을 읽을 때 같은 규칙을 쓴다)
 # 이름은 설치된 프로젝트의 hook 설정(.claude/settings.json, .codex/hooks.json)이 부르는 경로라 .sh를 그대로 둔다.
-import json
 import os
 import re
 import sys
 import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib as h  # noqa: E402
 
 SPACE = " \t\n\r\v\f"
 TELL = re.compile(r"\([a-z][a-z0-9-]* [^ ]* ·.*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\)[" + SPACE + "]*$")
@@ -25,16 +28,8 @@ def is_user(prompt):
     return not (TELL.search(tail) or SENT.search(tail))
 
 
-def prompt_of(raw):
-    try:
-        p = json.loads(raw).get("prompt")
-    except (ValueError, AttributeError):
-        return ""
-    return p if isinstance(p, str) else ("" if p is None else json.dumps(p, ensure_ascii=False))
-
-
 def main():
-    read = lambda: prompt_of(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    read = lambda: h.jq_text(h.hook_input().get("prompt"))
     if sys.argv[1:2] == ["--classify"]:
         sys.exit(0 if is_user(read()) else 1)
     project = os.environ.get("HERDR_PROJECT", "")

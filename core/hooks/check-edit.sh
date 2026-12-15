@@ -4,39 +4,31 @@
 # 테스트는 돌리지 않는다(편집마다 돈다). 전체 검사는 [완료] 관문(herdr-report)이 맡는다.
 # 검사 명령이 없거나 hook 자체가 실패하면 조용히 넘어간다. 에이전트에게 돌려주는 것은 herdr-check의 끝 코드 1(검사 실패, 볼 파일을 고르지 못함)뿐이다.
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
-import json
 import os
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib as h  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-def text(v):
-    if v is None or v is False:
-        return ""
-    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
 
 
 def main():
     if os.environ.get("HERDR_ROLE", "") in ("commander", "orchestrator"):
         return 0
-    try:
-        d = json.loads(sys.stdin.read())
-        d = d if isinstance(d, dict) else {}
-    except ValueError:
-        d = {}
-    tool, cwd = text(d.get("tool_name")), text(d.get("cwd")) or os.getcwd()
+    d = h.hook_input()
+    tool, cwd = h.jq_text(d.get("tool_name")), h.jq_text(d.get("cwd")) or h.pwd()
     ti = d.get("tool_input") if isinstance(d.get("tool_input"), dict) else {}
     files = []
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
-        f = text(ti.get("file_path") or ti.get("notebook_path"))
+        f = h.jq_text(h.jq_alt(ti.get("file_path"), ti.get("notebook_path")))
         if f:
             files.append(f)
     elif tool == "apply_patch":
         # patch 본문은 tool_input.command(문자열 또는 배열)에 있다. 추가·수정·이동 대상만 고른다.
-        patch = ti.get("command") or ti.get("patch") or ""
-        patch = "\n".join(text(x) for x in patch) if isinstance(patch, list) else text(patch)
+        patch = h.jq_join(h.jq_alt(ti.get("command"), ti.get("patch")), "\n")
         for line in patch.split("\n"):
             for p in ("*** Add File: ", "*** Update File: ", "*** Move to: "):
                 if line.startswith(p) and line[len(p):]:
@@ -54,9 +46,14 @@ def main():
         return 0
     if p.returncode != 1:
         return 0
-    sys.stderr.write(p.stdout.decode("utf-8", "replace").rstrip("\n") + "\n이 편집에서 생긴 문제면 지금 고친다.\n")
+    sys.stderr.flush()
+    sys.stderr.buffer.write(p.stdout.rstrip(b"\n") + "\n이 편집에서 생긴 문제면 지금 고친다.\n".encode("utf-8"))
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        rc = main()
+    except Exception:  # hook 자체가 실패하면 조용히 넘어간다
+        rc = 0
+    sys.exit(rc)
