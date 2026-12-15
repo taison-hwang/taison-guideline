@@ -331,6 +331,31 @@ def claude_used_pct():
         return None
 
 
+def _crc_table():
+    t = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
+        t.append(c & 0xFFFFFFFF)
+    return t
+
+
+_CRC = _crc_table()
+
+
+def cksum(data):
+    """POSIX cksum: (CRC, 바이트 수)"""
+    c = 0
+    for b in data:
+        c = ((c << 8) & 0xFFFFFFFF) ^ _CRC[(c >> 24) ^ b]
+    n = len(data)
+    while n:
+        c = ((c << 8) & 0xFFFFFFFF) ^ _CRC[(c >> 24) ^ (n & 0xFF)]
+        n >>= 8
+    return (~c) & 0xFFFFFFFF, len(data)
+
+
 def flush():
     """자식이 같은 출력에 쓰기 전에 이 프로세스가 버퍼에 둔 글을 먼저 낸다(셸은 버퍼를 두지 않는다)"""
     for f in (sys.stdout, sys.stderr):
