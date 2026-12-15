@@ -405,6 +405,7 @@ elif args[0] == 'send':
         agents = self.root / ".agents"
         (agents / "bin").mkdir(parents=True)
         shutil.copy2(TELL, agents / "bin/herdr-tell")
+        shutil.copy2(TELL.with_name("herdr_lib.py"), agents / "bin/herdr_lib.py")
         (agents / "harness.env").write_text("HERDR_LINKED_PROJECTS='books uni-auth'\n")
         command = [str(agents / "bin/herdr-tell"), "--project", "books", "--to", "commander", "요청"]
         env = dict(self.env, HERDR_ROLE="commander")
