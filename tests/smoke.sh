@@ -2449,6 +2449,9 @@ check "상태 조회: 결정 대기·쉼은 완료가 아니어서 감시자가 
 rm -f "$D/pending-decisions.md"
 res="$(echo '{"source":"clear"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
 check "상태 조회: /clear 뒤 Commander에 켜져 있음과 끝내는 법을 다시 알림" "printf '%s' \"\$res\" | grep -q '상태 주기 조회 켜짐' && printf '%s' \"\$res\" | grep -q '목표 A 전체' && printf '%s' \"\$res\" | grep -q 'poll done'"
+check "상태 조회: 목표는 알림 줄 가운데에 줄바꿈 없이 들어감" "printf '%s' \"\$res\" | grep -q '(목표: 목표 A 전체)[.] 받으면'"
+res_iso="$(echo '{"source":"clear"}' | LC_ALL=en_US.ISO8859-1 HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" 2>&1 | jq -r '.hookSpecificOutput.additionalContext')"
+check "UTF-8이 아닌 로캘(ISO8859-1)에서도 hook의 한글 출력이 같음" "[ \"\$res_iso\" = \"\$res\" ]"
 # hook을 읽기 전에 뜬 Commander: 감시자가 대화 기록(Claude·Codex)에서 마지막 사용자 입력을 같은 규칙으로 읽는다
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S.000Z; }
 TR="$WORK/cmd-transcript.jsonl"; printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\tclaude\tm\ts\tstartup\t%s\n' "$TR" >"$D/sessions.tsv"
@@ -3017,6 +3020,10 @@ guard() { jq -nc --arg c "$2" --argjson bg "${3:-false}" --arg t "${4:-Bash}" '{
 blocks() { guard "$@"; [ $? -eq 2 ]; }
 check "주석·이스케이프의 짝 없는 작은따옴표 뒤의 커밋 검사 건너뛰기도 막음" "blocks /bin/bash \"\$(printf '# don%st skip\ngit commit --no-verify -m %sx%s' \"'\" \"'\" \"'\")\" && blocks /bin/bash \"echo it\\\\'s; git commit --no-verify -m x\" && blocks /bin/bash \"\$(printf 'echo \$%sa\\\\%sb%s; git commit -n -m x' \"'\" \"'\" \"'\")\""
 check "commit 밖의 -n과 -u<모드>의 n은 막지 않음" "guard /bin/zsh 'git log --grep=commit -n 5' && guard /bin/zsh 'git commit -uno -m x' && blocks /bin/zsh 'git -C x commit -qn -m y'"
+ideo=$'\xe3\x80\x80'; nbsp=$'\xc2\xa0'
+check "유니코드 공백(U+3000·NBSP) 뒤의 #는 셸에서 주석이 아니라 뒤 명령을 봄" "blocks /bin/zsh 'echo x${ideo}#; git commit --no-verify -m x' && blocks /bin/zsh 'echo x${nbsp}#; timeout 5 herdr-report x' && guard /bin/zsh 'echo x #; git commit --no-verify -m x'"
+long="git merge a$(for i in $(seq 30); do printf ' 2>&1'; done) x"; t0=$(date +%s); guard /bin/zsh "$long"; el=$(($(date +%s) - t0))
+check "N>&M이 많은 명령도 hook 시간 제한(10초) 안에 끝남" "[ $el -lt 3 ]"
 check "따옴표로 감싼 -C 경로·--no-pager 뒤의 commit -n도 막음" "blocks /bin/zsh 'git -C \"\$wt\" commit -n -m x' && blocks /bin/zsh \"git -C 'my dir' commit -n -m x\" && blocks /bin/zsh 'git --no-pager commit -n -m x' && guard /bin/zsh 'echo \"a\"=b' && guard /bin/zsh 'echo \"====\"'"
 TT="$P/.agents/bin/herdr-timeout"
 check "herdr-timeout: 0초는 제한 없음, 30s·1m 같은 단위를 받음" "'$TT' 0 true && '$TT' 30s true && '$TT' 1m true"

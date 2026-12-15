@@ -90,7 +90,7 @@ def stop(d, role, project, start_file, reported_file, active):
     if not os.path.isfile(start_file):
         return
     try:
-        if int(h.read(reported_file) or 0) >= int(h.read(start_file) or 0):
+        if h.test_int(h.read(reported_file)) >= h.test_int(h.read(start_file)):
             return
     except ValueError:
         pass

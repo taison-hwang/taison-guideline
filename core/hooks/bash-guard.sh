@@ -35,9 +35,9 @@ BG = ere(r"herdr-report[^;|&]*[^>&]&([^&>]|$)")
 SKIP_HOOKS = ere(r"core\.hooksPath=/dev/null|git[[:space:]][^;|&]*(commit|push)[^;|&]*[[:space:]]--no-verify|"
                  r"git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|--[a-z][^[:space:]]*))*[[:space:]]+commit[[:space:]]"
                  r"([^;|&]*[[:space:]])?-[aeiopqsvz]*n[a-zA-Z]*([[:space:]]|$)")
-MERGE_PIPE = ere(r"git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(merge|rebase)([[:space:]]([^;&|]|[0-9]?>&[0-9])*)?"
+MERGE_PIPE = ere(r"git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(merge|rebase)([[:space:]]([^;&|]|>&[0-9])*)?"
                  r"\|[^|;&][^;&|]*&&")
-READ_JQ = ere(r"(herdr[[:space:]]+pane|hc)[[:space:]]+read([^;&|]|[0-9]?>&[0-9])*\|[[:space:]]*jq")
+READ_JQ = ere(r"(herdr[[:space:]]+pane|hc)[[:space:]]+read([^;&|]|>&[0-9])*\|[[:space:]]*jq")
 # 무거운 명령: 브라우저를 띄우는 e2e, 경로를 고르지 않은 전체 테스트, 전체 빌드·검사. 몇 개 파일만 고른 집중 실행은 통과한다
 OPTS = r"([[:space:]]+(-[^[:space:];&|]+|[0-9]*>&?[^[:space:];&|]*))*[[:space:]]*($|[;&|)])"
 HEAVY = ere(r"(^|[^[:alnum:]_.-])(playwright[[:space:]]+test|go[[:space:]]+test[^;&|]*(\./\.\.\.|[[:space:]]-race)|"
@@ -97,7 +97,7 @@ def plain_of(cmd):
             o.append("_")
             prev = "_"
             continue
-        if c == "#" and re.match(r"[\s;&|(]", prev):
+        if c == "#" and prev in " \t\n\r\f\v;&|(":
             j = s.find("\n", i)
             i = n if j < 0 else j
             continue

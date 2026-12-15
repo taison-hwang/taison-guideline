@@ -101,7 +101,7 @@ def main():
         out.append("[하네스 수정판] 이 프로젝트가 보고한 하네스 고장을 원본에서 고쳤다(%s). 읽고 Orchestrator에 그 파일 경로와 함께 "
                    "작업 경계에서 harness sync를 하라고 전한다." % update)
     if role == "commander" and os.path.isfile(os.path.join(dirp, "watch", "poll")):
-        goal = head(os.path.join(dirp, "watch", "poll.goal"), nbytes=200)
+        goal = head(os.path.join(dirp, "watch", "poll.goal"), nbytes=200).rstrip("\n")
         out.append("[상태 주기 조회 켜짐] 사용자 입력이 없는 동안 감시자가 [상태 조회]를 보낸다(목표: %s). 받으면 상태판과 hc ls로 읽고 "
                    "사용자가 알아야 할 변화만 짧게 알린다. Orchestrator에 상태를 묻지 않는다." % goal)
         out.append("Orchestrator의 최종 [완료]를 시작 계약 전체로 확인하면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 끝낸다. "

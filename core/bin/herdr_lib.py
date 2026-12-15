@@ -7,12 +7,18 @@
 - hook 입력: 셸 판이 jq -r 로 읽어 $()로 받은 값과 같게 푼다
 """
 import json
+import locale
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+
+# 셸 판은 로캘과 무관하게 바이트를 그대로 다뤄 한글을 UTF-8로 읽고 썼다. ISO8859-1 같은 로캘에서는 UTF-8 모드로 다시 띄운다
+if (not sys.flags.utf8_mode and sys.executable and sys.argv and sys.argv[0] not in ("", "-c")
+        and locale.getpreferredencoding(False).replace("-", "").lower() != "utf8"):
+    os.execv(sys.executable, [sys.executable, "-X", "utf8"] + sys.argv)
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 ENV_FILE = os.path.join(BIN, "..", "harness.env")
@@ -117,7 +123,25 @@ def hook_input():
         d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     except (ValueError, OSError, AttributeError):
         return {}
-    return d if isinstance(d, dict) else {}
+    return _no_surrogates(d) if isinstance(d, dict) else {}
+
+
+def test_int(s):
+    """[ "${s:-0}" -ge … ]의 정수. 빈 값은 0, [ 가 받지 않는 값(1_00, 0x10)은 ValueError"""
+    if "_" in (s or ""):
+        raise ValueError(s)
+    return int(s or 0)
+
+
+def _no_surrogates(v):
+    """jq는 짝 없는 \\ud800 이스케이프를 U+FFFD로 읽는다"""
+    if isinstance(v, str):
+        return re.sub("[\ud800-\udfff]", "\ufffd", v)
+    if isinstance(v, list):
+        return [_no_surrogates(x) for x in v]
+    if isinstance(v, dict):
+        return {_no_surrogates(k): _no_surrogates(x) for k, x in v.items()}
+    return v
 
 
 def jq_alt(*vals):
@@ -269,10 +293,10 @@ def unlock(path):
 
 
 def hc_json(*args):
-    """hc … --json 의 JSON. 실패하면 None"""
-    o = out(["hc"] + list(args))
+    """hc … --json 의 JSON. 셸 판처럼(hc … | jq) hc의 끝 코드는 보지 않는다. 읽지 못하면 None"""
+    o = run(["hc"] + list(args))[1]
     try:
-        return json.loads(o) if o else None
+        return json.loads(o) if o.strip() else None
     except ValueError:
         return None
 
