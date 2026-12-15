@@ -9,3 +9,8 @@ ts	작업	결정	이유	증거	결과
 2026-11-30T12:00:04+09:00	TGH-VERIFY-MERGE-PREP-01	독립 검증 PASS 및 병합	통합 원문과 링크 보존 확인	~/.claude/herdr/handoff/myharness/verify/TGH-VERIFY-MERGE-PREP-01-f70169db60bc-1.md	f70169d main 반영
 2026-12-15T12:24:17+09:00	PY-01~03	의존 묶음 하나를 세 작업으로 나눠 worker-1에 차례로 배정, 등급 일반	herdr_lib.py와 smoke.sh를 함께 바꾼다. 한 번에 검증할 변경을 줄인다	docs/status/work-plan.md	PY-01 배정
 2026-12-15T12:24:17+09:00	PY-01~03	변환 전 기준 smoke를 다시 돌리지 않음	9aa6eac 936/0 뒤 core·bin·tests·templates 변경 없음	git diff --stat 9aa6eac a45131f -- core bin tests templates	936/0을 기준으로 씀
+2026-12-15T15:23:32+09:00	PY-01	1차 독립 검증 ISSUES	유니코드 공백 뒤 # 로 bash-guard 통과, 상태 조회 목표 줄바꿈	verify/PY-01-6574369425d8-1.md	86e1410에서 고침
+2026-12-15T15:23:32+09:00	PY-01	2차 독립 검증 PASS, 전체 smoke 950/2	시험이 herdr_lib.py를 복사하지 않음, 대기열 시간 시험은 부하 21에서 실패(추론)	verify/PY-01-86e1410fa115-2.md	3877533에서 시험 보정
+2026-12-15T15:23:32+09:00	PY-01	3차 독립 검증 PASS, 병합	관문 전체 smoke PASS, 범위 밖 파일 없음	verify/PY-01-38775339242e-3.md	로컬 main 3877533
+2026-12-15T15:23:32+09:00	PY-01	상태판 커밋을 병합 뒤로 미룸	main이 앞서면 rebase로 SHA가 바뀌어 전체 smoke를 다시 돌려야 한다	c0abad9..3877533 빨리 감기	[병합완료] 뒤 커밋
+2026-12-15T15:23:32+09:00	PY-02	HERDR_HEAVY_SLOTS 1→3 사용자 결정 요청	자리 1이면 다른 프로젝트 검사가 0건일 때만 시작해 1시간 넘게 밀림	core/bin/herdr-queue:293	답 대기, 작업은 계속

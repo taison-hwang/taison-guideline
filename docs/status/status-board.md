@@ -1,11 +1,11 @@
 # 상태판
 
-갱신: 2026-12-15T12:24:17+09:00
+갱신: 2026-12-15T15:23:32+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| PY-01 | py-port | worker-1 | 진행 | 없음 | 브랜치 py-port WIP b7bda31에서 이어 감 |
-| PY-02 | py-port | worker-1 예약 | 대기 | PY-01 | |
+| PY-01 | py-port | worker-1·t3p | 완료 | 없음 | 로컬 main 3877533. 전체 smoke PASS(864초)·독립 검증 3회째 PASS. 실제 claude -p 확인은 6574369 기준이라 PY-02에서 다시 확인 |
+| PY-02 | py-port | worker-1·t3p | 진행 | PY-01 | |
 | PY-03 | py-port | worker-1 예약 | 대기 | PY-02 | |
 | TGH-VERIFY-PREP-01 | 복구 | worker-2·t1ky | 완료 | 없음 | f70169d에 포함, 준비 검사·독립 검증 PASS |
 | TGH-VERIFY-FIX-01 | 복구 | worker-2·t1ky | 완료 | PREP-01 | f70169d 병합, smoke 691/0·독립 검증 PASS |
@@ -25,7 +25,8 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| PY-01 | 세션 worker-1 구현·검사·검증 | 12:24 | `[완료]` PY-01 | 18:30 (예측 4h: 이식 1h, 검사 대기열을 taffice-neo와 함께 씀, 전체 smoke·독립 검증. 지난 기록 없음) | worker-1 화면과 `herdr-queue` 순번 확인 |
+| PY-02 | 세션 worker-1(t3p) 구현·검사·검증 | 15:23 | `[완료]` PY-02 | 21:30 (예측 4h: PY-01이 3h 걸렸고 옮길 줄이 더 많다) | worker-1 화면과 `herdr-queue` 순번 확인 |
+| 다음 전체 smoke | 사용자 결정: `HERDR_HEAVY_SLOTS` 1→3 | 14:13 | 사용자 답 | 결정 없이 이식·독립 검증·smoke 대기를 계속한다 | 답이 오면 경량으로 설정 변경 배정 |
 
 ## 미확정 사항
 
