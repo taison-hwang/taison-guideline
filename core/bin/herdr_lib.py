@@ -356,6 +356,13 @@ def cksum(data):
     return (~c) & 0xFFFFFFFF, len(data)
 
 
+def raw_stdio():
+    """셸 판처럼 읽은 바이트를 그대로 낸다. surrogateescape로 읽은 글이 다른 글자나 인코딩 오류로 바뀌지 않게 한다"""
+    for f in (sys.stdout, sys.stderr):
+        if f is not None:
+            f.reconfigure(errors="surrogateescape")
+
+
 def flush():
     """자식이 같은 출력에 쓰기 전에 이 프로세스가 버퍼에 둔 글을 먼저 낸다(셸은 버퍼를 두지 않는다)"""
     for f in (sys.stdout, sys.stderr):

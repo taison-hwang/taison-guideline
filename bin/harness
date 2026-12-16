@@ -16,6 +16,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "core", "bin"))
 import herdr_lib as h  # noqa: E402
 
+h.raw_stdio()
+
 SELF = __file__
 HARNESS = os.path.normpath(os.path.join(h.logical_dir(SELF), ".."))
 MANAGED_SKILLS = ["running-herdr-autopilot", "managing-session-context", "writing-project-docs", "implementing-with-tdd"]
@@ -479,17 +481,30 @@ class JqError(Exception):
 
 
 class Num:
-    """jq 1.7이 고치지 않은 수는 적힌 글 그대로(decNumber 표기) 낸다"""
+    """jq 1.7의 수. 읽은 글은 decNumber 표기로 내고, Infinity는 double 최댓값, NaN은 null로 낸다"""
+
+    LITERAL = re.compile(r"([-+]?)(?:([0-9]*)(?:\.([0-9]*))?(?:[eE]([-+]?[0-9]+))?|(inf(?:inity)?)|(s?nan[0-9]*))\Z", re.I)
 
     def __init__(self, text):
-        self.text, self.value = text, float(text)
+        m = self.LITERAL.match(text)
+        if not m or (m.group(5) is None and m.group(6) is None and not (m.group(2) or m.group(3))):
+            raise ValueError(text)
+        sign = "-" if m.group(1) == "-" else ""
+        if m.group(6) is not None:
+            self.text, self.value = "null", float("nan")
+        elif m.group(5) is not None:
+            self.text, self.value = sign + "1.7976931348623157e+308", float(sign + "1.7976931348623157e+308")
+        else:
+            self.text, self.value = self._canonical(sign, m.group(2), m.group(3) or "", int(m.group(4) or 0)), float(text)
 
     def __repr__(self):
         return self.text
 
     def out(self):
-        m = re.match(r"^(-?)(\d+)(?:\.(\d+))?(?:[eE]([-+]?\d+))?$", self.text)
-        sign, whole, frac, exp = m.group(1), m.group(2), m.group(3) or "", int(m.group(4) or 0)
+        return self.text
+
+    @staticmethod
+    def _canonical(sign, whole, frac, exp):
         digits = (whole + frac).lstrip("0") or "0"
         e = exp - len(frac)
         adjusted = e + len(digits) - 1
@@ -505,31 +520,143 @@ class Num:
         return sign + s
 
 
-def _fix(v):
-    if isinstance(v, str):
-        return re.sub("[\ud800-\udfff]", "�", v)
-    if isinstance(v, list):
-        return [_fix(x) for x in v]
-    if isinstance(v, dict):
-        return {_fix(k): _fix(x) for k, x in v.items()}
-    return v
+_UTF8_LEN = [1] * 0x80 + [-1] * 0x40 + [0] * 2 + [2] * 30 + [3] * 16 + [4] * 5 + [0] * 11
 
 
-def _bad_constant(name):
-    raise ValueError(name)
+def jq_utf8(data):
+    """jq의 UTF-8 읽기: 틀린 바이트열은 jq가 자르는 단위마다 U+FFFD 하나가 된다"""
+    out, i, n = [], 0, len(data)
+    while i < n:
+        b = data[i]
+        k = _UTF8_LEN[b]
+        if k == 1:
+            out.append(chr(b))
+            i += 1
+            continue
+        if k <= 0:
+            out.append("�")
+            i += 1
+            continue
+        if i + k > n:
+            out.append("�")
+            break
+        cp, j = b & (0xff >> (k + 1)), 1
+        while j < k:
+            if _UTF8_LEN[data[i + j]] != -1:
+                cp = -1
+                break
+            cp = (cp << 6) | (data[i + j] & 0x3f)
+            j += 1
+        if cp < (0, 0, 0x80, 0x800, 0x10000)[j] or 0xD800 <= cp <= 0xDFFF or cp > 0x10FFFF:
+            cp = -1
+        out.append("�" if cp < 0 else chr(cp))
+        i += j
+    return "".join(out)
+
+
+_JQ_WS = " \t\r\n"
+_JQ_DELIM = frozenset(_JQ_WS + '[]{},:"')
+_JQ_ESC = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 
 
 def jq_load(data):
-    """jq가 읽는 JSON 값의 흐름. 읽지 못하면 ValueError"""
-    text = data.decode("utf-8", "replace")
-    dec = json.JSONDecoder(parse_int=Num, parse_float=Num, parse_constant=_bad_constant)
-    docs, i, ws = [], 0, re.compile(r"[ \t\n\r]*")
-    while True:
-        i = ws.match(text, i).end()
-        if i >= len(text):
-            return docs
-        v, i = dec.raw_decode(text, i)
-        docs.append(_fix(v))
+    """jq가 읽는 JSON 값의 흐름(앞 BOM은 건너뛴다). 읽다가 틀리면 그 자리에서 ValueError"""
+    text = jq_utf8(data)
+    n = len(text)
+    i = 1 if text.startswith("﻿") else 0
+
+    def skip(i):
+        while i < n and text[i] in _JQ_WS:
+            i += 1
+        return i
+
+    def string(i):
+        buf, i = [], i + 1
+        while True:
+            if i >= n:
+                raise ValueError("문자열이 끝나지 않았다")
+            c = text[i]
+            if c == '"':
+                return "".join(buf), i + 1
+            if c < " ":
+                raise ValueError("제어 문자")
+            if c != "\\":
+                buf.append(c)
+                i += 1
+                continue
+            e = text[i + 1:i + 2]
+            if e in _JQ_ESC:
+                buf.append(_JQ_ESC[e])
+                i += 2
+                continue
+            if e != "u" or not re.fullmatch(r"[0-9a-fA-F]{4}", text[i + 2:i + 6]):
+                raise ValueError("이스케이프")
+            cp, i = int(text[i + 2:i + 6], 16), i + 6
+            if 0xD800 <= cp <= 0xDBFF:
+                low = text[i + 2:i + 6] if text[i:i + 2] == "\\u" else ""
+                if not re.fullmatch(r"[dD][c-fC-F][0-9a-fA-F]{2}", low):
+                    raise ValueError("서로게이트")
+                cp, i = 0x10000 + ((cp - 0xD800) << 10) + (int(low, 16) - 0xDC00), i + 6
+            buf.append("�" if 0xDC00 <= cp <= 0xDFFF else chr(cp))
+
+    def value(i):
+        i = skip(i)
+        c = text[i] if i < n else ""
+        if c == "{":
+            obj, i = {}, skip(i + 1)
+            if text[i:i + 1] == "}":
+                return obj, i + 1
+            while True:
+                i = skip(i)
+                if text[i:i + 1] != '"':
+                    raise ValueError("키")
+                k, i = string(i)
+                i = skip(i)
+                if text[i:i + 1] != ":":
+                    raise ValueError(":")
+                obj[k], i = value(i + 1)
+                i = skip(i)
+                if text[i:i + 1] == "}":
+                    return obj, i + 1
+                if text[i:i + 1] != ",":
+                    raise ValueError(",")
+                i += 1
+        if c == "[":
+            arr, i = [], skip(i + 1)
+            if text[i:i + 1] == "]":
+                return arr, i + 1
+            while True:
+                v, i = value(i)
+                arr.append(v)
+                i = skip(i)
+                if text[i:i + 1] == "]":
+                    return arr, i + 1
+                if text[i:i + 1] != ",":
+                    raise ValueError(",")
+                i += 1
+        if c == '"':
+            return string(i)
+        j = i
+        while j < n and text[j] not in _JQ_DELIM:
+            j += 1
+        tok = text[i:j]
+        if not tok:
+            raise ValueError("값이 없다")
+        if tok in ("true", "false", "null"):
+            return {"true": True, "false": False, "null": None}[tok], j
+        if tok[0] in "tf" or tok.startswith("nu"):
+            raise ValueError("Invalid literal")
+        return Num(tok), j
+
+    try:
+        while True:
+            i = skip(i)
+            if i >= n:
+                return
+            v, i = value(i)
+            yield v
+    except RecursionError:
+        raise ValueError("너무 깊다")
 
 
 def jq_dump(v, ind="", sort=False):
@@ -649,11 +776,20 @@ def merge_note(src, target):
         say("생성: %s" % rel(target))
         return
     # 실패 회수는 정해진 적용 범위·명령을 보장한다. 다른 이벤트는 감싼 명령도 보존하며, 사용자 hook을 지우지 않는다.
+    # jq는 값마다 식을 돌려 틀린 값은 건너뛰고, 끝 코드는 마지막 값의 결과로 낸다.
+    merged, ok = [], True
     try:
-        source = jq_load(read_bytes(src))[0]
-        docs = jq_load(read_bytes(target))
-        merged = [merge_hooks(d, source) for d in docs]
-    except (OSError, ValueError, JqError, IndexError, KeyError, TypeError, AttributeError):
+        source = next(jq_load(read_bytes(src)))
+        docs = list(jq_load(read_bytes(target)))
+        for d in docs:
+            try:
+                merged.append(merge_hooks(d, source))
+                ok = True
+            except (JqError, IndexError, KeyError, TypeError, AttributeError, RecursionError):
+                ok = False
+    except (OSError, ValueError, StopIteration):
+        ok = False
+    if not ok:
         say("확인 필요: %s를 JSON으로 읽지 못해 하네스 hook을 넣지 않았다. %s 의 내용을 직접 합친다." % (rel(target), src))
         return
     if [jq_dump(d, sort=True) for d in docs] == [jq_dump(d, sort=True) for d in merged]:
@@ -704,11 +840,10 @@ def check_commands():
     if os.path.isfile(pkg):
         try:
             for doc in jq_load(read_bytes(pkg)):
-                scripts = jq_alt(jq_index(doc, "scripts"), {})
-                if not isinstance(scripts, dict):
-                    break
-                lines += ["npm run " + k for k in sorted(scripts) if re.search(r"^(lint|typecheck|type-check|test|check|e2e)$", k, re.M)]
-        except (OSError, ValueError, JqError):
+                scripts = jq_alt(doc.get("scripts") if isinstance(doc, dict) else None, {})
+                if isinstance(scripts, dict):
+                    lines += ["npm run " + k for k in sorted(scripts) if re.search(r"^(lint|typecheck|type-check|test|check|e2e)$", k)]
+        except (OSError, ValueError):
             pass
     mk = TARGET + "/Makefile"
     if os.path.isfile(mk):

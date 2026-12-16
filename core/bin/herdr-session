@@ -14,6 +14,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herdr_lib as h  # noqa: E402
 
+h.raw_stdio()
+
 USAGE = '''\
 사용법: herdr-session [옵션] <role> [codex|claude] [effort]
 
@@ -83,32 +85,60 @@ def usage():
     sys.exit(2)
 
 
-def jq_address(args):
-    """셸의 addr="$(hc … | jq -r '.address // empty')" (set -e·pipefail): hc나 jq가 실패하면 그 끝 코드로 끝낸다"""
-    h.flush()
-    try:
-        p = subprocess.run(args, stdout=subprocess.PIPE)
-    except OSError as e:
-        die("%s: %s" % (args[0], e.strerror), 127)
-    text = p.stdout.decode("utf-8", "surrogateescape")
-    addrs = []
-    if text.strip():
+class JqErr(Exception):
+    pass
+
+
+def jq_each(text, fn, err):
+    """jq가 입력 값마다 식을 돌리듯 fn(값)의 출력 줄을 모은다. 틀린 값은 오류를 내고 넘어가며,
+    끝 코드는 마지막 값의 결과(읽기 오류는 5)다. 오류 위치는 jq처럼 그 값이 끝난 줄까지의 줄바꿈 수다"""
+    outs, rc, dec, i = [], 0, json.JSONDecoder(), 0
+    while True:
+        while i < len(text) and text[i] in " \t\r\n":
+            i += 1
+        if i >= len(text):
+            return outs, rc
         try:
-            dec, i = json.JSONDecoder(), 0
-            while True:
-                while i < len(text) and text[i].isspace():
-                    i += 1
-                if i >= len(text):
-                    break
-                v, i = dec.raw_decode(text, i)
-                if v is not None and not isinstance(v, dict):
-                    kind = {list: "array", str: "string", bool: "boolean"}.get(type(v), "number")
-                    die("jq: error (at <stdin>:0): Cannot index %s with \"address\"" % kind, 5)
-                addrs.append(h.jq_text(h.jq_alt((v or {}).get("address"))))
+            v, i = dec.raw_decode(text, i)
         except ValueError:
-            die("jq: parse error: hc 출력이 JSON이 아니다", 5)
-    if p.returncode != 0:
-        sys.exit(p.returncode)
+            err.write("jq: parse error: hc 출력이 JSON이 아니다\n")
+            return outs, 5
+        try:
+            outs += fn(v)
+            rc = 0
+        except JqErr as e:
+            err.write("jq: error (at <stdin>:%d): %s\n" % (text.count("\n", 0, i) + ("\n" in text[i:]), e))
+            rc = 5
+
+
+def jq_field(v, key):
+    """jq의 .key: 객체·null이 아니면 오류"""
+    if v is not None and not isinstance(v, dict):
+        kind = {list: "array", str: "string", bool: "boolean"}.get(type(v), "number")
+        raise JqErr('Cannot index %s with string "%s"' % (kind, key))
+    return (v or {}).get(key)
+
+
+def hc_missing():
+    if shutil.which("hc", path=E["PATH"]) is None:
+        sys.stderr.write("%s: hc: command not found\n" % sys.argv[0])
+        return True
+    return False
+
+
+def jq_address(args):
+    """셸의 addr="$(hc … | jq -r '.address // empty')" (set -e·pipefail): jq, 아니면 hc가 실패하면 그 끝 코드로 끝낸다"""
+    h.flush()
+    if hc_missing():
+        sys.exit(127)
+    p = subprocess.run(args, stdout=subprocess.PIPE)
+
+    def address(v):
+        a = h.jq_alt(jq_field(v, "address"))
+        return [] if a is None else [h.jq_text(a)]
+    addrs, rc = jq_each(p.stdout.decode("utf-8", "surrogateescape"), address, sys.stderr)
+    if rc or p.returncode:
+        sys.exit(rc or p.returncode)
     return "\n".join(addrs)
 
 
@@ -123,41 +153,25 @@ def side(args):
 
 def count_terminals(*labels, quiet=False):
     """hc ls --json --label project=… | jq '.terminals | length' 의 ($() 값, pipefail 성공 여부).
-    jq처럼 틀린 값은 오류를 내고 다음 값으로 간다. quiet면 hc·jq의 stderr를 버린다(2>/dev/null)"""
+    quiet면 hc·jq의 stderr를 버린다(2>/dev/null)"""
     h.flush()
+    err = io.StringIO() if quiet else sys.stderr
+    if not quiet and hc_missing():
+        return "", False
     rc, text = h.run(["hc", "ls", "--json", "--label", "project=" + PROJECT] + list(labels),
                      stderr=subprocess.DEVNULL if quiet else None)
-    err = io.StringIO() if quiet else sys.stderr
-    where = "jq: error (at <stdin>:%d): " % text.count("\n")
-    outs, dec, i, failed = [], json.JSONDecoder(), 0, False
-    while True:
-        while i < len(text) and text[i] in " \t\r\n":
-            i += 1
-        if i >= len(text):
-            break
-        try:
-            v, i = dec.raw_decode(text, i)
-        except ValueError:
-            err.write("jq: parse error: hc 출력이 JSON이 아니다\n")
-            failed = True
-            break
-        failed = True
-        if v is not None and not isinstance(v, dict):
-            kind = {list: "array", str: "string", bool: "boolean"}.get(type(v), "number")
-            err.write(where + 'Cannot index %s with string "terminals"\n' % kind)
-            continue
-        t = (v or {}).get("terminals")
+
+    def length(v):
+        t = jq_field(v, "terminals")
         if isinstance(t, bool):
-            err.write(where + "boolean (%s) has no length\n" % json.dumps(t))
-            continue
-        failed = False
+            raise JqErr("boolean (%s) has no length" % json.dumps(t))
         if isinstance(t, (int, float)):
             n = abs(float(t))
-            outs.append(str(int(n)) if n.is_integer() and n < 1e17 else repr(n))
-        else:
-            outs.append(str(len(t) if t is not None else 0))
+            return [str(int(n)) if n.is_integer() and n < 1e17 else repr(n)]
+        return [str(len(t) if t is not None else 0)]
+    outs, jrc = jq_each(text, length, err)
     err.flush()
-    return "\n".join(outs), rc == 0 and not failed
+    return "\n".join(outs), rc == 0 and jrc == 0
 
 
 def commander_missing():

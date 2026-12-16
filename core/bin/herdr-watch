@@ -32,6 +32,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herdr_lib as h  # noqa: E402
 
+h.raw_stdio()
+
 SELF0 = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
 BIN = h.logical_dir(SELF0)
 SELF = BIN + "/herdr-watch"
@@ -359,16 +361,25 @@ def check_orchestrator():
             notify("[차단] Orchestrator 종료", stop)
         touch(handled)
         return
+    # macOS awk는 열지 못한 파일에서 END 전에 끝나 셸 판의 횟수가 빈 글이 된다(비교는 0으로 본다).
+    try:
+        with open(STATE + "/restarts", "rb") as fh:
+            text = fh.read().decode("utf-8", "surrogateescape")
+    except IsADirectoryError:
+        text = ""
+    except OSError:
+        text = None
     recent = 0
-    for line in (cat(STATE + "/restarts") or "").split("\n") if os.path.isfile(STATE + "/restarts") else []:
+    for line in (text or "").split("\n"):
         f = line.split()
         if h.awk_num(f[0] if f else "") > now() - 3600:
             recent += 1
+    shown = "" if text is None else str(recent)
     if recent >= num(E["HERDR_WATCH_MAX_RESTARTS"]):
         touch(handled)
         log("Orchestrator(%s) %s — 한 시간 재기동 상한(%s)이라 띄우지 않음" % (addr, why, E["HERDR_WATCH_MAX_RESTARTS"]))
-        stop = ("[차단] Orchestrator(%s) %s 뒤 자동 재기동 %d회로 상한에 도달했다. 모델 한도·실제 세션 모델·메모리 상태를 확인하고, "
-                "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개한다. 하한 미달 대체는 금지한다." % (addr, why, recent))
+        stop = ("[차단] Orchestrator(%s) %s 뒤 자동 재기동 %s회로 상한에 도달했다. 모델 한도·실제 세션 모델·메모리 상태를 확인하고, "
+                "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개한다. 하한 미달 대체는 금지한다." % (addr, why, shown))
         report_recovery_stop(stop)
         notify("[차단] Orchestrator 자동 재기동 중단", stop)
         return

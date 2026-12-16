@@ -28,6 +28,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herdr_lib as h  # noqa: E402
 
+h.raw_stdio()
+
 SELF = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
 # 검사는 작업 트리 최상위로 cd한 뒤 돈다. 상대 경로로 불려도 옆의 명령을 찾도록 절대 경로로 둔다
 BIN = h.logical_dir(SELF)
