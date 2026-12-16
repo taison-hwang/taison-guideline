@@ -167,29 +167,7 @@ check "sync는 사용자가 고친 에이전트 정의를 덮어쓰지 않고 �
 check "hook 합침: JSON이 아니면 건드리지 않고 알림" "grep -qx '{bad' '$R/.codex/hooks.json' && printf '%s' \"\$out\" | grep -q 'codex/hooks.json를 JSON으로 읽지 못해'"
 
 echo "== 잠금(flock 없이 mkdir)"
-. "$ROOT/core/bin/herdr-lock.sh"
-L="$WORK/lk"
-check "잠금: 쥐면 다른 프로세스는 try 실패" "herdr_lock '$L' && ! bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock \"$L\" try' 2>/dev/null"
-check "잠금: 쥔 프로세스가 살아 있으면 busy" "bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock_busy \"$L\"'"
-check "잠금: 남의 잠금은 풀지 않음" "bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_unlock \"$L\"' && [ -d '$L.lockd' ]"
-herdr_unlock "$L"
-check "잠금: 자기 잠금은 풂" "[ ! -e '$L.lockd' ]"
-mkdir "$L.lockd"; echo 999999 >"$L.lockd/pid"
-check "잠금: 죽은 프로세스의 잠금은 걷고 쥠" "herdr_lock '$L' try 2>/dev/null && [ \"\$(cat '$L.lockd/pid')\" = $$ ]"
-herdr_unlock "$L"
-check "flock에 기대는 잠금 없음" "! grep -n 'flock [-0-9]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/*"
-# 여럿이 같은 버려진 잠금을 동시에 걷어도 하나만 쥔다(걷는 사이 다른 쪽이 새로 쥔 잠금을 치우지 않는다)
-L2="$WORK/lkrace"; over=0
-for i in $(seq 1 15); do
-  mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"; : >"$WORK/lkrace.in"
-  for j in 1 2 3 4 5 6 7 8; do bash -c '. "$1"; herdr_lock "$2" try 2>/dev/null && { echo $$ >>"$3"; sleep 0.5; }' _ "$ROOT/core/bin/herdr-lock.sh" "$L2" "$WORK/lkrace.in" & done; wait
-  [ "$(wc -l <"$WORK/lkrace.in")" -le 1 ] || over=$((over + 1)); rm -rf "$L2.lockd" "$L2.lockd.reap"
-done
-check "잠금: 여럿이 동시에 버려진 잠금을 걷어도 둘이 함께 쥐지 않음(15회)" "[ $over -eq 0 ]"
-mkdir -p "$L2.lockd.reap"; touch -t 202001010000 "$L2.lockd.reap"; mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"
-check "잠금: 걷기 잠금이 버려져 있어도(1분 넘음) 결국 걷고 쥠" "bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock \"$L2\" try' 2>/dev/null"
-rm -rf "$L2.lockd" "$L2.lockd.reap"
-# 셸 명령(herdr-lock.sh)과 Python 명령(herdr_lib.py)이 같은 잠금을 쥔다. 어느 쪽이 쥐든 다른 쪽은 기다리고, 버려진 잠금은 서로 걷는다
+# 잠금은 herdr_lib.py 하나가 쥔다(명령은 모두 Python이다). 여러 프로세스가 같은 잠금을 쥐고, 버려진 잠금은 서로 걷는다
 pylock() { python3 -c '
 import os, sys, time
 sys.dont_write_bytecode = True
@@ -197,7 +175,11 @@ sys.path.insert(0, sys.argv[1])
 import herdr_lib as h
 op, p = sys.argv[2], sys.argv[3]
 if op == "try":
-    sys.exit(0 if h.lock(p, try_=True) else 1)
+    if not h.lock(p, try_=True):
+        sys.exit(1)
+    print(os.getpid())
+if op == "busy":
+    sys.exit(0 if h.lock_busy(p) else 1)
 if op == "unlock":
     h.unlock(p)
 if op == "hold":
@@ -208,39 +190,49 @@ if op == "hold":
 if op == "race" and h.lock(p, try_=True):
     open(sys.argv[4], "a").write("%d\n" % os.getpid())
     time.sleep(0.5)
+if op == "child":
+    # 셸의 ( … ) & 처럼 자식이 부모 번호로 쥐고 풀며, 부모가 끝나기 전에는 남이 걷지 않는다
+    me = os.getpid()
+    if os.fork() == 0:
+        h.lock(p, pid=me)
+        os._exit(0)
+    os.wait()
+    held = open(p + ".lockd/pid").read().strip() == str(me) and h.lock_busy(p) and not h.lock(p, try_=True)
+    h.unlock(p, pid=me)
+    sys.exit(0 if held and not os.path.exists(p + ".lockd") else 1)
 ' "$ROOT/core/bin" "$@"; }
-L3="$WORK/lkmix"; rm -f "$WORK/lkmix.held"
-pylock hold "$L3" 3 "$WORK/lkmix.held" & pyh=$!
-wait_for . "$WORK/lkmix.held"
-check "잠금: Python이 쥐면 셸은 try 실패·busy로 보고, 셸은 그 잠금을 풀지 못함" "! bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock \"$L3\" try' 2>/dev/null && bash -c '. \"$ROOT/core/bin/herdr-lock.sh\"; herdr_lock_busy \"$L3\" && herdr_unlock \"$L3\"' && [ \"\$(cat '$L3.lockd/pid')\" = \"\$(cat '$WORK/lkmix.held')\" ]"
-check "잠금: Python이 쥔 잠금은 다른 Python 프로세스도 try 실패, 풀지 못함" "! pylock try '$L3' 2>/dev/null && pylock unlock '$L3' && [ \"\$(cat '$L3.lockd/pid')\" = \"\$(cat '$WORK/lkmix.held')\" ]"
+L="$WORK/lk"; rm -f "$WORK/lk.held"
+pylock hold "$L" 3 "$WORK/lk.held" & pyh=$!
+wait_for . "$WORK/lk.held"
+check "잠금: 쥐면 다른 프로세스는 try 실패" "! pylock try '$L' >/dev/null 2>&1"
+check "잠금: 쥔 프로세스가 살아 있으면 busy" "pylock busy '$L'"
+check "잠금: 남의 잠금은 풀지 않음" "pylock unlock '$L' && [ -d '$L.lockd' ] && [ \"\$(cat '$L.lockd/pid')\" = \"\$(cat '$WORK/lk.held')\" ]"
 wait "$pyh"
-check "잠금: Python은 자기 잠금을 풂" "[ ! -e '$L3.lockd' ]"
-herdr_lock "$L3"
-check "잠금: 셸이 쥐면 Python은 try 실패, 풀지 못함" "! pylock try '$L3' 2>/dev/null && pylock unlock '$L3' && [ \"\$(cat '$L3.lockd/pid')\" = $$ ]"
-herdr_unlock "$L3"
-mkdir "$L3.lockd"; echo 999999 >"$L3.lockd/pid"
-check "잠금: 죽은 셸 프로세스의 잠금을 Python이 걷고 쥠" "pylock try '$L3' 2>'$WORK/lkmix.err' && grep -q '버려진 잠금을 걷는다' '$WORK/lkmix.err' && [ \"\$(cat '$L3.lockd/pid')\" != 999999 ]"
-check "잠금: 끝난 Python 프로세스의 잠금을 셸이 걷고 쥠" "herdr_lock '$L3' try 2>/dev/null && [ \"\$(cat '$L3.lockd/pid')\" = $$ ]"
-herdr_unlock "$L3"
-mkdir "$L3.lockd"
-check "잠금: 번호를 아직 적지 않은 잠금(1분 안)은 Python도 걷지 않음" "! pylock try '$L3' 2>/dev/null && [ -d '$L3.lockd' ]"
-rm -rf "$L3.lockd"
-over=0
+check "잠금: 자기 잠금은 풂" "[ ! -e '$L.lockd' ]"
+mkdir "$L.lockd"; echo 999999 >"$L.lockd/pid"
+check "잠금: 죽은 프로세스의 잠금은 걷고 쥠" "lp=\$(pylock try '$L' 2>'$WORK/lk.err') && grep -q '버려진 잠금을 걷는다' '$WORK/lk.err' && [ \"\$(cat '$L.lockd/pid')\" = \"\$lp\" ]"
+check "잠금: 끝난 프로세스의 잠금을 다른 프로세스가 걷고 쥠" "lp2=\$(pylock try '$L' 2>/dev/null) && [ \"\$(cat '$L.lockd/pid')\" = \"\$lp2\" ] && [ \"\$lp2\" != \"\$lp\" ]"
+rm -rf "$L.lockd"
+check "잠금: 자식이 부모 번호로 쥔 잠금은 부모가 살아 있는 동안 남이 걷지 않고, 부모가 품" "pylock child '$L'"
+mkdir "$L.lockd"
+check "잠금: 번호를 아직 적지 않은 잠금(1분 안)은 걷지 않음" "! pylock try '$L' >/dev/null 2>&1 && [ -d '$L.lockd' ] && [ ! -e '$L.lockd/pid' ]"
+rm -rf "$L.lockd"
+check "flock에 기대는 잠금 없음" "! grep -n 'flock [-0-9]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/*"
+check "셸 공용 파일(잠금·병합 방식·사용 한도)이 없고 부르는 곳도 없음" "for n in lock merge-mode usage; do [ ! -e \"$ROOT/core/bin/herdr-\$n.sh\" ] || exit 1; done && ! grep -rlE 'herdr-(lock|merge-mode|usage)[.]sh' '$ROOT/core' '$ROOT/bin'"
+# 여럿이 같은 버려진 잠금을 동시에 걷어도 하나만 쥔다(걷는 사이 다른 쪽이 새로 쥔 잠금을 치우지 않는다)
+L2="$WORK/lkrace"; over=0
 for i in $(seq 1 15); do
   mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"; : >"$WORK/lkrace.in"
-  for j in 1 2 3 4; do
-    bash -c '. "$1"; herdr_lock "$2" try 2>/dev/null && { echo $$ >>"$3"; sleep 0.5; }' _ "$ROOT/core/bin/herdr-lock.sh" "$L2" "$WORK/lkrace.in" &
-    pylock race "$L2" "$WORK/lkrace.in" 2>/dev/null &
-  done; wait
+  for j in 1 2 3 4 5 6 7 8; do pylock race "$L2" "$WORK/lkrace.in" 2>/dev/null & done; wait
   [ "$(wc -l <"$WORK/lkrace.in")" -le 1 ] || over=$((over + 1)); rm -rf "$L2.lockd" "$L2.lockd.reap"
 done
-check "잠금: 셸·Python이 섞여 동시에 버려진 잠금을 걷어도 둘이 함께 쥐지 않음(15회)" "[ $over -eq 0 ]"
+check "잠금: 여럿이 동시에 버려진 잠금을 걷어도 둘이 함께 쥐지 않음(15회)" "[ $over -eq 0 ]"
 mkdir -p "$L2.lockd.reap"; touch -t 202001010000 "$L2.lockd.reap"; mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"
-check "잠금: 걷기 잠금이 버려져 있어도(1분 넘음) Python도 결국 걷고 쥠" "pylock try '$L2' 2>/dev/null"
+check "잠금: 걷기 잠금이 버려져 있어도(1분 넘음) 결국 걷고 쥠" "pylock try '$L2' >/dev/null 2>&1"
 rm -rf "$L2.lockd" "$L2.lockd.reap"
 check "core/bin에 바이트코드 캐시가 생기지 않음" "[ ! -e '$ROOT/core/bin/__pycache__' ]"
-check "herdr-verify는 잠금을 herdr-lock.sh로 쥔다(걷기 코드를 따로 두지 않음)" "grep -q 'herdr-lock.sh' '$ROOT/core/bin/herdr-verify' && ! grep -q '[.]stale[.]' '$ROOT/core/bin/herdr-verify'"
+check "herdr-verify는 잠금을 herdr_lib로 쥔다(걷기 코드를 따로 두지 않음)" "grep -q 'h[.]lock(wt)' '$ROOT/core/bin/herdr-verify' && ! grep -q '[.]stale[.]' '$ROOT/core/bin/herdr-verify'"
+check "herdr-report의 검사 폴더 잠금도 herdr_lib로 쥐고, 뒤 검사 자식은 부모 번호로 쥐고 품" "grep -q 'h[.]lock(wt, pid=me)' '$ROOT/core/bin/herdr-report' && grep -q 'h[.]unlock(wt, pid=me)' '$ROOT/core/bin/herdr-report'"
 
 echo "== 변수 이름 뒤에 한글이 붙지 않음(bash 3.2·UTF-8에서 변수 이름으로 읽힌다)"
 check "\$이름한글 꼴 없음" "! LC_ALL=en_US.UTF-8 grep -nE '\\\$[A-Za-z_][A-Za-z0-9_]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness'"
@@ -997,7 +989,7 @@ fcommit_wt() { git add -A && git -c user.email=t@t -c user.name=t commit -q -m "
 echo s0 >s0.txt; fcommit_wt s0; "$R" --bg "[완료] S-00 x" >/dev/null 2>&1; wait_for "S-00 x · 검사 PASS" "$WORK/hc.log"
 echo s1 >s1.txt; fcommit_wt s1; s1="$(git rev-parse HEAD)"
 # 검사용 worktree를 다시 쓸 때도 보고한 SHA를 검사하는지 보려고, 뒤 검사가 시작하기 전에 위 커밋을 쌓는다
-(. "$ROOT/core/bin/herdr-lock.sh"; herdr_lock "$XDG_CACHE_HOME/herdr/check/demo/worker-9"; sleep 1.5; herdr_unlock "$XDG_CACHE_HOME/herdr/check/demo/worker-9") & sleep 0.2
+rm -f "$WORK/bglk.held"; pylock hold "$XDG_CACHE_HOME/herdr/check/demo/worker-9" 1.5 "$WORK/bglk.held" & wait_for . "$WORK/bglk.held"
 : >"$WORK/hc.log"; out="$("$R" --bg "[완료] S-01 x" 2>&1)"
 check "--bg는 곧바로 [진행]과 예상 시간을 보냄" "grep -q \"send t9 \\[진행\\] S-01 커밋 ${s1:0:12} 검사 중(뒤에서) 예상 최대 .*대기열\" '$WORK/hc.log' && printf '%s' \"\$out\" | grep -q '뒤에서 돌린다'"
 touch fail.flag; fcommit_wt s2-stacked; s2="$(git rev-parse HEAD)"
@@ -1011,7 +1003,7 @@ check "--bg는 [완료]에만" "! '$R' --bg '[진행] S-03 x' >/dev/null 2>&1"
 git rm -q fail.flag; fcommit_wt s3; "$P/.agents/bin/herdr-check" >/dev/null 2>&1; : >"$WORK/hc.log"
 check "이미 통과한 SHA면 --bg도 바로 [완료]" "'$R' --bg '[완료] S-03 x' >/dev/null 2>&1 && grep -q '\\[완료\\] S-03 x · 검사 PASS' '$WORK/hc.log' && ! grep -q '\\[진행\\] S-03' '$WORK/hc.log'"
 echo s4 >s4.txt; fcommit_wt s4
-(. "$ROOT/core/bin/herdr-lock.sh"; herdr_lock "$XDG_CACHE_HOME/herdr/check/demo/worker-9"; sleep 1.5; herdr_unlock "$XDG_CACHE_HOME/herdr/check/demo/worker-9") & sleep 0.2
+rm -f "$WORK/bglk.held"; pylock hold "$XDG_CACHE_HOME/herdr/check/demo/worker-9" 1.5 "$WORK/bglk.held" & wait_for . "$WORK/bglk.held"
 "$R" --bg "[완료] S-04 x" >/dev/null 2>&1; sleep_until_next_second; echo '{}' | "$P/.agents/hooks/worker-turn.sh" start
 wait_for "S-04 x · 검사 PASS" "$WORK/hc.log"
 check "뒤 검사의 자동 보고는 그사이 시작한 턴의 보고로 세지 않음" "echo '{}' | '$P/.agents/hooks/worker-turn.sh' stop | jq -e '.decision == \"block\"' >/dev/null"
@@ -1411,30 +1403,68 @@ out="$("$R" "[완료] V-47 상태" 2>&1)"
 check "[H-07] 실패 뒤 같은 SHA를 다시 검사하는 중이면 '검사 끝나지 않음 · … 검사 기다림'" "printf '%s' \"\$out\" | grep -q '검사 끝나지 않음 · 독립 검증 끝(PASS), 검사 기다림' && [ \"\$(hcn '[완료] V-47')\" = 0 ]"
 rm -f "$V/check.hold"; wait_for "\\[완료\\] V-47 재시도" "$WORK/hc.log"
 # H-07 3회째 지적: 기다리던 쪽이 'sent 아님'을 읽은 뒤 쥔 쪽이 보내고 끝나면, 끝난 것을 보고 표를 지워 같은 판정을 다시 보냈다.
-# 그 순서를 고정한다: 첫 sent 읽기만 실패로 돌려주는 grep, 이미 끝난 쥔 쪽 pid와 sent가 적힌 표
+# 그 순서를 고정한다: 첫 표 읽기만 sent가 없는 것으로 돌려주는 open, 이미 끝난 쥔 쪽 pid와 sent가 적힌 표.
+# 함수는 설치된 herdr-report에서 그대로 꺼내 돌린다(그 밖의 이름은 시험용)
 TA="$WORK/tell-once"; mkdir -p "$TA"; true & deadpid=$!; wait $deadpid
-( dir="$TA" HERDR_ROLE=worker-13 task=V-48 bg_sha=abc HC_TERMINAL_ID=t13
-  eval "$(sed -n '/^tell_author_once() {/,/^}/p' "$P/.agents/bin/herdr-report")"
-  f="$dir/.$HERDR_ROLE.sent-$(printf '%s %s %s' "$task" "$bg_sha" "ISSUES x r" | shasum | cut -c1-12).out"; printf '%s\nsent\n' "$deadpid" >"$f"
-  n=0; grep() { if [ "$1" = -qx ] && [ $n = 0 ]; then n=1; return 1; fi; command grep "$@"; }
-  : >"$WORK/hc.log"; tell_author_once "ISSUES x r" "[판정] V-48 ISSUES x r" )
-check "[H-07] 쥔 쪽이 보내고 끝난 뒤에는 같은 판정을 다시 보내지 않음" "[ \"\$(hcn '[판정] V-48')\" = 0 ]"
+f="$TA/.worker-13.sent-$(printf '%s %s %s' V-48 abc "ISSUES x r" | shasum | cut -c1-12).out"; printf '%s\nsent\n' "$deadpid" >"$f"
+: >"$WORK/hc.log"
+python3 - "$P/.agents/bin/herdr-report" "$TA" <<'TAO'
+import ast, builtins, hashlib, io, os, subprocess, sys, time
+sys.dont_write_bytecode = True
+src = open(sys.argv[1], encoding="utf-8").read()
+fn = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "tell_author_once")
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import herdr_lib as h
+first = []
+def fake_open(path, mode="r", *a, **k):
+    if ".sent-" in str(path) and "r" in mode and not first:
+        first.append(1)
+        return io.BytesIO(b"")
+    return builtins.open(path, mode, *a, **k)
+ns = dict(HC="t13", ROLE="worker-13", task="V-48", bg_sha="abc", dir_=sys.argv[2], h=h, hashlib=hashlib, os=os, time=time, open=fake_open,
+          hc_send=lambda t, m: subprocess.run(["hc", "send", t, m], stdout=subprocess.DEVNULL).returncode == 0,
+          append_text=lambda p, t: builtins.open(p, "a").write(t))
+exec(compile(ast.Module(body=[fn], type_ignores=[]), sys.argv[1], "exec"), ns)
+sys.exit(0 if ns["tell_author_once"]("ISSUES x r", "[판정] V-48 ISSUES x r") and first else 1)
+TAO
+tarc=$?
+check "[H-07] 쥔 쪽이 보내고 끝난 뒤에는 같은 판정을 다시 보내지 않음" "[ $tarc = 0 ] && [ \"\$(hcn '[판정] V-48')\" = 0 ]"
 # 같은 순서를 실제 두 게이트 경로로: 검사 FAIL 뒤 같은 SHA를 다시 보내 두 뒤 실행이 같은 ISSUES를 기다린다. 기다리던 쪽의 첫 sent 읽기는
 # 쥔 쪽이 [판정]을 보내고(sent) 끝날 때까지 붙잡혔다가 '없음'으로 돌아온다(읽은 뒤 끝나기까지 밀린 순서). 받는 쪽은 시험용 hc, 검증은 시험용 codex
-SG="$WORK/sentgrep"; mkdir -p "$SG/bin"; rg0="$(command -v grep)"
-cat >"$SG/bin/grep" <<SGR
-#!/usr/bin/env bash
-if [ "\$1" = -qx ] && [ "\$2" = sent ] && [ -n "\${3:-}" ] && mkdir "$SG/first" 2>/dev/null; then
-  for _ in \$(seq 1 150); do "$rg0" -qx sent "\$3" 2>/dev/null && ! kill -0 "\$(head -n 1 "\$3")" 2>/dev/null && break; sleep 0.2; done
-  touch "$SG/held"; exit 1
-fi
-exec "$rg0" "\$@"
+# 붙잡기는 PYTHONPATH의 sitecustomize가 한다: 판정 표(.sent-*.out)를 처음 읽는 프로세스 하나만 붙잡고 sent가 없는 것으로 돌려준다
+SG="$WORK/sentgrep"; mkdir -p "$SG/py"
+cat >"$SG/py/sitecustomize.py" <<SGR
+import builtins, io, os, re, time
+_open = builtins.open
+def _alive(p):
+    try:
+        os.kill(int(p), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+def _hold(path, mode="r", *a, **k):
+    if re.search(r"[.]sent-[0-9a-f]{12}[.]out\$", str(path)) and "r" in mode and "+" not in mode:
+        try:
+            os.mkdir("$SG/first")
+        except OSError:
+            return _open(path, mode, *a, **k)
+        for _ in range(150):
+            try:
+                t = _open(path, "rb").read().split(b"\\n")
+            except OSError:
+                t = []
+            if b"sent" in t and not _alive(t[0]):
+                break
+            time.sleep(0.2)
+        _open("$SG/held", "w").close()
+        return io.BytesIO(b"")
+    return _open(path, mode, *a, **k)
+builtins.open = _hold
 SGR
-chmod +x "$SG/bin/grep"
 git -C "$VG" worktree add -q "$V/v48b" -b v48b main; assign V-48b "$V/v48b"; cd "$V/v48b"
 echo p >p.txt; vcommit p; s48="$(git rev-parse --short=12 HEAD)"; gate ISSUES; touch "$V/checkfail"; n0="$(agents)"; : >"$WORK/hc.log"
-PATH="$SG/bin:$PATH" "$R" --bg "[완료] V-48b x" >/dev/null 2>&1; wait_for "V-48b 커밋 $s48 검사 FAIL, 작성 세션" "$WORK/hc.log"
-rm -f "$V/checkfail"; PATH="$SG/bin:$PATH" "$R" --bg "[완료] V-48b 재시도" >/dev/null 2>&1; wait_n "[진행] V-48b 커밋 $s48 검사·독립 검증 중(뒤에서)" 2
+PYTHONPATH="$SG/py" "$R" --bg "[완료] V-48b x" >/dev/null 2>&1; wait_for "V-48b 커밋 $s48 검사 FAIL, 작성 세션" "$WORK/hc.log"
+rm -f "$V/checkfail"; PYTHONPATH="$SG/py" "$R" --bg "[완료] V-48b 재시도" >/dev/null 2>&1; wait_n "[진행] V-48b 커밋 $s48 검사·독립 검증 중(뒤에서)" 2
 for _ in $(seq 1 50); do grep -q "PASS $s48" "$D/.worker-13.check" 2>/dev/null && break; sleep 0.2; done
 hold_hc "[판정] V-48b ISSUES" 1 0; touch "$V/gate.open"
 for _ in $(seq 1 200); do [ -e "$SG/held" ] && break; sleep 0.2; done; sleep 3
@@ -1996,22 +2026,31 @@ f = open(sys.argv[1] + "/.lock", "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.a
 d = json.load(open(sys.argv[2])); d["status"] = "superseded"; json.dump(d, open(sys.argv[2], "w"))' "$D/agent-verify" "$q9" "$V/held" &
 wait_for . "$V/held"; o9="$(pre_json "herdr-verify $i9" herdr-verifier toolu_s9)"; wait
 check "[잠금] 잠금을 쥔 쪽이 바꾼 상태(superseded)를 보고 시작을 거부(잠금 전에 본 pending으로 시작하지 않음)" "printf '%s' '$o9' | grep -q '끝난 검증 요청' && [ \"\$(jq -r .status '$q9')\" = superseded ]"
-# 겹치는 순서: jq 대역이 요청 파일의 지정한 값을 읽은 직후(그 값을 돌려주기 전) 한 번 다른 호출을 끼워 넣는다
-realjq="$(command -v jq)"; mkdir -p "$V/racejq"
-cat >"$V/racejq/jq" <<RJ
-#!/usr/bin/env bash
-out="\$("$realjq" "\$@")"; rc=\$?
-if [ ! -e "\$RACE_MARK" ] && [ "\${2:-}" = "\$RACE_ON" ] && case "\${3:-}" in *agent-verify/*.json) true ;; *) false ;; esac && { [ -z "\${RACE_WHEN:-}" ] || [ "\$out" = "\$RACE_WHEN" ]; }; then
-  touch "\$RACE_MARK"; bash "\$RACE_DO" "\$3"
-fi
-printf '%s\n' "\$out"; exit \$rc
+# 겹치는 순서: 요청 파일의 지정한 값(.model 등)을 읽은 직후(그 값을 돌려주기 전) 한 번 다른 호출을 끼워 넣는다.
+# herdr-verify는 jq_r(파일, 칸)으로 요청 값을 읽는다. PYTHONPATH의 sitecustomize가 그 읽기를 가로채고, 읽은 내용을 그대로 돌려준다
+mkdir -p "$V/racejq"
+cat >"$V/racejq/sitecustomize.py" <<'RJ'
+import builtins, io, os, re, subprocess, sys
+_open = builtins.open
+def _race(path, mode="r", *a, **k):
+    on, mark = os.environ.get("RACE_ON", ""), os.environ.get("RACE_MARK", "")
+    if on and mark and "b" in mode and "r" in mode and re.search(r"agent-verify/[^/]*\.json$", str(path)) and not os.path.exists(mark):
+        f = sys._getframe(1)
+        while f is not None and not (f.f_code.co_name == "jq_r" and f.f_locals.get("key") == on.lstrip(".")):
+            f = f.f_back
+        if f is not None:
+            data = _open(path, mode, *a, **k).read()
+            _open(mark, "w").close()
+            subprocess.run(["bash", os.environ["RACE_DO"], str(path)])
+            return io.BytesIO(data)
+    return _open(path, mode, *a, **k)
+builtins.open = _race
 RJ
-chmod +x "$V/racejq/jq"
 # S-G 앞에서 다시 부르는 사이 판정이 기록되면, 끝난 Agent를 부르라고 하지 않고 그 판정을 알린다
 echo s11 >s11.txt; vcommit s11; i11="$("$VF" --criteria "$V/crit.txt" S-11 2>&1 | req_id)"; pre_json "herdr-verify $i11" herdr-verifier toolu_s11 >/dev/null
 FAKE_AGENT_SAVE="$V/stop11.json" fake_agent "$i11" toolu_s11 $'지적\n판정: ISSUES'
 printf 'python3 "%s" stop <"%s"\n' "$AH" "$V/stop11.json" >"$V/race-stop.sh"; rm -f "$V/r11.mark"
-out="$(PATH="$V/racejq:$PATH" RACE_ON=.model RACE_DO="$V/race-stop.sh" RACE_MARK="$V/r11.mark" "$VF" --criteria "$V/crit.txt" S-11 2>&1)"; rc=$?
+out="$(PYTHONPATH="$V/racejq" RACE_ON=.model RACE_DO="$V/race-stop.sh" RACE_MARK="$V/r11.mark" "$VF" --criteria "$V/crit.txt" S-11 2>&1)"; rc=$?
 check "[S-G] 다시 부르는 사이 끝났으면 부르라고 하지 않고 그 판정(ISSUES)을 알림" "[ -e '$V/r11.mark' ] && [ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q '\[판정\] S-11 ISSUES' && ! printf '%s' \"\$out\" | grep -q 'subagent_type' && [ \"\$(rows S-11)\" = 'ISSUES ' ]"
 # ⑤ 겹침: 작업 잠금을 기다리는 사이 [배정] 원문이 바뀌면, 잠금을 쥔 뒤 읽은 새 원문으로 요청을 만든다(옛 원문을 넘기지 않는다)
 echo s18 >s18.txt; vcommit s18; printf '[배정] S-18 x\n수용 기준: OLD-18\n' >"$V/crit18.txt"
@@ -2239,7 +2278,7 @@ check "모델을 비운 설치는 sync가 한도 대체 알림을 내지 않음"
 set_env 's/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=fable/' "$P9/.agents/harness.env"
 check "옛 설치처럼 모델을 적어 두면 sync가 한도 대체를 쓰지 않는다고 알림" "out=\$('$ROOT/bin/harness' sync '$P9' 2>&1) && printf '%s' \"\$out\" | grep -q 'HERDR_ORCHESTRATOR_MODEL을 적어 두어'"
 cx_used 30 "$later"
-check "herdr-verify도 같은 한도 읽기를 씀" "grep -q 'herdr-usage.sh' '$P/.agents/bin/herdr-verify' && ! grep -q '^codex_used_pct()' '$P/.agents/bin/herdr-verify'"
+check "herdr-verify도 같은 한도 읽기를 씀" "grep -q 'h[.]codex_used_pct()' '$P/.agents/bin/herdr-verify' && ! grep -q '^def codex_used_pct' '$P/.agents/bin/herdr-verify'"
 echo "== Claude Orchestrator 기본 Fable/medium, 한도가 차면 Opus/high"
 CU="$HOME/.claude/herdr/claude-usage.json"; mkdir -p "$(dirname "$CU")"
 cl_used() { printf '{"saved_at":%s,"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":10,"resets_at":%s}}}\n' "$(date +%s)" "$1" "$2" "$later" >"$CU"; }

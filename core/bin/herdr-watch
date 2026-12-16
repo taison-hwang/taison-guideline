@@ -399,8 +399,12 @@ def check_orchestrator():
     if chosen_tool == prev_tool and prev_effort and not E["HERDR_ORCHESTRATOR_EFFORT"]:
         args.append(prev_effort)
     # 시도는 성공·실패 모두 시간당 상한에 센다. 실패하면 처리 끝으로 표시하지 않아 다음 간격에 다시 시도한다
-    with open(STATE + "/restarts", "a") as f:
-        f.write("%d\n" % now())
+    try:
+        with open(STATE + "/restarts", "a") as f:
+            f.write("%d\n" % now())
+    except OSError as e:
+        h.flush()
+        sys.stderr.write("%s: %s: %s\n" % (sys.argv[0], STATE + "/restarts", e.strerror))
     h.flush()
     try:
         p = subprocess.run([BIN + "/herdr-session"] + args, cwd=ROOT, env=dict(os.environ, HERDR_WATCH="0", PWD=ROOT),

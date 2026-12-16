@@ -152,12 +152,12 @@ def side(args):
 
 
 def count_terminals(*labels, quiet=False):
-    """hc ls --json --label project=… | jq '.terminals | length' 의 ($() 값, pipefail 성공 여부).
+    """hc ls --json --label project=… | jq '.terminals | length' 의 ($() 값, pipefail 끝 코드).
     quiet면 hc·jq의 stderr를 버린다(2>/dev/null)"""
     h.flush()
     err = io.StringIO() if quiet else sys.stderr
     if not quiet and hc_missing():
-        return "", False
+        return "", 127
     rc, text = h.run(["hc", "ls", "--json", "--label", "project=" + PROJECT] + list(labels),
                      stderr=subprocess.DEVNULL if quiet else None)
 
@@ -171,14 +171,14 @@ def count_terminals(*labels, quiet=False):
         return [str(len(t) if t is not None else 0)]
     outs, jrc = jq_each(text, length, err)
     err.flush()
-    return "\n".join(outs), rc == 0 and jrc == 0
+    return "\n".join(outs), jrc or rc
 
 
 def commander_missing():
     """[[ "$(hc ls … role=commander 2>/dev/null | jq '.terminals | length' 2>/dev/null || echo 0)" -eq 0 ]]
     식이 틀리면 bash처럼 오류를 내고 거짓으로 본다"""
-    v, ok = count_terminals("--label", "role=commander", quiet=True)
-    if not ok:
+    v, rc = count_terminals("--label", "role=commander", quiet=True)
+    if rc:
         v = (v + "\n" if v else "") + "0"
     try:
         return bash_arith(v) == 0
@@ -450,14 +450,17 @@ def main(argv):
 
     if kind == "worker":
         # 워커 = 전체 - Commander - Orchestrator. 예전 실행기로 띄운 검증 세션(kind=verifier)이 남아 있으면 세지 않는다.
-        counts = [count_terminals(*x)[0] for x in ((), ("--label", "role=commander"), ("--label", "role=orchestrator"),
-                                                     ("--label", "kind=verifier"))]
+        counts = [count_terminals(*x) for x in ((), ("--label", "role=commander"), ("--label", "role=orchestrator"),
+                                                  ("--label", "kind=verifier"))]
         try:
-            count = bash_arith(" - ".join(counts))
+            count = bash_arith(" - ".join(c[0] for c in counts))
         except ValueError as e:
             # 셸 판은 산술 오류가 나면 이 if 블록만 버리고 다음 명령(hc run)으로 간다.
             sys.stderr.write("%s: %s\n" % (sys.argv[0], e))
             count = None
+        # 셸 판(set -e)은 산술이 되면 마지막 $()의 끝 코드로 끝난다.
+        if count is not None and counts[-1][1]:
+            sys.exit(counts[-1][1])
         if count is not None and count >= int(h.awk_num(E["HERDR_MAX_WORKERS"])):
             die("워커가 이미 %d개다(HERDR_MAX_WORKERS=%s). 쉬는 세션을 정리해 재사용한다." % (count, E["HERDR_MAX_WORKERS"]), 1)
     addr = jq_address(run + ["--"] + cmd)

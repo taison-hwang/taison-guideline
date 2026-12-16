@@ -18,6 +18,10 @@ import shlex
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib  # noqa: E402
+
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", "{", "}", "!"}
 REDIRECTS = {">", ">>", "&>", ">|", "&>>", ">&"}
 WRAPPERS = {"timeout", "env", "nohup", "nice", "time", "command", "exec", "sudo", "stdbuf", "ionice"}
@@ -339,15 +343,9 @@ def guard_off():
 
 
 def merge_mode():
-    """병합 방식(herdr-merge-mode.sh와 같은 규칙). 모르는 값이거나 읽지 못하면 None"""
-    here = os.path.dirname(os.path.abspath(__file__))
-    lib, env = os.path.join(here, "..", "bin", "herdr-merge-mode.sh"), os.path.join(here, "..", "harness.env")
-    try:
-        out = subprocess.run(["bash", "-c", '. "$1" && merge_mode "$2"', "_", lib, env],
-                             capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.strip() if out.returncode == 0 else None
+    """병합 방식(herdr_lib.merge_mode). 모르는 값이거나 읽지 못하면 None"""
+    env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.env")
+    return herdr_lib.merge_mode(env, quiet=True, timeout=5)
 
 
 def merge_acts(cmd):
