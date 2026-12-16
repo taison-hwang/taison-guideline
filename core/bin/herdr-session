@@ -2,6 +2,7 @@
 # herdr 세션 실행기: role·project 라벨, 모델·effort, 컨텍스트 설정을 맞춰 Codex·Claude 세션을 띄운다.
 # 값은 .agents/harness.env에서 읽는다. 세션의 모델 표는 이 파일이 원본이다.
 import fnmatch
+import io
 import json
 import os
 import re
@@ -120,13 +121,113 @@ def side(args):
         sys.stderr.write("%s: %s: %s\n" % (SELF, args[0], e.strerror))
 
 
-def count_terminals(*labels):
-    """hc ls --json --label project=… | jq '.terminals | length'. 읽지 못하면 None"""
-    d = h.hc_json("ls", "--json", "--label", "project=" + PROJECT, *labels)
-    if not isinstance(d, dict):
-        return None
-    t = d.get("terminals")
-    return len(t) if isinstance(t, (list, dict, str)) else 0
+def count_terminals(*labels, quiet=False):
+    """hc ls --json --label project=… | jq '.terminals | length' 의 ($() 값, pipefail 성공 여부).
+    jq처럼 틀린 값은 오류를 내고 다음 값으로 간다. quiet면 hc·jq의 stderr를 버린다(2>/dev/null)"""
+    h.flush()
+    rc, text = h.run(["hc", "ls", "--json", "--label", "project=" + PROJECT] + list(labels),
+                     stderr=subprocess.DEVNULL if quiet else None)
+    err = io.StringIO() if quiet else sys.stderr
+    where = "jq: error (at <stdin>:%d): " % text.count("\n")
+    outs, dec, i, failed = [], json.JSONDecoder(), 0, False
+    while True:
+        while i < len(text) and text[i] in " \t\r\n":
+            i += 1
+        if i >= len(text):
+            break
+        try:
+            v, i = dec.raw_decode(text, i)
+        except ValueError:
+            err.write("jq: parse error: hc 출력이 JSON이 아니다\n")
+            failed = True
+            break
+        failed = True
+        if v is not None and not isinstance(v, dict):
+            kind = {list: "array", str: "string", bool: "boolean"}.get(type(v), "number")
+            err.write(where + 'Cannot index %s with string "terminals"\n' % kind)
+            continue
+        t = (v or {}).get("terminals")
+        if isinstance(t, bool):
+            err.write(where + "boolean (%s) has no length\n" % json.dumps(t))
+            continue
+        failed = False
+        if isinstance(t, (int, float)):
+            n = abs(float(t))
+            outs.append(str(int(n)) if n.is_integer() and n < 1e17 else repr(n))
+        else:
+            outs.append(str(len(t) if t is not None else 0))
+    err.flush()
+    return "\n".join(outs), rc == 0 and not failed
+
+
+def commander_missing():
+    """[[ "$(hc ls … role=commander 2>/dev/null | jq '.terminals | length' 2>/dev/null || echo 0)" -eq 0 ]]
+    식이 틀리면 bash처럼 오류를 내고 거짓으로 본다"""
+    v, ok = count_terminals("--label", "role=commander", quiet=True)
+    if not ok:
+        v = (v + "\n" if v else "") + "0"
+    try:
+        return bash_arith(v) == 0
+    except ValueError as e:
+        sys.stderr.write("%s: [[: %s\n" % (sys.argv[0], e))
+        return False
+
+
+def bash_arith(expr):
+    """bash $(( expr ))를 이 식에 나오는 것(10진 정수, 단항·이항 +·-)만큼 계산한다. 틀린 식은 bash 문구로 ValueError"""
+    n, pos, tok, val, last = len(expr), 0, None, 0, 0
+
+    def fail(msg, end=None):
+        # bash는 수를 읽다 틀리면 그 수 끝에서 식을 잠시 끊은 채로 문구를 낸다.
+        shown = expr[:end]
+        raise ValueError("%s: %s (error token is \"%s\")" % (shown.lstrip(" \t"), msg, shown[last:]))
+
+    def readtok():
+        nonlocal pos, tok, val, last
+        while pos < n and expr[pos] in " \t\n":
+            pos += 1
+        if pos >= n:
+            last, tok = n - 1, ""
+            return
+        last, c = pos, expr[pos]
+        if c.isdigit():
+            m = re.match(r"[0-9A-Za-z#@_]+", expr[pos:]).group(0)
+            if not m.isdigit():
+                fail("value too great for base", pos + len(m))
+            pos, tok, val = pos + len(m), "NUM", int(m)
+        elif c in "+-":
+            pos, tok = pos + 1, c
+        else:
+            fail("syntax error: invalid arithmetic operator")
+
+    def wrap(x):
+        return (x + 2 ** 63) % 2 ** 64 - 2 ** 63
+
+    def operand():
+        if tok == "-":
+            readtok()
+            return wrap(-operand())
+        if tok == "+":
+            readtok()
+            return operand()
+        if tok == "NUM":
+            v = val
+            readtok()
+            return wrap(v)
+        fail("syntax error: operand expected")
+
+    readtok()
+    if tok == "":
+        return 0
+    v = operand()
+    while tok in ("+", "-"):
+        op = tok
+        readtok()
+        w = operand()
+        v = wrap(v - w if op == "-" else v + w)
+    if tok != "":
+        fail("syntax error in expression")
+    return v
 
 
 def main(argv):
@@ -283,7 +384,7 @@ def main(argv):
     if not dry and kind == "orchestrator":
         sys.stderr.write("Orchestrator 시작 요청: %s/%s, effort=%s (실제 세션 화면 미확인)\n" % (tool, model, effort))
 
-    if kind == "orchestrator" and not no_commander and not dry and has_hc and not count_terminals("--label", "role=commander"):
+    if kind == "orchestrator" and not no_commander and not dry and has_hc and commander_missing():
         die("거부: %s에 Commander(role=commander 라벨)가 없다. 이대로 띄우면 Orchestrator의 보고와 결정 요청이 사용자에게 닿지 않는다.\n"
             "herdr 화면에서 패널을 열고 .agents/bin/herdr-session --here commander 로 Commander를 띄운 뒤, 그 Commander가 Orchestrator를 띄운다.\n"
             "실행기 밖에서 연 세션(그냥 연 claude·codex)은 라벨이 없어 Commander로 찾지 못한다. Commander 없이 띄우려면 --no-commander."
@@ -335,12 +436,15 @@ def main(argv):
 
     if kind == "worker":
         # 워커 = 전체 - Commander - Orchestrator. 예전 실행기로 띄운 검증 세션(kind=verifier)이 남아 있으면 세지 않는다.
-        counts = [count_terminals(), count_terminals("--label", "role=commander"),
-                  count_terminals("--label", "role=orchestrator"), count_terminals("--label", "kind=verifier")]
-        if None in counts:
-            die("%s: 워커 수를 세지 못했다(hc ls --json 실패)" % SELF, 1)
-        count = counts[0] - counts[1] - counts[2] - counts[3]
-        if count >= int(h.awk_num(E["HERDR_MAX_WORKERS"])):
+        counts = [count_terminals(*x)[0] for x in ((), ("--label", "role=commander"), ("--label", "role=orchestrator"),
+                                                     ("--label", "kind=verifier"))]
+        try:
+            count = bash_arith(" - ".join(counts))
+        except ValueError as e:
+            # 셸 판은 산술 오류가 나면 이 if 블록만 버리고 다음 명령(hc run)으로 간다.
+            sys.stderr.write("%s: %s\n" % (sys.argv[0], e))
+            count = None
+        if count is not None and count >= int(h.awk_num(E["HERDR_MAX_WORKERS"])):
             die("워커가 이미 %d개다(HERDR_MAX_WORKERS=%s). 쉬는 세션을 정리해 재사용한다." % (count, E["HERDR_MAX_WORKERS"]), 1)
     addr = jq_address(run + ["--"] + cmd)
     if not addr:
