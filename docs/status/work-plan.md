@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-17T12:24:45+09:00
+갱신: 2026-12-17T12:26:33+09:00
 
 ## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
 
@@ -9,13 +9,14 @@
 - 허용 범위: `core/bin`, `core/hooks`, `bin/harness`, `tests/`, 구현 이름을 가리키는 문서. 파일 이름·호출 경로·인자·출력·끝 코드·기록 형식은 바꾸지 않는다. 기능 추가·동작 개선, 원격 push, 설치 사본 `.agents/` 직접 수정은 하지 않는다.
 - 탈출 조건: 기존 동작을 유지할 수 없어 계약을 바꿔야 하거나, 재배정 2번과 재계획 뒤에도 통과하지 못하면 근거와 함께 보고한다.
 - 기준: 변환 전 smoke 통과 936·실패 0(이 Mac, 9aa6eac). 그 뒤 a45131f까지 `core`·`bin`·`tests`·`templates` 변경이 없다.
-- 결과(2026-12-17): PY-01 3877533, PY-02 b169b24, PY-03 3e3e81b를 로컬 main에 병합했다. 근거는 [상태판](status-board.md)에 있다.
+- 결과(2026-12-17): PY-01 3877533, PY-02 b169b24, PY-03 3e3e81b를 로컬 main에 병합했다. 근거는 [상태판](status-board.md)에 있다. 병합 뒤 출력 파이프가 먼저 닫힐 때의 회귀가 나와 PY-04를 더했다. 완료는 PY-04 병합 뒤에 판단한다.
 
 | 작업 ID | 묶음 | 내용 | 수용 기준 | 의존 | 바꿀 파일·모듈 |
 | --- | --- | --- | --- | --- | --- |
 | PY-01 | py-port | main 위로 rebase, 이식한 hook 7개·공용 모듈 검증, 작은 명령 이식 | 대상이 Python, 전체 smoke 실패 0, 헤드리스 Claude 세션에서 hook 동작 | 없음 | `core/bin/herdr_lib.py`, `core/hooks/*.sh`, `core/bin/herdr-{notify,tell,harness-report,clean}`, `tests/smoke.sh` |
 | PY-02 | py-port | 실행기·검사·설치기·감시자·보기 패널 이식 | 대상이 Python, 전체 smoke 실패 0, 새 설치에서 세션 시작·감시자 확인 | PY-01 | `core/bin/herdr-{check,session,watch,view}`, `bin/harness` |
 | PY-03 | py-port | 보고·독립 검증 이식, 셸 공용 파일 삭제, 문서 정합 | 셸 공용 파일 3개와 그 참조 없음, 전체 smoke 실패 0, 새 설치의 herdr 세션에서 첫 임무 수신·보고 | PY-02 | `core/bin/herdr-{report,verify}`, `core/bin/herdr-{lock,merge-mode,usage}.sh`, `core/hooks/role-guard.py`, README·docs/policy |
+| PY-04 | py-port | 출력 파이프가 먼저 닫힐 때(`… \| head -1`) 셸 판과 같게 끝나기 | PY-01~03에서 옮긴 명령·hook·`bin/harness`가 Traceback을 내지 않고 끝 코드·부작용이 셸 판(a45131f)과 같다, 전체 smoke 실패 0 | PY-03 | `core/bin/herdr_lib.py`, 옮긴 명령·hook, `bin/harness`, `tests/smoke.sh` |
 
 ## 이전 시작 계약
 
