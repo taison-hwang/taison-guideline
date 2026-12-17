@@ -11,6 +11,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
 import herdr_lib as h  # noqa: E402
 
+h.shell_stdio()
+
 
 def git(cwd, *args):
     try:
@@ -42,8 +44,9 @@ def main():
             f.write(text)
     except OSError:
         pass
-    print("요약에 반드시 남긴다: 배정받은 작업 ID와 수용 기준, 사용자·Orchestrator의 결정과 이유, 지금까지 실패한 시도와 원인, 해결되지 않은 오류, 바로 다음 행동.")
-    print("요약에서 뺀다: 도구 출력 원문, 파일 전문, 이미 해결된 오류의 경위. 코드와 git에서 알 수 있는 내용은 경로만 남긴다.")
+    with h.external():
+        print("요약에 반드시 남긴다: 배정받은 작업 ID와 수용 기준, 사용자·Orchestrator의 결정과 이유, 지금까지 실패한 시도와 원인, 해결되지 않은 오류, 바로 다음 행동.")
+        print("요약에서 뺀다: 도구 출력 원문, 파일 전문, 이미 해결된 오류의 경위. 코드와 git에서 알 수 있는 내용은 경로만 남긴다.")
 
 
 if __name__ == "__main__":

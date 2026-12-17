@@ -14,6 +14,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
 import herdr_lib as h  # noqa: E402
 
+h.shell_stdio()
+
 SPACE = " \t\n\r\v\f"
 TELL = re.compile(r"\([a-z][a-z0-9-]* [^ ]* ·.*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\)[" + SPACE + "]*$")
 SENT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} 보냄\)[" + SPACE + "]*$")

@@ -681,7 +681,7 @@ def main(argv):
     if len(argv) == 3 and argv[0] == "sync" and argv[1] in ("--adopt", "--adopt-apply"):
         adopt, argv = argv[1][2:], ["sync", argv[2]]
     if len(argv) != 2 or argv[0] not in ("init", "sync"):
-        h.usage(SELF, 2, 6)
+        h.usage(SELF, 2, 6, errexit=True)
     command, folder = argv
     if command == "init":
         try:

@@ -18,6 +18,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
 import herdr_lib as h  # noqa: E402
 
+h.shell_stdio()
+
 TASK_END = re.compile(r"[,.:;—)(]")  # herdr-report가 [병합] 원문 파일을 찾을 때 같은 규칙으로 자른다
 NOTE = re.compile(r"(<hc[^>]*>)?\s*\[(판정|검사[^\]]*|검증 취소)\]\s+(\S+)")
 ORDER = re.compile(r"(^|\n|>)\s*\[(배정|병합)\]")
@@ -107,7 +109,8 @@ def stop(d, role, project, start_file, reported_file, active):
               '<작업 ID> <PR 또는 브랜치>"), 질문에 답하는 턴이면 "[답변] <내용>"을 보낸다. 끝나지 않았으면 [진행](기다릴 대상과 다시 움직일 '
               '조건), [승인요청](사용자 승인 대기), [차단](실제 진행 불가 원인) 중 상태에 맞게 보낸다. 다른 말머리로 대신하거나 hc send로 '
               '직접 보내지 않는다.')
-    print(h.jq_json({"decision": "block", "reason": reason}, compact=True))
+    with h.external():
+        print(h.jq_json({"decision": "block", "reason": reason}, compact=True))
 
 
 def main():

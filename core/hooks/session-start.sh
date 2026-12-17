@@ -13,6 +13,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
 import herdr_lib as h  # noqa: E402
 
+h.shell_stdio()
+
 
 def head(path, n=None, nbytes=None):
     """head -n·-c. 줄은 \n으로만 나눈다. 읽지 못하면 빈 값"""
@@ -120,7 +122,8 @@ def main():
         snap = os.path.join(dirp, role + ".snapshot.md")
         if os.path.isfile(snap):
             body += "--- compact 직전 스냅샷\n" + head(snap, 40)
-    print(h.jq_json({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": body}}))
+    with h.external():
+        print(h.jq_json({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": body}}))
 
 
 if __name__ == "__main__":

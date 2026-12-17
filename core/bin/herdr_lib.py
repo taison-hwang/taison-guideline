@@ -183,12 +183,13 @@ def pwd():
     return os.getcwd()
 
 
-def usage(path, first, last, code=2):
-    """그 파일의 머리 주석 first..last 줄을 '# '를 떼고 stderr에 쓰고 끝낸다"""
+def usage(path, first, last, code=2, errexit=False):
+    """sed -n 'first,lastp' path | sed 's/^# *//' >&2; exit code. errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141로 끝난다"""
     with open(path, encoding="utf-8") as f:
         lines = f.read().split("\n")[first - 1:last]
-    sys.stderr.write("".join(re.sub(r"^# *", "", x) + "\n" for x in lines))
-    sys.exit(code)
+    with external() as sed:
+        sys.stderr.write("".join(re.sub(r"^# *", "", x) + "\n" for x in lines))
+    sys.exit(141 if errexit and sed.died else code)
 
 
 def load_env(defaults, names=(), keep_env=(), flags=""):
@@ -370,9 +371,85 @@ class _Discard(io.RawIOBase):
         return len(b)
 
 
+class _Fd(io.RawIOBase):
+    """셸의 echo처럼 쓸 때마다 바로 fd에 쓴다(버퍼에 두었다가 끝날 때 쓰면 닫힌 파이프를 셸보다 늦게 만난다)"""
+
+    def __init__(self, fd):
+        super().__init__()
+        self.fd = fd
+
+    def writable(self):
+        return True
+
+    def fileno(self):
+        return self.fd
+
+    def isatty(self):
+        return os.isatty(self.fd)
+
+    def write(self, b):
+        b = memoryview(b).cast("B")
+        i = 0
+        while i < len(b):
+            try:
+                i += os.write(self.fd, b[i:])
+            except BrokenPipeError:
+                if external.current is None:
+                    broken_pipe()
+                else:
+                    external.current.died = True
+                break
+        return len(b)
+
+
+class external:
+    """셸 판에서 외부 명령(sed·jq·cat)이 내던 출력. 읽는 쪽이 닫힌 파이프면 그 명령만 죽고(died) 셸은 이어 간다"""
+    current = None
+
+    def __enter__(self):
+        self.died, self.prev, external.current = False, external.current, self
+        return self
+
+    def __exit__(self, *_):
+        external.current = self.prev
+
+
+_MAIN_PID = os.getpid()
+_pipe_broken = False
+
+
+def broken_pipe():
+    """읽는 쪽이 닫힌 파이프에 쓴 셸(bash 3.2 실측)은 그 자리에서 멈추고, EXIT trap이 있으면 돈 뒤 SIGPIPE로 죽는다(끝 코드 141).
+    ( … ) & 자식은 EXIT trap을 물려받지 않는다. Python은 SIGPIPE를 무시한 채 시작하므로(자식 파이프의 EPIPE는 그대로 둔다)
+    표준 출력·오류에서만 이렇게 끝낸다"""
+    global _pipe_broken
+    if _pipe_broken:
+        return
+    _pipe_broken = True
+    if os.getpid() == _MAIN_PID:
+        import atexit
+        atexit._run_exitfuncs()
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGPIPE)
+    os._exit(141)
+
+
+def shell_stdio():
+    """표준 출력·오류를 셸처럼 바로 쓰고, 읽는 쪽이 닫히면 셸처럼 끝낸다"""
+    for fd, name in ((1, "stdout"), (2, "stderr")):
+        f = getattr(sys, name)
+        if f is not None and not isinstance(f.buffer, _Fd):
+            try:
+                f.flush()
+            except OSError:
+                pass
+            setattr(sys, name, io.TextIOWrapper(_Fd(fd), encoding=f.encoding, errors=f.errors, write_through=True))
+
+
 def raw_stdio():
     """셸 판처럼 읽은 바이트를 그대로 낸다. surrogateescape로 읽은 글이 다른 글자나 인코딩 오류로 바뀌지 않게 한다.
     표준 출력·오류가 닫힌 채 불리면(>&-) 그쪽으로 쓰는 글은 셸의 echo처럼 write error 한 줄을 내고 버린 뒤 이어 간다"""
+    shell_stdio()
     for name in ("stdout", "stderr"):
         if getattr(sys, name) is None:
             setattr(sys, name, io.TextIOWrapper(io.BufferedWriter(_Discard()), encoding="utf-8", line_buffering=True))

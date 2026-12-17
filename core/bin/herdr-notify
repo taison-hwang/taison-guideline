@@ -14,6 +14,8 @@ import sys
 sys.dont_write_bytecode = True
 import herdr_lib as h  # noqa: E402
 
+h.shell_stdio()
+
 
 def sent_by(args, env=None):
     try:

@@ -13,6 +13,8 @@ import time
 sys.dont_write_bytecode = True
 import herdr_lib as h  # noqa: E402
 
+h.shell_stdio()
+
 
 def fail(msg, code):
     sys.stderr.write(msg + "\n")

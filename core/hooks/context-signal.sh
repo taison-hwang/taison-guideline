@@ -13,6 +13,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
 import herdr_lib as h  # noqa: E402
 
+h.shell_stdio()
+
 HOME = os.path.expanduser("~")
 
 
@@ -96,7 +98,8 @@ def main():
         todo = ("지금 작업은 수용 기준까지 계속한다. 맥락이 차면 자동 compact가 처리하므로 이 신호 때문에 서두르거나 "
                 "미완성 작업을 [완료]로 보고하지 않는다. 신호만으로 /clear를 요청하지 않는다.")
     message = "[컨텍스트 소프트 신호 %dk] %s 규칙: managing-session-context 스킬." % (tokens // 1000, todo)
-    print(h.jq_json({"hookSpecificOutput": {"hookEventName": event, "additionalContext": message}}, compact=True))
+    with h.external():
+        print(h.jq_json({"hookSpecificOutput": {"hookEventName": event, "additionalContext": message}}, compact=True))
 
 
 if __name__ == "__main__":

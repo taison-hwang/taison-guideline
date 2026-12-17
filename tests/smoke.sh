@@ -794,6 +794,29 @@ check "Orchestrator 편집은 검사하지 않음" "echo '{\"tool_name\":\"Edit\
 check "다른 도구는 검사하지 않음" "echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' | '$E'"
 check "hook 설정: Claude 편집 matcher" "jq -e '.hooks.PostToolUse[] | select(.matcher == \"Edit|Write|MultiEdit|NotebookEdit\")' '$P/.claude/settings.json' >/dev/null"
 check "hook 설정: Codex apply_patch matcher" "jq -e '.hooks.PostToolUse[] | select(.matcher == \"^apply_patch\$\")' '$P/.codex/hooks.json' >/dev/null"
+echo "== 읽는 쪽이 먼저 닫은 출력 파이프(… | head -1)"
+# 셸 판(bash)은 닫힌 파이프에 쓰는 자리에서 멈추고 EXIT trap을 돈 뒤 SIGPIPE로 끝난다(끝 코드 141)
+CP_PY='import os, subprocess, sys
+r, w = os.pipe(); os.close(r)
+rc = subprocess.run(sys.argv[2:], **{"std" + sys.argv[1]: w}).returncode
+sys.exit(128 - rc if rc < 0 else rc)'
+closed_pipe() { # closed_pipe out|err <명령>...: 읽는 쪽을 닫은 파이프(파일 없이 os.pipe)를 표준 출력(err면 표준 오류)으로 넘기고, 다른 쪽은 $WORK/cp.rest에 둔다
+  if [ "$1" = out ]; then python3 -c "$CP_PY" "$@" 2>"$WORK/cp.rest"; else python3 -c "$CP_PY" "$@" >"$WORK/cp.rest"; fi
+}
+no_tb() { ! grep -qE 'Traceback|Exception ignored' "$WORK/cp.rest"; }
+printf 'a\nb\n' >"$D/watch.log"
+closed_pipe out "$P/.agents/bin/herdr-watch" --status; rc=$?
+check "닫힌 표준 출력: herdr-watch --status는 끝 코드 141, Traceback 없음" "[ $rc -eq 141 ] && no_tb"
+: >"$WORK/hc.log"; closed_pipe out "$R" "[진행] P-01 닫힌 출력"; rc=$?
+check "닫힌 표준 출력: herdr-report는 보내고 기록한 뒤 '보냄' 줄에서 141로 끝남" "[ $rc -eq 141 ] && no_tb && grep -q 'send t9 \\[진행\\] P-01 닫힌 출력' '$WORK/hc.log' && grep -q 'P-01 닫힌 출력' '$D/reports.tsv'"
+closed_pipe err "$R"; rc=$?
+check "닫힌 표준 오류: herdr-report 사용법 오류도 141, 표준 출력에 Traceback 없음" "[ $rc -eq 141 ] && [ ! -s '$WORK/cp.rest' ]"
+git -C "$G" worktree add -q "$WORK/repo-pipe" -b pipe; (cd "$WORK/repo-pipe" && echo p >pipe.txt && commit_wt pipe && closed_pipe err "$C"); rc=$?
+git -C "$G" worktree remove "$WORK/repo-pipe"
+check "닫힌 표준 오류: herdr-check는 141로 끝나도 검사 잠금을 남기지 않음(EXIT trap 자리를 돎)" "[ $rc -eq 141 ] && ! ls -d '$D'/.worker-1.check*.lockd >/dev/null 2>&1"
+closed_pipe err env SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" <<<'{"tool_name":"Bash","tool_input":{"command":"echo ===="}}'; rc=$?
+check "닫힌 표준 오류: 막는 hook도 141, Traceback 없음" "[ $rc -eq 141 ] && [ ! -s '$WORK/cp.rest' ]"
+check "자식에게 쓰던 파이프가 닫혀도 명령은 죽지 않음" "[ \"\$(python3 -c 'import subprocess, sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h; h.shell_stdio(); subprocess.run([\"true\"], input=b\"x\" * 4000000); print(\"alive\")' '$P/.agents/bin')\" = alive ]"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/' "$P/.agents/harness.env"; rm -f "$P/bad.txt" "$P/ok.txt"
 echo BAD >"$G/bad.txt"; echo ok >"$G/ok.txt" # 뒤의 메인 체크아웃 [완료] 시험은 $G에 커밋 안 된 파일이 있어야 보낸다(없으면 커밋 없는 [완료]로 거부)
 rm -f "$D/.worker-1.check" "$D/.worker-1.check.log"
