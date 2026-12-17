@@ -1,12 +1,12 @@
 # 상태판
 
-갱신: 2026-12-15T15:23:32+09:00
+갱신: 2026-12-17T12:24:45+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | PY-01 | py-port | worker-1·t3p | 완료 | 없음 | 로컬 main 3877533. 전체 smoke PASS(864초)·독립 검증 3회째 PASS. 실제 claude -p 확인은 6574369 기준이라 PY-02에서 다시 확인 |
-| PY-02 | py-port | worker-1·t3p | 진행 | PY-01 | |
-| PY-03 | py-port | worker-1 예약 | 대기 | PY-02 | |
+| PY-02 | py-port | worker-1·t3p | 완료 | PY-01 | 로컬 main b169b24. 전체 smoke 952/0(635초)·독립 검증 2회째 PASS |
+| PY-03 | py-port | worker-1·t3p | 완료 | PY-02 | 로컬 main 3e3e81b. 전체 smoke 948/0(624초)·독립 검증 PASS. [실제 Claude 세션 확인](../progress/2026-12-17T12-24-45+0900--py-port.md) |
 | TGH-VERIFY-PREP-01 | 복구 | worker-2·t1ky | 완료 | 없음 | f70169d에 포함, 준비 검사·독립 검증 PASS |
 | TGH-VERIFY-FIX-01 | 복구 | worker-2·t1ky | 완료 | PREP-01 | f70169d 병합, smoke 691/0·독립 검증 PASS |
 | TGH-VERIFY-MERGE-PREP-01 | 복구 | worker-2·t1ky | 완료 | FIX-01 | f70169d 통합·병합, 원문 및 링크 보존 |
@@ -25,11 +25,10 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| PY-02 | 세션 worker-1(t3p) 구현·검사·검증 | 15:23 | `[완료]` PY-02 | 21:30 (예측 4h: PY-01이 3h 걸렸고 옮길 줄이 더 많다) | worker-1 화면과 `herdr-queue` 순번 확인 |
-| 다음 전체 smoke | 사용자 결정: `HERDR_HEAVY_SLOTS` 1→3 | 14:13 | 사용자 답 | 결정 없이 이식·독립 검증·smoke 대기를 계속한다 | 답이 오면 경량으로 설정 변경 배정 |
 
 ## 미확정 사항
 
+- PY-01~03: Linux 실행과, 새 설치에서 실제 Orchestrator가 보고를 처리하는 단계는 미확인이다. 원격 push는 사용자 승인 뒤에 한다.
 - RA-FIX-E: `HERDR_HEAVY_MEM_MAX` 기본값 50%를 낮출지는 사용자 결정이 필요하다(root-auth 사고는 상한에 닿기 전에 기계 전체 메모리가 바닥났다).
 - RA-FIX-F: 무관한 Orchestrator 줄이 작업 ID를 언급해도 전달로 센다. `알림: <ID>` 꼴만 셀지는 사용자 결정이 필요하다. 보고 장부의 본문이 300자에서 잘려 그 뒤의 작업 ID는 못 본다(root-auth Orchestrator 줄 39개 중 38개가 잘려 있다).
 - fix/root-auth 전체는 macOS bash 3.2에서만 돌렸다. Linux bash 5에서는 미확인이다.
