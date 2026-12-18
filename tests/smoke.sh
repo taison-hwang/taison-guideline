@@ -823,11 +823,13 @@ DENY='{"tool_name":"Bash","tool_input":{"command":"echo ===="}}'; EDIT_BAD="{\"t
 closed_pipe err env SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" <<<"$DENY"; rc=$?
 CP_IGN=1 closed_pipe err env SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" <<<"$DENY"; rc_ign=$?
 printf '%s' "$DENY" | SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" 2>&-; rc_closed=$?
+printf '%s' "$DENY" | SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" 2</dev/null; rc_ro=$?
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" 2>&-; rc_allow=$?
-check "표준 오류가 닫힌 파이프·닫힌 번호(2>&-)여도 bash-guard는 끝 코드 2로 막고 허용은 0" "[ '$rc $rc_ign $rc_closed $rc_allow' = '2 2 2 0' ] && [ ! -s '$WORK/cp.rest' ]"
+check "표준 오류가 닫힌 파이프·닫힌 번호(2>&-)·읽기 전용(2</dev/null)이어도 bash-guard는 끝 코드 2로 막고 허용은 0" "[ '$rc $rc_ign $rc_closed $rc_ro $rc_allow' = '2 2 2 2 0' ] && [ ! -s '$WORK/cp.rest' ]"
 closed_pipe err "$E" <<<"$EDIT_BAD"; rc=$?
 printf '%s' "$EDIT_BAD" | "$E" 2>&-; rc_closed=$?
-check "표준 오류가 닫혀도 편집 검사 hook은 실패를 끝 코드 2로 돌려줌" "[ '$rc $rc_closed' = '2 2' ]"
+printf '%s' "$EDIT_BAD" | "$E" 2</dev/null; rc_ro=$?
+check "표준 오류를 쓰지 못해도 편집 검사 hook은 실패를 끝 코드 2로 돌려줌" "[ '$rc $rc_closed $rc_ro' = '2 2 2' ]"
 FIRST_PY='import os, subprocess, sys
 r, w = os.pipe()
 p = subprocess.Popen(sys.argv[1:], stderr=w); os.close(w)

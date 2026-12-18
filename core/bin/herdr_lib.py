@@ -360,10 +360,36 @@ def cksum(data):
     return (~c) & 0xFFFFFFFF, len(data)
 
 
+_write_failures = 0
+_reporting = False
+
+
+def _write_failed(reason):
+    """셸의 echo가 쓰지 못했을 때처럼 write error 한 줄을 지금의 sys.stderr에 내고 이어 간다.
+    횟수는 say가 echo의 끝 코드로 쓴다. 외부 명령 자리(external)는 그 명령이 한 번 실패한 것으로 친다"""
+    global _write_failures, _reporting
+    _write_failures += 1
+    x = external.current
+    if x is not None:
+        if x.failed:
+            return
+        x.failed = True
+    e = sys.stderr
+    # 표준 오류 자체에 쓰지 못한 경우(닫힌 번호, 쓰는 중 다시 실패)는 알릴 곳이 없다
+    if _reporting or e is None or isinstance(getattr(getattr(e, "buffer", None), "raw", None), _Discard):
+        return
+    _reporting = True
+    try:
+        e.write("%s: write error: %s\n" % (sys.argv[0], reason))
+        e.flush()
+    except (OSError, ValueError):
+        pass
+    finally:
+        _reporting = False
+
+
 class _Discard(io.RawIOBase):
-    """닫힌 채 받은 표준 출력·오류(>&-). 셸의 echo처럼 쓸 때마다 write error 한 줄을 지금의 sys.stderr에 내고 버린다.
-    failed는 say가 echo의 끝 코드로 쓴다. 외부 명령 자리(external)는 그 명령이 한 번 실패한 것으로 친다"""
-    failed = 0
+    """닫힌 채 받은 표준 출력·오류(>&-). 쓸 때마다 셸의 echo처럼 실패한다"""
 
     def writable(self):
         return True
@@ -373,19 +399,7 @@ class _Discard(io.RawIOBase):
         raise OSError(9, "Bad file descriptor")
 
     def write(self, b):
-        _Discard.failed += 1
-        x = external.current
-        if x is not None:
-            if x.failed:
-                return len(b)
-            x.failed = True
-        e = sys.stderr
-        if e is not None and not isinstance(getattr(getattr(e, "buffer", None), "raw", None), _Discard):
-            try:
-                e.write("%s: write error: Bad file descriptor\n" % sys.argv[0])
-                e.flush()
-            except (OSError, ValueError):
-                pass
+        _write_failed("Bad file descriptor")
         return len(b)
 
 
@@ -416,6 +430,9 @@ class _Fd(io.RawIOBase):
                     broken_pipe()
                 else:
                     external.current.died = True
+                break
+            except OSError as e:  # 읽기 전용으로 받은 번호(2</dev/null)·닫힌 터미널(EIO) 등
+                _write_failed(e.strerror)
                 break
         return len(b)
 
@@ -1125,7 +1142,7 @@ def ifs_read(line, n, ws="\t"):
 def say(msg, err=False):
     """echo msg(err면 >&2). 출력이 닫혀 있거나 쓰지 못해도 셸처럼 이어 가고, echo처럼 쓰지 못했으면 거짓을 낸다"""
     f = sys.stderr if err else sys.stdout
-    failed = _Discard.failed
+    failed = _write_failures
     try:
         if f is None:
             return False
@@ -1133,7 +1150,7 @@ def say(msg, err=False):
         f.flush()
     except (OSError, ValueError):
         return False
-    return _Discard.failed == failed
+    return _write_failures == failed
 
 
 def bash_int(expr):
