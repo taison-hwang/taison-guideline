@@ -2008,6 +2008,8 @@ check "[S-F] 그 에이전트가 끝나면 그 패치의 판정이 남고, 보�
 echo s8 >s8.txt; vcommit s8; i8="$("$VF" --criteria "$V/crit.txt" S-08 2>&1 | req_id)"; q8="$D/agent-verify/$i8.json"
 pre_json "herdr-verify $i8" herdr-verifier toolu_s8 >/dev/null; "$P/.agents/bin/herdr-clean" >/dev/null 2>&1
 check "[S-J] 수명 안의 실행 중 요청은 herdr-clean이 두고" "[ \"\$(jq -r .status '$q8')\" = running ] && [ -d \"\$(jq -r .wt '$q8')\" ]"
+mv "$P/.agents/hooks/verify-agent.py" "$WORK/va.off"; o8x="$("$P/.agents/bin/herdr-clean" 2>&1)"; mv "$WORK/va.off" "$P/.agents/hooks/verify-agent.py"
+check "[S-J] 요청 상태를 묻지 못하면(hook 실패) herdr-clean은 검증 worktree를 지우지 않고 알림" "printf '%s' \"\$o8x\" | grep -q '요청 상태를 확인하지 못해 둔다.*worker-13-S-08' && [ -d \"\$(jq -r .wt '$q8')\" ] && [ \"\$(jq -r .status '$q8')\" = running ]"
 dd if=/dev/zero of="$(jq -r .wt "$q8")/big.bin" bs=1048576 count=2 2>/dev/null
 life "$q8" -5; "$P/.agents/bin/herdr-clean" --dry-run >/dev/null 2>&1; s8a="$(jq -r .status "$q8")"
 o8="$("$P/.agents/bin/herdr-clean" 2>&1)"

@@ -71,9 +71,15 @@ def main(argv):
         # 판단과 (수명이 지난 요청의) 닫기는 hook이 요청 폴더 잠금 안에서 한 번에 한다(상태 표 S-J: .agents/hooks/verify-agent.py)
         req = os.path.join(hand, "agent-verify", owner[len("agent:"):] + ".json") if owner.startswith("agent:") else ""
         if req and os.path.isfile(req):
-            verdict = h.run(["python3", os.path.join(h.BIN, "..", "hooks", "verify-agent.py"), "reclaim", req]
-                            + (["dry"] if dry else []), stderr=None)[1]
-            if verdict.rstrip("\n") == "KEEP":
+            rc, verdict = h.run(["python3", os.path.join(h.BIN, "..", "hooks", "verify-agent.py"), "reclaim", req]
+                                + (["dry"] if dry else []), stderr=None)
+            verdict = verdict.rstrip("\n")
+            # hook이 실패했거나 답이 약속한 꼴(KEEP, FREE)이 아닌데 지우면 실행 중인 검증의 worktree가 사라진다
+            if rc != 0 or verdict not in ("KEEP", "FREE"):
+                h.unlock(wt)
+                print("요청 상태를 확인하지 못해 둔다(verify-agent.py reclaim 끝 코드 %d): %s" % (rc, rel))
+                continue
+            if verdict == "KEEP":
                 h.unlock(wt)
                 print("쓰는 중이라 둔다(내장 Agent 검증 요청): " + rel)
                 continue
