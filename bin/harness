@@ -21,7 +21,7 @@ h.raw_stdio()
 
 SELF = __file__
 HARNESS = os.path.normpath(os.path.join(h.logical_dir(SELF), ".."))
-MANAGED_SKILLS = ["running-herdr-autopilot", "managing-session-context", "writing-project-docs", "implementing-with-tdd"]
+MANAGED_SKILLS = ["running-herdr-autopilot", "managing-session-context", "writing-project-docs", "implementing-with-tdd", "in-your-own-words"]
 # 하네스가 더 읽지 않는 harness.env 설정. sync가 알리기만 하고 지우지 않는다(값은 프로젝트 것이다)
 OBSOLETE_ENV = ["HERDR_MAX_VERIFIERS"]
 BEGIN = "<!-- harness:begin -->"

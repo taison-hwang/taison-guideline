@@ -45,6 +45,7 @@ for f in AGENTS.md CLAUDE.md intent.md .gitignore .agents/harness.env .claude/se
   check "파일 없음: $f" "[ -e '$P/$f' ]"
 done
 check "skills 링크" "[ \"\$(readlink '$P/.claude/skills')\" = ../.agents/skills ]"
+check "in-your-own-words는 사용자가 부를 때만(Claude·Codex 모두 암묵 호출 끔)" "grep -qx 'disable-model-invocation: true' '$P/.agents/skills/in-your-own-words/SKILL.md' && grep -q 'allow_implicit_invocation: false' '$P/.agents/skills/in-your-own-words/agents/openai.yaml'"
 check "프로젝트 이름 치환" "grep -q '에이전트 지침 — demo' '$P/AGENTS.md'"
 check "블록 삽입" "grep -q 'running-herdr-autopilot' '$P/AGENTS.md'"
 check "확인 규칙이 항상 적용 지침에 있음" "grep -q '주석, 문서, 보고, 요약은 단서다' '$P/AGENTS.md'"

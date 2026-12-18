@@ -10,6 +10,7 @@ herdr로 개발을 자율주행하는 기본 동작만 담은 하네스다. 사�
 | `managing-session-context` | 작업 경계의 `/clear`, 작업 중 auto-compact, 소프트 신호, compact 후 복구                |
 | `writing-project-docs`     | 방향 문서, 개발 과정 기록, 작업 계획·상태판, 문서 분할·색인                             |
 | `implementing-with-tdd`    | 실패 테스트 먼저 쓰는 TDD 절차, 뮤테이션 확인, 테스트 작성 규칙                          |
+| `in-your-own-words`        | 사용자가 `/in-your-own-words`로 부를 때만 목표와 문제를 에이전트 말로 다시 말한다(pstack, MIT) |
 
 그 밖에 세션 실행기·보고 명령·검사 실행기·사용량 집계(`core/bin/`), 역할 주입·컨텍스트·보고 누락 방지·편집 직후 검사 hook(`core/hooks/`), 프로젝트 템플릿(`templates/`)이 있다. 검사 관문과 TDD 절차·뮤테이션 확인 기준은 담지만, 검사 명령 자체(린트 도구, 테스트 러너, 뮤테이션 도구)와 언어별 설정은 담지 않는다. 프로젝트가 `harness.env`의 검사 명령, 프로젝트 지침(`.agents/project/`)의 "뮤테이션", 전용 스킬로 더한다.
 
@@ -349,7 +350,7 @@ systemd 사용자 관리자가 없는 환경(macOS 등)에서는 cgroup을 나�
 bin/harness sync <프로젝트>
 ```
 
-스킬 4개, 실행기, hook, 단가표, `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 지침 폴더(`.agents/project/`), 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 옛 판으로 설치한 프로젝트는 첫 `sync` 때 `AGENTS.md`의 "프로젝트 규칙" 절이 `.agents/project/instructions.md`로 옮겨진다(위 "프로젝트 고유 지침"). 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
+스킬 5개, 실행기, hook, 단가표, `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 지침 폴더(`.agents/project/`), 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 옛 판으로 설치한 프로젝트는 첫 `sync` 때 `AGENTS.md`의 "프로젝트 규칙" 절이 `.agents/project/instructions.md`로 옮겨진다(위 "프로젝트 고유 지침"). 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
 
 ### 하네스 고장 보고와 수정판 전달
 
@@ -404,7 +405,7 @@ bin/harness sync <프로젝트>
 ```
 core/                 프로젝트에 복사되는 원본
   AGENTS.core.md      AGENTS.md 표시 블록에 들어가는 규칙과 스킬 표
-  skills/             스킬 4개
+  skills/             스킬 5개
   bin/herdr-session   세션 실행기, 세션별 모델 표의 원본
   bin/herdr-report    보고 명령
   bin/herdr-view      보기 패널(herdr 탭을 바둑판으로 나눠 세션에 붙인다. --all: 빠진 패널을 다시 열고 다시 놓는다)
