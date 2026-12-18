@@ -20,6 +20,7 @@
 | RA-FIX-CD | root-auth 결함 | 내장 Agent 검증: 오류로 끝난 호출의 요청이 running으로 남음(S-M), 판정 줄 없는 중간 멈춤이 ERROR로 닫힘(S-L), `SubagentHandback`으로 넘긴 최종 보고의 판정을 읽지 못함, 검증 프롬프트에 전경 대기 지시 없음 | smoke `[S-L]`·`[S-M]`·`[S-D]` 시험, `tests/test_verify_agent_lifecycle.py` | 없음 | `core/hooks/verify-agent.py`, `core/bin/herdr-verify`, `core/agents/herdr-verifier.md` |
 | RA-FIX-E | root-auth 결함 | 뮤테이션 OOM: 무거운 실행 상한 50%가 14GB 기계에서 보호가 되지 못함. 설정 설명에 고정값 안내만 더했다 | 기본값 변경은 사용자 결정 뒤 | 사용자 결정 | `templates/harness.env` |
 | MAC-FIX | macOS 호환 | macOS awk가 UTF-8에서 다른 한글 문자열을 같다고 봐 뒤 검사의 `[완료]`가 가지 않음, bash 3.2의 `$p는`, 시험의 `touch -d` | 이 기계 전체 smoke 실패 0 | 없음 | `core/bin/herdr-report`, `core/bin/herdr-verify`, `core/hooks/worker-turn.sh`, `bin/harness`, `tests/smoke.sh` |
+| RA-FIX-F | root-auth 결함 | `herdr-end-report`의 거짓 `[종료 보고 누락]` 두 가지: 같은 role 이름을 새 터미널이 다시 쓰면 정상 종료한 옛 터미널을 새 작업 이름으로 경고, `[답변] 알림: <작업 ID> …`로 전달한 보고를 못 알아봄 | 실제 hc 터미널에서 고치기 전 거짓 경고 2건·고친 뒤 0건, 진짜 누락은 옳은 작업 이름으로 경고. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-end-report`, `tests/test_end_report.py` |
 
 ### 다음 세션 재개 메모
 
@@ -28,6 +29,7 @@
 - 실제 경로 확인: 스크래치 프로젝트에 이 브랜치를 깔고 Claude Code 2.1.339에서 `herdr-verify` → `herdr-verifier` → 판정 기록(PASS)까지 한 번 돌았다. 429 실패는 실제 기록(kms-ingest 2026-11-30)에서 도구 결과가 아니라 실패 알림(`task-notification`, `status failed`)으로 남았고, 그 기록을 고친 코드가 닫을 대상으로 읽는 것을 확인했다.
 - 미확인: Linux bash 5 전체 smoke, 실제 hc 세션에서의 `herdr-clear`(새 폴더의 신뢰 확인 창에서 멈춰 돌리지 못했다. 원격 주소 `machine/tN`과 `HC_TERMINAL_ID`가 같은 꼴인지도 모른다), 실제 세션에서의 돌려보내기(S-L)와 오류 닫기(S-M).
 - push 뒤 할 일: root-auth handoff에 `harness-update.md`를 쓰고 Commander가 떠 있으면 `[하네스 수정판]`을 한 번 보낸다. 세션 장부에 터미널 칸이 생겼으니 받는 쪽은 `harness sync` 뒤 `herdr-clear`를 한 번 실제로 돌려 본다.
+- 2026-12-18 RA-FIX-F(21f3a9a): 종료 보고 판정을 고쳤다. 고치기 전과 달라지는 동작이 있다. 전에는 경고하다 조용해지는 것은 무관한 Orchestrator 줄의 작업 ID 언급, `A-1` 차단에 `A-1.2`만 알린 경우, `pre-commit` 같은 하이픈 든 낱말, 새 지시의 작업 이름 칸이 빈 채 앞 작업의 늦은 `[완료]`가 찍힌 경우다. 전에는 조용하다 경고하는 것은 `[병합]` 지시의 이름과 `[병합완료]`의 이름이 다른 정상 종료(sm-analysis 장부 1줄), 지시받은 작업의 완료 전달을 장부에서 읽을 수 없는 경우(본문 칸 없는 옛 장부, 300자 뒤의 작업 ID), 다시 쓴 role의 새 터미널이 지시도 보고도 없이 끝난 경우다. 독립 리뷰는 같은 서브에이전트 하나가 여섯 번 봤고(다섯 번 수정 필요, 여섯 번째 승인), Codex 리뷰는 CLI가 멈춰 돌리지 못했다. root-auth는 `harness sync` 뒤 `.agents/project/orchestrator.md`의 "새 워커의 role 이름" 우회를 지워도 된다.
 - 후속 후보(고치지 않음): `core/bin/herdr-clean:40`이 reclaim hook 실패를 KEEP 아님으로 읽는다. `tests/smoke.sh`가 `export HOME` 앞 구간에서 실제 `~/.claude/herdr/handoff/own/`·`demo/`에 쓴다. smoke 끝의 단위 시험이 `-B` 없이 돌아 `core/hooks/__pycache__`를 남긴다. 임시 파일을 만들 수 없는 환경의 here-string 자리(`herdr-verify` 432, `herdr-check` 141 등).
 - 2026-12-06 light-verify 브랜치에서 KMS-FIX-01(c4d9d2e, V-23 시험 보정 22f5bb7)·KMS-FIX-02(be9ced8)·KMS-FIX-03(73948c9)을 구현했다. 선행 실패와 뮤테이션은 smoke 부분 실행으로 확인했고, 전체 `bash tests/smoke.sh`는 통과 885·실패 0이었고, 독립 리뷰 7건 반영(81a3540) 뒤 다시 통과 894·실패 0이다. main 병합·독립 검증은 메인 세션이 한다. 옛 V-23은 앞 시험(V-01)이 기본 브랜치에 넣은 m.txt와 겹쳐 코드 변경 없이 통과했었다(22f5bb7에서 고침). 전체 smoke의 herdr-timeout 시험은 기계 전체의 `sleep 5`·`sleep 6`을 pgrep으로 보므로, 같은 기계에서 그런 프로세스가 돌면 거짓 실패한다.
 - main은 origin보다 5커밋 앞서고 아직 push하지 않았다(사용자 요청은 pull 뒤 push, 조건은 smoke 통과). 푸시 전 main에서 smoke 전체 통과를 확인한다. 직전 실행 871/2 실패는 GNU stat 시험 결함이었고 3e1af30에서 고쳤다(고친 뒤 결과 미확인).
