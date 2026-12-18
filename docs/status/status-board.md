@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-18T18:53:42+09:00
+갱신: 2026-12-18T20:46:43+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -8,7 +8,8 @@
 | PY-02 | py-port | worker-1·t3p | 완료 | PY-01 | 로컬 main b169b24. 전체 smoke 952/0(635초)·독립 검증 2회째 PASS |
 | PY-03 | py-port | worker-1·t3p | 완료 | PY-02 | 로컬 main 3e3e81b. 전체 smoke 948/0(624초)·독립 검증 PASS. [실제 Claude 세션 확인](../progress/2026-12-17T12-24-45+0900--py-port.md) |
 | PY-04 | py-port | worker-1·t3p | 완료 | PY-03 | 로컬 main 4bdde18. 전체 smoke PASS(623초)·독립 검증 PASS. main에서 `herdr-watch --status \| head -1` 3회 모두 141. [기록](../progress/2026-12-17T13-01-41+0900--py-port.md) |
-| PY-05 | py-port | worker-1·t3p | 진행 | PY-04 | PY-04 검증의 막지 않는 지적: 표준 오류가 닫힌 채 불린 bash-guard가 통과(0)로 끝남 등 |
+| PY-05 | py-port | worker-1·t3p | 완료 | PY-04 | 로컬 main e91b2f9. 전체 smoke PASS(635초)·독립 검증 2회째 PASS. [기록](../progress/2026-12-18T19-24-04+0900--py-port.md) |
+| PY-06 | py-port | worker-1·t3p | 진행 | PY-05 | PY-04·05가 hook·실행기·보고 명령을 바꿨으므로 main HEAD에서 새 설치의 실제 Claude 세션을 다시 확인한다(코드 변경 없음) |
 | TGH-VERIFY-PREP-01 | 복구 | worker-2·t1ky | 완료 | 없음 | f70169d에 포함, 준비 검사·독립 검증 PASS |
 | TGH-VERIFY-FIX-01 | 복구 | worker-2·t1ky | 완료 | PREP-01 | f70169d 병합, smoke 691/0·독립 검증 PASS |
 | TGH-VERIFY-MERGE-PREP-01 | 복구 | worker-2·t1ky | 완료 | FIX-01 | f70169d 통합·병합, 원문 및 링크 보존 |
@@ -27,11 +28,12 @@
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| PY-05 | 세션 worker-1(t3p) 구현·독립 검증·검사 | 12-18 18:54 | `[완료]` PY-05 | 12-18 22:00 (예측 2h: PY-04 구현 40분, 검증 40분, 전체 smoke 11분) | worker-1 화면 확인. 검증 권한 창이면 Commander에 알림 |
+| PY-06 | 세션 worker-1(t3p) 실제 세션 확인 | 12-18 20:48 | PY-06 결과 보고 | 12-18 21:30 (예측 15분: 12-17 같은 확인이 3분 걸렸다. 신뢰·import 창이 다시 뜨면 더 걸린다) | worker-1 화면 확인. 창이면 범위를 보고 알림 |
 
 ## 미확정 사항
 
-- PY-01~03: Linux 실행과, 새 설치에서 실제 Orchestrator가 보고를 처리하는 단계는 미확인이다. 원격 push는 사용자 승인 뒤에 한다.
+- PY-01~05: Linux 실행과, 새 설치에서 실제 Orchestrator가 보고를 처리하는 단계는 미확인이다. 원격 push는 사용자 승인 뒤에 한다.
+- PY-05에서 셸 판과 일부러 다르게 둔 곳 3가지는 [기록](../progress/2026-12-18T19-24-04+0900--py-port.md)에 있다. 셸 판과 똑같이 되돌릴지는 사용자가 정할 수 있다.
 - RA-FIX-E: `HERDR_HEAVY_MEM_MAX` 기본값 50%를 낮출지는 사용자 결정이 필요하다(root-auth 사고는 상한에 닿기 전에 기계 전체 메모리가 바닥났다).
 - RA-FIX-F: 무관한 Orchestrator 줄이 작업 ID를 언급해도 전달로 센다. `알림: <ID>` 꼴만 셀지는 사용자 결정이 필요하다. 보고 장부의 본문이 300자에서 잘려 그 뒤의 작업 ID는 못 본다(root-auth Orchestrator 줄 39개 중 38개가 잘려 있다).
 - fix/root-auth 전체는 macOS bash 3.2에서만 돌렸다. Linux bash 5에서는 미확인이다.
