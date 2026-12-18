@@ -859,7 +859,7 @@ check "표준 출력이 닫힌 채(>&-) herdr-clean: Traceback 없이 셸 판처
 "$P/.agents/bin/herdr-view" 2>&-; r_view=$?
 "$ROOT/bin/harness" 2>&-; r_harness=$?
 check "출력이 닫힌 채 부르면 셸 판처럼 마지막 echo의 끝 코드(tell·harness-report·session --dry-run 1, set -e인 view·harness 사용법 1)" "[ '$r_tell $r_hr $r_sess $r_view $r_harness' = '1 1 1 1 1' ]"
-check "자식에게 쓰던 파이프가 닫혀도 명령은 죽지 않음" "[ \"\$(python3 -c 'import subprocess, sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h; h.shell_stdio(); subprocess.run([\"true\"], input=b\"x\" * 4000000); print(\"alive\")' '$P/.agents/bin')\" = alive ]"
+check "자식에게 쓰던 파이프가 닫혀도 명령은 죽지 않음" "[ \"\$(python3 -B -c 'import subprocess, sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h; h.shell_stdio(); subprocess.run([\"true\"], input=b\"x\" * 4000000); print(\"alive\")' '$P/.agents/bin')\" = alive ]"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/' "$P/.agents/harness.env"; rm -f "$P/bad.txt" "$P/ok.txt"
 echo BAD >"$G/bad.txt"; echo ok >"$G/ok.txt" # 뒤의 메인 체크아웃 [완료] 시험은 $G에 커밋 안 된 파일이 있어야 보낸다(없으면 커밋 없는 [완료]로 거부)
 rm -f "$D/.worker-1.check" "$D/.worker-1.check.log"
