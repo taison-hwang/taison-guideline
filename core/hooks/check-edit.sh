@@ -49,7 +49,8 @@ def main():
     if p.returncode != 1:
         return 0
     sys.stderr.flush()
-    sys.stderr.buffer.write(p.stdout.rstrip(b"\n") + "\n이 편집에서 생긴 문제면 지금 고친다.\n".encode("utf-8"))
+    with h.external():  # 표준 오류를 쓰지 못해도 끝 코드 2로 돌려준다(bash-guard.sh의 deny와 같은 이유)
+        sys.stderr.buffer.write(p.stdout.rstrip(b"\n") + "\n이 편집에서 생긴 문제면 지금 고친다.\n".encode("utf-8"))
     return 2
 
 

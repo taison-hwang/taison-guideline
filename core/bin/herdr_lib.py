@@ -184,12 +184,13 @@ def pwd():
 
 
 def usage(path, first, last, code=2, errexit=False):
-    """sed -n 'first,lastp' path | sed 's/^# *//' >&2; exit code. errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141로 끝난다"""
+    """sed -n 'first,lastp' path | sed 's/^# *//' >&2; exit code. errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141,
+    닫힌 출력에 쓰지 못하면 1로 끝난다"""
     with open(path, encoding="utf-8") as f:
         lines = f.read().split("\n")[first - 1:last]
     with external() as sed:
         sys.stderr.write("".join(re.sub(r"^# *", "", x) + "\n" for x in lines))
-    sys.exit(141 if errexit and sed.died else code)
+    sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
 
 
 def load_env(defaults, names=(), keep_env=(), flags=""):
@@ -360,14 +361,31 @@ def cksum(data):
 
 
 class _Discard(io.RawIOBase):
+    """닫힌 채 받은 표준 출력·오류(>&-). 셸의 echo처럼 쓸 때마다 write error 한 줄을 지금의 sys.stderr에 내고 버린다.
+    failed는 say가 echo의 끝 코드로 쓴다. 외부 명령 자리(external)는 그 명령이 한 번 실패한 것으로 친다"""
+    failed = 0
+
     def writable(self):
         return True
 
+    def fileno(self):
+        # 셸에서 닫힌 번호로 돌린 자식(cmd >&2)은 리디렉션이 실패해 돌지 않는다. subprocess도 같은 오류로 띄우지 않는다
+        raise OSError(9, "Bad file descriptor")
+
     def write(self, b):
-        try:
-            os.write(2, ("%s: write error: Bad file descriptor\n" % sys.argv[0]).encode("utf-8", "surrogateescape"))
-        except OSError:
-            pass
+        _Discard.failed += 1
+        x = external.current
+        if x is not None:
+            if x.failed:
+                return len(b)
+            x.failed = True
+        e = sys.stderr
+        if e is not None and not isinstance(getattr(getattr(e, "buffer", None), "raw", None), _Discard):
+            try:
+                e.write("%s: write error: Bad file descriptor\n" % sys.argv[0])
+                e.flush()
+            except (OSError, ValueError):
+                pass
         return len(b)
 
 
@@ -403,11 +421,12 @@ class _Fd(io.RawIOBase):
 
 
 class external:
-    """셸 판에서 외부 명령(sed·jq·cat)이 내던 출력. 읽는 쪽이 닫힌 파이프면 그 명령만 죽고(died) 셸은 이어 간다"""
+    """셸 판에서 외부 명령(sed·jq·cat)이 내던 출력. 읽는 쪽이 닫힌 파이프면 그 명령만 죽고(died), 닫힌 출력이면
+    그 명령만 실패하고(failed) 셸은 이어 간다"""
     current = None
 
     def __enter__(self):
-        self.died, self.prev, external.current = False, external.current, self
+        self.died, self.failed, self.prev, external.current = False, False, external.current, self
         return self
 
     def __exit__(self, *_):
@@ -435,10 +454,25 @@ def broken_pipe():
 
 
 def shell_stdio():
-    """표준 출력·오류를 셸처럼 바로 쓰고, 읽는 쪽이 닫히면 셸처럼 끝낸다"""
+    """표준 출력·오류를 셸처럼 바로 쓰고, 읽는 쪽이 닫히면 셸처럼 끝낸다.
+    닫힌 채 불리면(>&-) 그쪽으로 쓰는 글은 셸의 echo처럼 write error 한 줄을 내고 버린 뒤 이어 간다. 비어 있는 그 번호는
+    읽기 전용 /dev/null로 채운다: 비워 두면 이 프로세스가 여는 기록 파일이 그 번호를 받아, 그 번호로 가는 글이 기록에 섞인다.
+    자식에게는 넘기지 않아(상속 안 함) 셸에서처럼 자식도 닫힌 채 받는다"""
     for fd, name in ((1, "stdout"), (2, "stderr")):
         f = getattr(sys, name)
-        if f is not None and not isinstance(f.buffer, _Fd):
+        b = getattr(f, "buffer", None)
+        if isinstance(b, _Fd) or isinstance(getattr(b, "raw", None), _Discard):
+            continue
+        if f is None:
+            try:
+                os.fstat(fd)
+            except OSError:
+                n = os.open(os.devnull, os.O_RDONLY)
+                if n != fd:
+                    os.dup2(n, fd, inheritable=False)
+                    os.close(n)
+            setattr(sys, name, io.TextIOWrapper(io.BufferedWriter(_Discard()), encoding="utf-8", line_buffering=True))
+        else:
             try:
                 f.flush()
             except OSError:
@@ -447,12 +481,9 @@ def shell_stdio():
 
 
 def raw_stdio():
-    """셸 판처럼 읽은 바이트를 그대로 낸다. surrogateescape로 읽은 글이 다른 글자나 인코딩 오류로 바뀌지 않게 한다.
-    표준 출력·오류가 닫힌 채 불리면(>&-) 그쪽으로 쓰는 글은 셸의 echo처럼 write error 한 줄을 내고 버린 뒤 이어 간다"""
+    """셸 판처럼 읽은 바이트를 그대로 낸다. surrogateescape로 읽은 글이 다른 글자나 인코딩 오류로 바뀌지 않게 한다"""
     shell_stdio()
     for name in ("stdout", "stderr"):
-        if getattr(sys, name) is None:
-            setattr(sys, name, io.TextIOWrapper(io.BufferedWriter(_Discard()), encoding="utf-8", line_buffering=True))
         getattr(sys, name).reconfigure(errors="surrogateescape")
 
 
@@ -499,7 +530,7 @@ def tail_bytes(data, n):
 
 
 def tail_file(path, n, out=None):
-    """tail -n n path >&2 (out이 주어지면 거기로)"""
+    """tail -n n path >&2 (out이 주어지면 거기로). 읽는 쪽이 닫힌 파이프라 tail이 죽었으면 참"""
     try:
         with open(path, "rb") as f:
             data = f.read()
@@ -507,8 +538,10 @@ def tail_file(path, n, out=None):
         sys.stderr.write("tail: %s: %s\n" % (path, e.strerror))
         return
     flush()
-    (out or sys.stderr.buffer).write(tail_bytes(data, n))
-    (out or sys.stderr.buffer).flush()
+    with external() as tail:
+        (out or sys.stderr.buffer).write(tail_bytes(data, n))
+        (out or sys.stderr.buffer).flush()
+    return tail.died
 
 
 def awk_num(s):
@@ -1090,15 +1123,17 @@ def ifs_read(line, n, ws="\t"):
 
 
 def say(msg, err=False):
-    """echo msg(err면 >&2). 출력이 닫혀 있거나 쓰지 못해도 셸처럼 이어 간다"""
+    """echo msg(err면 >&2). 출력이 닫혀 있거나 쓰지 못해도 셸처럼 이어 가고, echo처럼 쓰지 못했으면 거짓을 낸다"""
     f = sys.stderr if err else sys.stdout
+    failed = _Discard.failed
     try:
-        if f is not None:
-            f.write(msg + "\n")
-            if err:
-                f.flush()
+        if f is None:
+            return False
+        f.write(msg + "\n")
+        f.flush()
     except (OSError, ValueError):
-        pass
+        return False
+    return _Discard.failed == failed
 
 
 def bash_int(expr):

@@ -796,9 +796,12 @@ check "hook 설정: Claude 편집 matcher" "jq -e '.hooks.PostToolUse[] | select
 check "hook 설정: Codex apply_patch matcher" "jq -e '.hooks.PostToolUse[] | select(.matcher == \"^apply_patch\$\")' '$P/.codex/hooks.json' >/dev/null"
 echo "== 읽는 쪽이 먼저 닫은 출력 파이프(… | head -1)"
 # 셸 판(bash)은 닫힌 파이프에 쓰는 자리에서 멈추고 EXIT trap을 돈 뒤 SIGPIPE로 끝난다(끝 코드 141)
-CP_PY='import os, subprocess, sys
+CP_PY='import os, signal, subprocess, sys
+ign = os.environ.pop("CP_IGN", "") == "1"  # 셸의 trap "" PIPE 뒤 호출: SIGPIPE를 무시한 채 넘긴다
+if ign:
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
 r, w = os.pipe(); os.close(r)
-rc = subprocess.run(sys.argv[2:], **{"std" + sys.argv[1]: w}).returncode
+rc = subprocess.run(sys.argv[2:], restore_signals=not ign, **{"std" + sys.argv[1]: w}).returncode
 sys.exit(128 - rc if rc < 0 else rc)'
 closed_pipe() { # closed_pipe out|err <명령>...: 읽는 쪽을 닫은 파이프(파일 없이 os.pipe)를 표준 출력(err면 표준 오류)으로 넘기고, 다른 쪽은 $WORK/cp.rest에 둔다
   if [ "$1" = out ]; then python3 -c "$CP_PY" "$@" 2>"$WORK/cp.rest"; else python3 -c "$CP_PY" "$@" >"$WORK/cp.rest"; fi
@@ -814,8 +817,46 @@ check "닫힌 표준 오류: herdr-report 사용법 오류도 141, 표준 출력
 git -C "$G" worktree add -q "$WORK/repo-pipe" -b pipe; (cd "$WORK/repo-pipe" && echo p >pipe.txt && commit_wt pipe && closed_pipe err "$C"); rc=$?
 git -C "$G" worktree remove "$WORK/repo-pipe"
 check "닫힌 표준 오류: herdr-check는 141로 끝나도 검사 잠금을 남기지 않음(EXIT trap 자리를 돎)" "[ $rc -eq 141 ] && ! ls -d '$D'/.worker-1.check*.lockd >/dev/null 2>&1"
-closed_pipe err env SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" <<<'{"tool_name":"Bash","tool_input":{"command":"echo ===="}}'; rc=$?
-check "닫힌 표준 오류: 막는 hook도 141, Traceback 없음" "[ $rc -eq 141 ] && [ ! -s '$WORK/cp.rest' ]"
+# 막는 hook은 표준 오류를 쓰지 못해도 끝 코드 2로 막는다. Claude Code는 2가 아닌 끝 코드(141 포함)를 오류로 보고 명령을 실행한다.
+# 셸 판은 SIGPIPE 기본이면 141, 무시면 2였다. Python은 시작할 때 SIGPIPE를 무시로 바꿔 원래 상태를 알 수 없어 늘 2로 둔다
+DENY='{"tool_name":"Bash","tool_input":{"command":"echo ===="}}'; EDIT_BAD="{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$P/bad.txt\"}}"
+closed_pipe err env SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" <<<"$DENY"; rc=$?
+CP_IGN=1 closed_pipe err env SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" <<<"$DENY"; rc_ign=$?
+printf '%s' "$DENY" | SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" 2>&-; rc_closed=$?
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | SHELL=/bin/zsh "$P/.agents/hooks/bash-guard.sh" 2>&-; rc_allow=$?
+check "표준 오류가 닫힌 파이프·닫힌 번호(2>&-)여도 bash-guard는 끝 코드 2로 막고 허용은 0" "[ '$rc $rc_ign $rc_closed $rc_allow' = '2 2 2 0' ] && [ ! -s '$WORK/cp.rest' ]"
+closed_pipe err "$E" <<<"$EDIT_BAD"; rc=$?
+printf '%s' "$EDIT_BAD" | "$E" 2>&-; rc_closed=$?
+check "표준 오류가 닫혀도 편집 검사 hook은 실패를 끝 코드 2로 돌려줌" "[ '$rc $rc_closed' = '2 2' ]"
+FIRST_PY='import os, subprocess, sys
+r, w = os.pipe()
+p = subprocess.Popen(sys.argv[1:], stderr=w); os.close(w)
+b = b""
+while not b.endswith(b"\n"):
+    c = os.read(r, 1)
+    if not c:
+        break
+    b += c
+os.close(r)
+sys.exit(p.wait() % 256)'
+set_env 's/^HERDR_MIN_DISK_GB=.*/HERDR_MIN_DISK_GB=99999999/' "$P/.agents/harness.env"
+git -C "$G" worktree add -q "$WORK/repo-disk" -b disk; (cd "$WORK/repo-disk" && echo d >disk.txt && commit_wt disk && XDG_CACHE_HOME="$WORK/cache-disk" python3 -c "$FIRST_PY" "$C"); rc=$?
+git -C "$G" worktree remove "$WORK/repo-disk"; set_env 's/^HERDR_MIN_DISK_GB=.*/HERDR_MIN_DISK_GB=5/' "$P/.agents/harness.env"
+check "디스크 가드: 첫 줄 뒤 표준 오류가 닫혀도 셸 판처럼 끝 코드 5로 끝나고 잠금을 남기지 않음" "[ $rc -eq 5 ] && ! ls -d '$D'/.worker-1.check*.lockd >/dev/null 2>&1"
+: >"$WORK/hc.log"; CP_IGN=1 closed_pipe out "$R" "[진행] P-03 SIGPIPE 무시"; rc=$?
+check "SIGPIPE를 무시한 채 불려도 닫힌 표준 출력이면 보내고 기록한 뒤 141(Python은 원래 SIGPIPE 상태를 알 수 없다), Traceback 없음" "[ $rc -eq 141 ] && no_tb && grep -q 'P-03 SIGPIPE 무시' '$WORK/hc.log'"
+closed_pipe out "$P/.agents/hooks/session-start.sh" <<<'{"source":"startup"}'; rc=$?
+check "외부 명령 자리(셸 판의 jq 출력)는 표준 출력이 닫혀도 그 출력만 버리고 끝 코드 0" "[ $rc -eq 0 ] && no_tb"
+: >"$WORK/hc.log"; "$R" "[진행] P-02 닫힌 번호" >&- 2>"$WORK/cp.rest"; rc=$?
+check "표준 출력이 닫힌 채(>&-) [진행]: 보내고 기록한 뒤 셸 판처럼 끝 코드 1" "[ $rc -eq 1 ] && no_tb && grep -q 'send t9 \\[진행\\] P-02 닫힌 번호' '$WORK/hc.log' && grep -q 'P-02 닫힌 번호' '$D/reports.tsv' && grep -q 'write error' '$WORK/cp.rest'"
+XDG_CACHE_HOME="$WORK/cache-closed" "$P/.agents/bin/herdr-clean" --dry-run >&- 2>"$WORK/cp.rest"; rc=$?
+check "표준 출력이 닫힌 채(>&-) herdr-clean: Traceback 없이 셸 판처럼 끝 코드 1" "[ $rc -eq 1 ] && no_tb"
+"$P/.agents/bin/herdr-tell" "닫힌 번호" >&- 2>/dev/null; r_tell=$?
+"$P/.agents/bin/herdr-harness-report" smoke "닫힌 번호 $$" </dev/null >&- 2>/dev/null; r_hr=$?
+"$P/.agents/bin/herdr-session" --dry-run worker-2 claude >&- 2>/dev/null; r_sess=$?
+"$P/.agents/bin/herdr-view" 2>&-; r_view=$?
+"$ROOT/bin/harness" 2>&-; r_harness=$?
+check "출력이 닫힌 채 부르면 셸 판처럼 마지막 echo의 끝 코드(tell·harness-report·session --dry-run 1, set -e인 view·harness 사용법 1)" "[ '$r_tell $r_hr $r_sess $r_view $r_harness' = '1 1 1 1 1' ]"
 check "자식에게 쓰던 파이프가 닫혀도 명령은 죽지 않음" "[ \"\$(python3 -c 'import subprocess, sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h; h.shell_stdio(); subprocess.run([\"true\"], input=b\"x\" * 4000000); print(\"alive\")' '$P/.agents/bin')\" = alive ]"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/' "$P/.agents/harness.env"; rm -f "$P/bad.txt" "$P/ok.txt"
 echo BAD >"$G/bad.txt"; echo ok >"$G/ok.txt" # 뒤의 메인 체크아웃 [완료] 시험은 $G에 커밋 안 된 파일이 있어야 보낸다(없으면 커밋 없는 [완료]로 거부)

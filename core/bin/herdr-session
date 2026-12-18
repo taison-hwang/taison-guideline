@@ -411,10 +411,10 @@ def main(argv):
         here_run = ["hc", "run", "--bg", "--json", "--label", "role=" + role, "--label", "project=" + PROJECT, "--cwd", ROOT, "--"]
         if dry:
             if E["HC_TERMINAL_ID"]:
-                print("hc label %s role=%s project=%s && %s" % (E["HC_TERMINAL_ID"], role, PROJECT, " ".join(cmd)))
+                ok = h.say("hc label %s role=%s project=%s && %s" % (E["HC_TERMINAL_ID"], role, PROJECT, " ".join(cmd)))
             else:
-                print("%s %s && hc attach <새 터미널>" % (" ".join(here_run), " ".join(cmd)))
-            sys.exit(0)
+                ok = h.say("%s %s && hc attach <새 터미널>" % (" ".join(here_run), " ".join(cmd)))
+            sys.exit(0 if ok else 1)  # 셸 판은 set -e라 출력을 쓰지 못하면 1로 끝났다
         if not has_hc:
             die("hc(herdr-core)가 없다. 설치: curl -fsSL https://releases.herdr.dev/core/install.sh | sh", 1)
         if kind != "worker":
@@ -445,8 +445,7 @@ def main(argv):
     run = ["hc", "run", "--bg", "--json", "--outlive-parent", "--label", "role=" + role, "--label", "project=" + PROJECT,
            "--label", "kind=" + kind, "--cwd", ROOT]
     if dry:
-        print("%s -- %s" % (" ".join(run), " ".join(cmd)))
-        sys.exit(0)
+        sys.exit(0 if h.say("%s -- %s" % (" ".join(run), " ".join(cmd))) else 1)
 
     if kind == "worker":
         # 워커 = 전체 - Commander - Orchestrator. 예전 실행기로 띄운 검증 세션(kind=verifier)이 남아 있으면 세지 않는다.

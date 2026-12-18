@@ -120,7 +120,9 @@ def is_heavy(text):
 
 
 def deny(msg):
-    sys.stderr.write("bash-guard: %s\n" % msg)
+    # 표준 오류를 쓰지 못해도 막는다. 끝 코드가 2가 아니면 Claude Code가 명령을 그대로 실행한다
+    with h.external():
+        sys.stderr.write("bash-guard: %s\n" % msg)
     sys.exit(2)
 
 

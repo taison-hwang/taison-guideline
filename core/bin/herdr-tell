@@ -57,8 +57,7 @@ def main(argv):
     stamp = time.strftime("%Y-%m-%d %H:%M")
     if not h.hc_send(target, "%s (%s %s 보냄)" % (message, os.environ.get("HERDR_ROLE") or "commander", stamp), stderr=None):
         fail("%s 에 보내지 못했다" % target, 1)
-    print("보냄: %s(%s)" % (to, target))
-    return 0
+    return 0 if h.say("보냄: %s(%s)" % (to, target)) else 1
 
 
 if __name__ == "__main__":

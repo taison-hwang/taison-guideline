@@ -934,7 +934,7 @@ def main(argv):
         if not os.path.isfile(DIR + "/watch.log"):
             sys.exit(1)  # 셸 판의 마지막 명령 tail이 실패한 끝 코드
         h.flush()
-        h.tail_file(DIR + "/watch.log", 5, out=sys.stdout.buffer)
+        sys.exit(141 if h.tail_file(DIR + "/watch.log", 5, out=sys.stdout.buffer) else 0)
     else:
         h.usage(SELF0, 2, 8)
 

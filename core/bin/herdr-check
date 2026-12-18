@@ -429,7 +429,8 @@ def main(args):
                 msg += subprocess.run(["df", "-h", top, cache], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
                 with open(log, "wb") as f:
                     f.write(msg)
-                sys.stderr.buffer.write(msg)
+                with h.external():  # 셸 판은 tee로 냈다: 읽는 쪽이 닫혀도 tee만 죽고 끝 코드 5로 끝난다
+                    sys.stderr.buffer.write(msg)
                 sys.exit(5)
     started, rc, queued = time.time(), 0, 0
     open(log, "wb").close()

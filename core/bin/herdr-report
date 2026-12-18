@@ -195,7 +195,7 @@ def tag_of(m):
 
 
 def send(message):
-    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못하면 거짓"""
+    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못했거나 셸 판처럼 마지막 "보냄:" 줄을 쓰지 못하면(echo의 끝 코드) 거짓"""
     global sent_to
     target = find_role(want)
     if not target:
@@ -276,8 +276,7 @@ def send(message):
                                     summary[:300], ""]) + "\n")
     except OSError:
         pass
-    say("보냄: %s" % sent_to)
-    return True
+    return say("보냄: %s" % sent_to)
 
 
 def task_of(m):

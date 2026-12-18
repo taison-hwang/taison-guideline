@@ -83,8 +83,7 @@ def main(argv):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass
-    print(f)
-    return 0
+    return 0 if h.say(f) else 1
 
 
 if __name__ == "__main__":

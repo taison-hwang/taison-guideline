@@ -782,8 +782,7 @@ def main(argv):
         say("%s 세션 %d개 확인(기준 %s)" % (project, n, anchor))
         sys.exit(rc)
     if len(argv) != 3:
-        sys.stderr.write(USAGE + "\n")
-        sys.exit(2)
+        sys.exit(2 if h.say(USAGE, err=True) else 1)  # 셸 판은 set -e라 사용법을 쓰지 못하면 1로 끝났다
     prepare(argv[0])
     if want(argv[1], argv[2]) != 0:
         rc = 1

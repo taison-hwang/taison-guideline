@@ -107,10 +107,8 @@ def main(argv):
             shutil.rmtree(d, ignore_errors=True)
         freed, n = freed + kb, n + 1
     if dry:
-        print("지울 것: %d개, 약 %dMB (--dry-run)" % (n, freed // 1024))
-    else:
-        print("정리함: %d개, 약 %dMB" % (n, freed // 1024))
-    return 0
+        return 0 if h.say("지울 것: %d개, 약 %dMB (--dry-run)" % (n, freed // 1024)) else 1
+    return 0 if h.say("정리함: %d개, 약 %dMB" % (n, freed // 1024)) else 1
 
 
 if __name__ == "__main__":
