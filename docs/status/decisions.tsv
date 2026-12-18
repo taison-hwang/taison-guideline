@@ -34,3 +34,4 @@ ts	작업	결정	이유	증거	결과
 2026-12-18T20:46:43+09:00	PY-05	af5047b 독립 검증 ISSUES	EPIPE가 아닌 쓰기 오류에서 차단 hook이 0으로 끝남, 진행 기록의 글이 링크로 읽혀 링크 검사 실패	worker-1 12-18 20:05 보고	e91b2f9에서 고침
 2026-12-18T20:46:43+09:00	PY-05	e91b2f9 독립 검증 2회째 PASS, 병합	전체 smoke PASS 635초, 범위 대조	verify/PY-05-e91b2f934a00-2.md	로컬 main e91b2f9, py-edge 정리
 2026-12-18T20:46:43+09:00	PY-06	실제 Claude 세션 확인을 main HEAD에서 다시 함(경량)	12-17 확인은 3e3e81b 기준이고 PY-04·05가 hook 7개·herdr-session·herdr-report·herdr_lib를 바꿨다	git diff --stat 3e3e81b e91b2f9 -- core bin	최종 [완료]를 PY-06 뒤로 미룸
+2026-12-18T20:49:47+09:00	PY-06	실제 세션 재확인을 받아들임. 전체 smoke는 다시 돌리지 않음	다섯 가지가 실제 출력으로 확인됐다. e91b2f9 뒤 main 커밋은 docs만 바꿨다	docs/progress/2026-12-18T20-49-47+0900--py-port.md, git diff --name-only e91b2f9 main	최종 [완료] 보고
