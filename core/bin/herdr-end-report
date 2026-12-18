@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -18,8 +19,13 @@ def run(*args):
 def rows(path):
     if not path.exists():
         return []
+    # 장부는 printf로 쓴 탭 구분 줄이다(따옴표 규칙이 없다). message 칸이 생기기 전에 만든 보고 장부는 머리 줄에
+    # 그 칸이 없고, 본문은 머리 줄보다 뒤의 칸에 있다
     with path.open(newline="") as stream:
-        return list(csv.DictReader(stream, delimiter="\t"))
+        found = list(csv.DictReader(stream, delimiter="\t", restkey="rest", restval="", quoting=csv.QUOTE_NONE))
+    for row in found:
+        row.setdefault("message", " ".join(row.get("rest") or []))
+    return found
 
 
 def epoch(value):
@@ -29,13 +35,26 @@ def epoch(value):
         return 0
 
 
+def task_id(value):
+    # 장부의 task 칸은 말머리 뒤 첫 낱말이다. "A-1:"·"F-02를"처럼 글자가 붙거나 "알림:"·"사용자"처럼 작업 ID가 아닐 수 있다
+    found = re.match(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)+", value or "")
+    return found.group() if found else ""
+
+
 def has_forward(reports, task, since):
-    return bool(task and any(
+    if not task:
+        return False
+    name = task_id(task)
+
+    def names(row):
+        return task_id(row.get("task")) == name or re.search(rf"(?<![A-Za-z0-9_-]){name}(?![A-Za-z0-9_-])", row["message"])
+
+    return any(
         row.get("role") == "orchestrator"
-        and row.get("task") == task
         and epoch(row.get("epoch")) >= since
+        and (row.get("task") == task or name and names(row))
         for row in reports
-    ))
+    )
 
 
 def main():
@@ -95,17 +114,34 @@ def main():
                 continue
             if not since <= when <= now - grace:
                 continue
-            session = next((row.get("session_id", "") for row in reversed(received)
-                            if row.get("role") == role), "")
-            own = [row for row in reports if row.get("role") == role and
-                   (not session or row.get("session_id") == session) and epoch(row.get("epoch")) <= when]
-            last = own[-1] if own else None
-            if last and last.get("tag") in ("병합완료", "병합대기", "차단") and when - epoch(last.get("epoch")) <= 300:
+            # 같은 role 이름을 새 터미널이 다시 쓴다. 끝난 터미널이 살아 있던 동안의 줄만 그 터미널의 것이다
+            born = epoch(terminal.get("created_ms")) // 1000
+
+            def mine(row):
+                return row.get("role") == role and born <= epoch(row.get("epoch")) <= when
+
+            last = next((row for row in reversed(reports) if mine(row)), None)
+            order = next((row for row in reversed(received) if mine(row)), None)
+            said = epoch(last.get("epoch")) if last else 0
+            ordered = epoch(order.get("epoch")) if order else 0
+            told, did = (task_id((row or {}).get("task")) for row in (order, last))
+            # 마지막 지시 뒤에 보고가 있으면 쉬는 중이다. 다만 그 보고가 다른 작업의 것이고(뒤에서 돈 검사가 앞 작업의 [완료]를
+            # 늦게 보낸다) 지시받은 작업을 끝냈다는 보고가 전달된 적이 없으면 아니다. 작업 이름을 읽을 수 없는 줄은 시각만 본다
+            finished = any(
+                mine(row) and epoch(row.get("epoch")) > ordered and row.get("tag") in ("완료", "병합완료")
+                and task_id(row.get("task")) == told and has_forward(reports, row.get("task"), epoch(row.get("epoch")))
+                for row in reports)
+            late = bool(told and did and told != did) and not finished
+            resting = bool(last) and (not order or said > ordered and not late)
+            if resting and last.get("tag") in ("병합완료", "병합대기", "차단") and when - said <= 300:
                 continue
-            task = (last or {}).get("task") or next((row.get("task", "") for row in reversed(received)
-                                                     if row.get("role") == role), "")
+            first, second = (last, order) if resting else (order, last)
+            raw = [(row or {}).get("task", "") for row in (first, second)]
+            task = next(filter(None, [*map(task_id, raw), *raw]), "")
             reason = terminal.get("reason") or terminal.get("signal") or "원인 미기록"
-            events.append((f"session:{address}:{when}", task, when,
+            # [완료]·[병합완료]를 보내고 쉬다 끝난 세션은 그 보고가 전달됐으면 정상 종료다. 그 밖에는 끝난 뒤의 전달만 센다
+            heard = said if resting and last.get("tag") in ("완료", "병합완료") else when
+            events.append((f"session:{address}:{when}", task, heard,
                            f"{role}({address}) 세션 종료: {reason}; 작업 {task or '미기록'}. 세션 종료는 작업 완료가 아님",
                            "작업 상태 확인"))
 
