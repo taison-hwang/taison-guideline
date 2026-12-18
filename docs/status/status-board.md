@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-18T23:12:00+09:00
+갱신: 2026-12-19T02:10:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -23,6 +23,10 @@
 | RA-FIX-E | root-auth 결함 | 단일 세션(fix/root-auth) | 안내 주석만 반영, 기본값은 사용자 결정 대기 | 없음 | 140a950 |
 | MAC-FIX | macOS 호환 | 단일 세션(fix/root-auth) | 원격 main 반영(e2f95a5) | 없음 | c75c6ec·94c605c·48a22e9, 기준 e669124는 이 기계에서 실패 17 → 0 |
 | RA-FIX-F | root-auth 결함 | 단일 세션(fix/end-report) | 원격 main 반영(21f3a9a) | 없음 | 21f3a9a, smoke 936/0, 실제 hc 터미널로 거짓 경고 2건 → 0건, 독립 리뷰 6차 승인 |
+| RA-FIX-G | root-auth 결함 | 단일 세션(fix/queue-mem-max) | main 병합, push 대기 | 없음 | a6d4909. 새로 깐 프로젝트에서 `herdr-queue run` 직접 호출 시 MemoryMax 50% → harness.env의 4G(systemd-run만 가짜), smoke 973/0, 독립 리뷰 2차 승인. 리눅스에서 상한이 걸리는지는 미확인 |
+| RA-FIX-H | root-auth 결함 | 단일 세션(fix/queue-mem-max) | main 병합, push 대기 | 없음 | ce007fe. hook 실패 세 경우에서 실행 중인 검증 worktree가 지워짐 → 남음, smoke 973/0, 독립 리뷰 승인 |
+| RA-DOC | root-auth 결함 | 단일 세션(fix/ra-docs) | main 병합, push 대기 | 없음 | f9b8833·0f47b53. 지침 네 군데(sync 범위, 경량 작업 정리, 뮤테이션 대기열, 검사 경로 옮기기). 독립 리뷰의 사실 확인 뒤 지적 반영 |
+| SMOKE-FIX | py-port | 단일 세션(fix/queue-mem-max) | main 병합, push 대기 | 없음 | 4233412. 이 기계의 main ce227e8은 smoke 960/1(`__pycache__` 검사), 고친 뒤 실패 0 |
 
 ## 대기
 
@@ -36,5 +40,13 @@
 - 이 저장소가 쓰는 `.agents/` 사본(ead5e74)은 이식 전 판이다. `harness sync`로 새 판을 받을지는 사용자가 정한다.
 - RA-FIX-E: `HERDR_HEAVY_MEM_MAX` 기본값 50%를 낮출지는 사용자 결정이 필요하다(root-auth 사고는 상한에 닿기 전에 기계 전체 메모리가 바닥났다).
 - RA-FIX-F: 무관한 Orchestrator 줄이 작업 ID를 언급해도 전달로 센다. `알림: <ID>` 꼴만 셀지는 사용자 결정이 필요하다. 보고 장부의 본문이 300자에서 잘려 그 뒤의 작업 ID는 못 본다(root-auth Orchestrator 줄 39개 중 38개가 잘려 있다).
+- RA-FIX-G: root-auth의 `HERDR_HEAVY_MEM_MAX=4G`는 직접 부른 `herdr-queue run`(뮤테이션)에 먹히지 않았다. 기본값 50%를 낮출지(RA-FIX-E)는 이 사실을 놓고 다시 정한다.
+- 커밋 없는 작업은 `[진행]`으로 끝내라고 하는데(`herdr-report`가 커밋 없는 `[완료]`를 막는다) `[진행]`은 닫는 보고가 아니라, 그 뒤 워커를 끄면 세션 종료 경고가 난다(root-auth decisions 311·373행, 실제 장부로는 미확인). 커밋 없는 작업의 닫는 보고를 둘지는 사용자 결정이 필요하다.
+- `[병합]`과 `[병합완료]` 사이 Orchestrator의 main 커밋은 글 규칙으로만 막는다(root-auth에서 두 번 어김). hook으로 막을지는 사용자 결정이 필요하다.
+- 검증 모델 설정을 바꿔도 시작 전 검증 요청은 옛 모델로 다시 안내된다(상태 표 S-E대로). 옛 하네스 판 `herdr-verifier.md`는 sync가 사용자 수정으로 보고 갱신하지 않는다. 둘 다 재현했고 고치지 않았다.
+- 검증자가 긴 대기열에서 기다리다 멈추는 고장은 남아 있다. 돌려보내기는 두 번뿐이라 세 번째 멈춤은 ERROR로 닫히고, 검증을 요청할 때 대기열이 붐빈다는 안내도 없다(root-auth 12-05 보고가 바란 것, 코드 읽기로만 확인).
+- root-auth는 다른 기계(`/home/rcmis`)에서 돈다. 그쪽 `herdr-harness-report` 보고는 이 기계의 보고함에 닿지 않아, 지금은 저장소의 `docs/error/`로만 전해진다. 기계가 다를 때의 보고 통로는 정하지 않았다.
+- RA-FIX-G·H·RA-DOC·SMOKE-FIX는 macOS에서만 확인했다. 새 판은 리눅스 미확인인 Python 이식 위에 있다.
+- `herdr-clean`은 요청 파일이 잘렸거나 없으면 전처럼 지운다. 끝 코드 0에 모르는 답을 내는 경우의 시험은 없다.
 - fix/root-auth 전체는 macOS bash 3.2에서만 돌렸다. Linux bash 5에서는 미확인이다.
 - 유료 계정 quota 소진은 미확인이다. KMS U-02 재개는 기존 프로젝트 경로에서 처리한다.

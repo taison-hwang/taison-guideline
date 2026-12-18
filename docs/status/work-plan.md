@@ -39,6 +39,8 @@
 | RA-FIX-E | root-auth 결함 | 뮤테이션 OOM: 무거운 실행 상한 50%가 14GB 기계에서 보호가 되지 못함. 설정 설명에 고정값 안내만 더했다 | 기본값 변경은 사용자 결정 뒤 | 사용자 결정 | `templates/harness.env` |
 | MAC-FIX | macOS 호환 | macOS awk가 UTF-8에서 다른 한글 문자열을 같다고 봐 뒤 검사의 `[완료]`가 가지 않음, bash 3.2의 `$p는`, 시험의 `touch -d` | 이 기계 전체 smoke 실패 0 | 없음 | `core/bin/herdr-report`, `core/bin/herdr-verify`, `core/hooks/worker-turn.sh`, `bin/harness`, `tests/smoke.sh` |
 | RA-FIX-F | root-auth 결함 | `herdr-end-report`의 거짓 `[종료 보고 누락]` 두 가지: 같은 role 이름을 새 터미널이 다시 쓰면 정상 종료한 옛 터미널을 새 작업 이름으로 경고, `[답변] 알림: <작업 ID> …`로 전달한 보고를 못 알아봄 | 실제 hc 터미널에서 고치기 전 거짓 경고 2건·고친 뒤 0건, 진짜 누락은 옳은 작업 이름으로 경고. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-end-report`, `tests/test_end_report.py` |
+| RA-FIX-G | root-auth 결함 | `herdr-queue run`을 직접 부르면 `harness.env`의 `HERDR_HEAVY_MEM_MAX`가 먹히지 않고 늘 50% | 새로 깐 프로젝트에서 직접 불러 herdr-scope에 설정값이 넘어감. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-queue`, `tests/smoke.sh` |
+| RA-FIX-H | root-auth 결함 | `herdr-clean`이 요청 상태를 묻는 hook 호출이 실패해도 실행 중인 검증 worktree를 지움 | hook 실패 때 지우지 않고 알림. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-clean`, `tests/smoke.sh` |
 
 ### 다음 세션 재개 메모
 
