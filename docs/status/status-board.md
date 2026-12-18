@@ -1,15 +1,15 @@
 # 상태판
 
-갱신: 2026-12-18T20:49:47+09:00
+갱신: 2026-12-18T23:12:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| PY-01 | py-port | worker-1·t3p | 완료 | 없음 | 로컬 main 3877533. 전체 smoke PASS(864초)·독립 검증 3회째 PASS. 실제 claude -p 확인은 6574369 기준이라 PY-02에서 다시 확인 |
-| PY-02 | py-port | worker-1·t3p | 완료 | PY-01 | 로컬 main b169b24. 전체 smoke 952/0(635초)·독립 검증 2회째 PASS |
-| PY-03 | py-port | worker-1·t3p | 완료 | PY-02 | 로컬 main 3e3e81b. 전체 smoke 948/0(624초)·독립 검증 PASS. [실제 Claude 세션 확인](../progress/2026-12-17T12-24-45+0900--py-port.md) |
-| PY-04 | py-port | worker-1·t3p | 완료 | PY-03 | 로컬 main 4bdde18. 전체 smoke PASS(623초)·독립 검증 PASS. main에서 `herdr-watch --status \| head -1` 3회 모두 141. [기록](../progress/2026-12-17T13-01-41+0900--py-port.md) |
-| PY-05 | py-port | worker-1·t3p | 완료 | PY-04 | 로컬 main e91b2f9. 전체 smoke PASS(635초)·독립 검증 2회째 PASS. [기록](../progress/2026-12-18T19-24-04+0900--py-port.md) |
-| PY-06 | py-port | worker-1·t3p | 완료 | PY-05 | main 843edfb로 새로 깐 프로젝트의 실제 Claude 세션에서 라벨·hook·첫 임무·보고 도착 확인, 시험 저장소 정리. [기록](../progress/2026-12-18T20-49-47+0900--py-port.md) |
+| PY-01 | py-port | worker-1·t3p | 완료 | 없음 | 로컬 main 08fd7f0(rebase 전 3877533). 전체 smoke PASS(864초)·독립 검증 3회째 PASS. 실제 claude -p 확인은 6574369 기준이라 PY-02에서 다시 확인 |
+| PY-02 | py-port | worker-1·t3p | 완료 | PY-01 | 로컬 main c836070(rebase 전 b169b24). 전체 smoke 952/0(635초)·독립 검증 2회째 PASS |
+| PY-03 | py-port | worker-1·t3p | 완료 | PY-02 | 로컬 main 847405b(rebase 전 3e3e81b). 전체 smoke 948/0(624초)·독립 검증 PASS. [실제 Claude 세션 확인](../progress/2026-12-17T12-24-45+0900--py-port.md) |
+| PY-04 | py-port | worker-1·t3p | 완료 | PY-03 | 로컬 main 307bea0(rebase 전 4bdde18). 전체 smoke PASS(623초)·독립 검증 PASS. main에서 `herdr-watch --status \| head -1` 3회 모두 141. [기록](../progress/2026-12-17T13-01-41+0900--py-port.md) |
+| PY-05 | py-port | worker-1·t3p | 완료 | PY-04 | 로컬 main af917cb(rebase 전 e91b2f9). 전체 smoke PASS(635초)·독립 검증 2회째 PASS. [기록](../progress/2026-12-18T19-24-04+0900--py-port.md) |
+| PY-06 | py-port | worker-1·t3p | 완료 | PY-05 | main 19ec212(rebase 전 843edfb)로 새로 깐 프로젝트의 실제 Claude 세션에서 라벨·hook·첫 임무·보고 도착 확인, 시험 저장소 정리. [기록](../progress/2026-12-18T20-49-47+0900--py-port.md) |
 | TGH-VERIFY-PREP-01 | 복구 | worker-2·t1ky | 완료 | 없음 | f70169d에 포함, 준비 검사·독립 검증 PASS |
 | TGH-VERIFY-FIX-01 | 복구 | worker-2·t1ky | 완료 | PREP-01 | f70169d 병합, smoke 691/0·독립 검증 PASS |
 | TGH-VERIFY-MERGE-PREP-01 | 복구 | worker-2·t1ky | 완료 | FIX-01 | f70169d 통합·병합, 원문 및 링크 보존 |
