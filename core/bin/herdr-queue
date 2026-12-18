@@ -26,12 +26,14 @@ HERDR_QUEUE_WAIT_DIR이 있으면 그 폴더에 기다린 구간("시작 [끝]" 
 기록 위치: HERDR_HEAVY_DIR(기본 ~/.claude/herdr/heavy). 프로세스가 죽은 표는 다음 사람이 치운다.
 
 설정 값(HERDR_HEAVY_SLOTS·HERDR_HEAVY_MIN_MEM_GB·HERDR_HEAVY_MAX_LOAD)은 기다리는 동안에도 돌 때마다 다시 읽는다.
+HERDR_HEAVY_MEM_MAX는 명령을 시작할 때 한 번 읽는다.
 우선순위(앞이 이긴다):
-  1. HERDR_HEAVY_FORCE_SLOTS·HERDR_HEAVY_FORCE_MIN_MEM_GB·HERDR_HEAVY_FORCE_MAX_LOAD 환경 변수 — 시험·급할 때 강제로 덮어쓴다
+  1. HERDR_HEAVY_FORCE_SLOTS·HERDR_HEAVY_FORCE_MIN_MEM_GB·HERDR_HEAVY_FORCE_MAX_LOAD·HERDR_HEAVY_FORCE_MEM_MAX 환경 변수 — 시험·급할 때 강제로 덮어쓴다
   2. 설정 파일의 값 — 기본은 이 스크립트 옆의 ../harness.env, HERDR_HEAVY_ENV_FILE 로 바꿀 수 있다.
      셸 문법(KEY=VALUE, 주석, 따옴표, export)으로 읽기만 하고 실행하지 않는다. 빈 값은 없는 것으로 본다
   3. 같은 이름의 환경 변수(herdr-check 가 넘긴 값 등)
-  4. 기본값: 자리 1, 가드 끔. 숫자가 아닌 값도 기본값으로 본다
+  4. 기본값: 자리 1, 가드 끔, 메모리 상한 50%. 자리와 가드는 숫자가 아닌 값도 기본값으로 본다.
+     메모리 상한은 8G·50%·0(상한 없음) 꼴이 아니면 3번으로 넘어간다
 가용 메모리는 리눅스에선 /proc/meminfo 의 MemAvailable, macOS 에선 vm_stat 의 free+inactive+speculative 쪽수×쪽 크기다.
 값을 못 읽으면 메모리 가드는 막지 않는다.
 """
@@ -58,7 +60,7 @@ GONE = {"drop": DROPPED, "superseded": SUPERSEDED}
 
 ENV_FILE = os.environ.get("HERDR_HEAVY_ENV_FILE") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness.env")
-SETTINGS = ("HERDR_HEAVY_SLOTS", "HERDR_HEAVY_MIN_MEM_GB", "HERDR_HEAVY_MAX_LOAD")
+SETTINGS = ("HERDR_HEAVY_SLOTS", "HERDR_HEAVY_MIN_MEM_GB", "HERDR_HEAVY_MAX_LOAD", "HERDR_HEAVY_MEM_MAX")
 
 
 def read_env_file(path):
@@ -90,6 +92,15 @@ def setting(name):
     if forced:
         return forced.strip()
     return (read_env_file(ENV_FILE).get(name) or os.environ.get(name) or "").strip()
+
+
+def mem_max():
+    """herdr-scope에 넘길 메모리 상한. 설정 파일은 실행하지 않고 읽으므로 셸 문법이 든 값은 그대로 쓰지 못한다.
+    그때와 값이 없을 때는 환경 변수(herdr-check가 설정 파일을 셸로 풀어 넘긴 값. 빈 값이면 상한 없음)를 쓴다."""
+    value = setting("HERDR_HEAVY_MEM_MAX")
+    if re.fullmatch(r"[0-9.]+[KMGT%]?|infinity", value):
+        return value
+    return os.environ.get("HERDR_HEAVY_MEM_MAX", "50%")
 
 
 def env_num(name, default):
@@ -320,7 +331,7 @@ def cmd_run(a):
         command = a.command
         if os.access(scope, os.X_OK):
             # 자기 cgroup에서 메모리 상한을 두고 돈다. herdr-scope는 exec로 바뀌므로 PID·프로세스 묶음이 그대로다
-            command = [scope, f"{project}-{a.role}-heavy", os.environ.get("HERDR_HEAVY_MEM_MAX", "50%"), "--"] + a.command
+            command = [scope, f"{project}-{a.role}-heavy", mem_max(), "--"] + a.command
         child = subprocess.Popen(command, start_new_session=True, stdout=out, stderr=subprocess.STDOUT if out else None)
         try:
             return child.wait(timeout=a.timeout if a.timeout and a.timeout > 0 else None)

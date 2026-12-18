@@ -1012,6 +1012,28 @@ wait_for '시작을 미룬다' "$WORK/qg.err"
 check "시작 가드를 넘지 못하면 자리를 쥐고 기다림" "grep -q '1분 부하' '$WORK/qg.err' && '$Q' | grep -qE '실행 +demo/g'"
 kill "$gpid"; wait "$gpid" 2>/dev/null
 check "중단되면 자리를 내놓음" "[ \"\$('$Q' ahead)\" = 0 ]"
+# 메모리 상한: 직접 부른 herdr-queue도 옆의 harness.env 값을 herdr-scope에 넘긴다(herdr-check를 거치지 않는 뮤테이션 등)
+QM="$WORK/qm"; mkdir -p "$QM/bin"; cp "$Q" "$QM/bin/herdr-queue"
+printf '#!/bin/bash\necho "$2" >"%s/max"; shift 3; exec "$@"\n' "$QM" >"$QM/bin/herdr-scope"; chmod +x "$QM/bin/herdr-scope"
+# 바깥 값(herdr-check가 이 저장소의 harness.env에서 넘긴 값)에 기대지 않게 이 변수들을 지우고 부른다
+qm_max() { rm -f "$QM/max"; env -u HERDR_HEAVY_MEM_MAX -u HERDR_HEAVY_FORCE_MEM_MAX -u HERDR_HEAVY_ENV_FILE "$@" "$QM/bin/herdr-queue" run --role m -- true 2>/dev/null; cat "$QM/max" 2>/dev/null; }
+check "메모리 상한: 설정이 없으면 50%" "[ \"\$(qm_max)\" = 50% ]"
+check "메모리 상한: 환경 변수 값(herdr-check가 넘긴 값)" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=3G)\" = 3G ]"
+check "메모리 상한: 빈 환경 변수는 전처럼 상한 없음(herdr-check가 넘긴 빈 값)" "[ -z \"\$(qm_max HERDR_HEAVY_MEM_MAX=)\" ] && [ -f '$QM/max' ]"
+echo 'HERDR_HEAVY_MEM_MAX=4G # 고정값' >"$QM/harness.env"
+check "메모리 상한: 직접 불러도 harness.env 값" "[ \"\$(qm_max)\" = 4G ]"
+check "메모리 상한: harness.env가 환경 변수보다 앞" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=3G)\" = 4G ]"
+check "메모리 상한: HERDR_HEAVY_FORCE_MEM_MAX가 가장 앞" "[ \"\$(qm_max HERDR_HEAVY_FORCE_MEM_MAX=2G)\" = 2G ]"
+echo 'HERDR_HEAVY_MEM_MAX=30%' >"$QM/harness.env"
+check "메모리 상한: 퍼센트 값" "[ \"\$(qm_max)\" = 30% ]"
+echo 'HERDR_HEAVY_MEM_MAX=4G; export HERDR_HEAVY_MEM_MAX' >"$QM/harness.env"
+check "메모리 상한: 뒤에 명령이 붙은 값은 환경 변수로" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=3G)\" = 3G ]"
+echo 'HERDR_HEAVY_MEM_MAX=0' >"$QM/harness.env"
+check "메모리 상한: 0은 그대로 넘김(상한 없음)" "[ \"\$(qm_max)\" = 0 ]"
+echo 'HERDR_HEAVY_MEM_MAX=${BIG:-4G}' >"$QM/harness.env"
+check "메모리 상한: 셸 문법이 든 값은 herdr-check가 풀어 넘긴 환경 변수로" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=4G)\" = 4G ] && [ \"\$(qm_max)\" = 50% ]"
+echo 'HERDR_HEAVY_MEM_MAX=' >"$QM/harness.env"
+check "메모리 상한: 빈 값은 없는 것으로 봄" "[ \"\$(qm_max)\" = 50% ]"
 
 echo "== 가벼운 검사와 무거운 검사"
 export HERDR_ROLE=worker-8; cd "$F"; rm -f count.log "$D/.worker-8.check"
