@@ -137,6 +137,29 @@ class FileToolsTest(unittest.TestCase):
         self.assertEqual([h.nonempty(p) for p in (empty, full, os.path.join(self.dir, "none"))], [False, True, False])
 
 
+class EnvFileZeroTest(unittest.TestCase):
+    def zero(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "harness.env")
+            if text is not None:
+                with open(path, "wb") as f:
+                    f.write(text)
+            with mock.patch.object(h, "ENV_FILE", path):
+                return h.env_file_zero("HERDR_X")
+
+    def test_only_a_whole_line_that_sets_zero_counts(self):
+        for text in (b"HERDR_X=0\n", b"A=1\nHERDR_X='0'\n", b'HERDR_X="0"  \n', b"HERDR_X=0", b"\xff\nHERDR_X=0\r\n"):
+            with self.subTest(text=text):
+                self.assertIs(self.zero(text), True)
+        for text in (b"", b"HERDR_X=1\n", b"HERDR_X=00\n", b"HERDR_X=0 # \xeb\x81\x94\n", b" HERDR_X=0\n", b"export HERDR_X=0\n",
+                     b"HERDR_XY=0\n"):
+            with self.subTest(text=text):
+                self.assertIs(self.zero(text), False)
+
+    def test_missing_file_is_none(self):
+        self.assertIsNone(self.zero(None))
+
+
 class FailOpenTest(unittest.TestCase):
     def ends(self, body):
         code = "import sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h\ndef main():\n    %s\nh.fail_open(main)" % body

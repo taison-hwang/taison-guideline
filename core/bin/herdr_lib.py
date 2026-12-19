@@ -344,6 +344,16 @@ def load_env(defaults, names=(), keep_env=(), flags=""):
     return got
 
 
+def env_file_zero(name):
+    """harness.env에 NAME=0 줄(따옴표 허용)이 있는가. 파일을 열지 못하면 None.
+    도구 호출마다 뜨는 hook이 스위치 하나를 볼 때 쓴다: load_env는 bash를 띄운다"""
+    try:
+        with open(ENV_FILE, encoding="utf-8", errors="replace") as f:
+            return any(re.match(r"%s=['\"]?0['\"]?\s*$" % name, line) for line in f)
+    except OSError:
+        return None
+
+
 _SHELL_OWN = ("SHLVL", "_", "PWD", "OLDPWD")
 
 
