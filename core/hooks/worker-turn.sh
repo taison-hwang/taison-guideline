@@ -29,6 +29,7 @@ ORDER = re.compile(r"(?:^|\n|>)\s*\[(배정|병합)\]")
 ASSIGN = re.compile(ORDER.pattern + r"\s+(\S+)")
 CONTINUES = re.compile(r"이어서\s*:\s*(\S+)")
 WRAPPED = re.compile(r"\s*<hc\b[^>]*>((?:(?!<hc\b).)*)</hc>\s*\Z", re.S)
+PASTED = re.compile(r"\n*</?pasted_content\b[^>]*>\n?")  # Claude Code가 긴 붙여넣기를 감싼다. id는 낼 때마다 바뀐다
 BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin")
 
 
@@ -96,6 +97,24 @@ def finished(hd, role, task, assigned):
     return bool(rep) and rep[4] in ("병합완료", "병합대기") and rep[0].isdigit() and int(rep[0]) >= assigned
 
 
+def typed_after(text, left):
+    """막힌 글(left)이 입력창에 남아 있는 사이에 온 메시지는 그 뒤에 붙어 한 입력으로 온다. 붙어 온 글, 없으면 빈 글"""
+    m = left and re.match(r"\s*".join(map(re.escape, left.split())), text)
+    return text[m.end():].strip() if m else ""
+
+
+def hand_over(text, hd, role, *args):
+    """막을 글을 적어 두고(herdr-requeue가 입력창을 비우며 지운다) 뒷일을 떼어 낸다"""
+    h.write(h.blocked_input(hd, role), text)
+    subprocess.run([BIN + "/herdr-detach", "--append", os.path.join(hd, "requeue.log"), BIN + "/herdr-requeue", *args],
+                   stdout=subprocess.DEVNULL, check=True)
+
+
+def unwrap(text):
+    wrapped = WRAPPED.match(text)
+    return wrapped.group(1) if wrapped else text
+
+
 def assign_gate(full, role, hd, sid):
     """무관한 [배정]을 하던 작업의 맥락 위에서 시작하지 않게 막는다(사용자 결정 2026-12-20). 막으면 이유, 아니면 None.
     관련이 있는지는 보내는 쪽만 안다: `이어서: <이 세션이 받은 작업 ID>` 줄이 있어야 이어 받고, 없으면 무관한 것으로 본다"""
@@ -108,8 +127,7 @@ def assign_gate(full, role, hd, sid):
         return None
     if h.source_env(os.path.join(BIN, "..", "harness.env"), {"HERDR_ASSIGN_GATE": "1"}, quiet=True)["HERDR_ASSIGN_GATE"] == "0":
         return None
-    wrapped = WRAPPED.match(full)
-    args = ["--turn", str(h.mtime_ns(turn_files(hd, role)[0])), "--", task, wrapped.group(1) if wrapped else full]
+    args = ["--turn", str(h.mtime_ns(turn_files(hd, role)[0])), "--", task, unwrap(full)]
     still_open = [t for t, at in earlier.items() if not finished(hd, role, t, at)]
     bundled = [o for o in orders if o != ("배정", task)]
     why = []
@@ -119,8 +137,7 @@ def assign_gate(full, role, hd, sid):
         why.append("한 입력으로 함께 온 %s도 시작하지 않았으니 따로 다시 보낸다" % ", ".join("[%s] %s" % o for o in bundled))
     if why:
         args = ["--reject", ". ".join(why)] + args
-    subprocess.run([BIN + "/herdr-detach", "--append", os.path.join(hd, "requeue.log"), BIN + "/herdr-requeue"] + args,
-                   stdout=subprocess.DEVNULL, check=True)
+    hand_over(full, hd, role, *args)
     return ("이 세션이 하던 작업과 무관한 배정이라 Orchestrator에 돌려준다" if why
             else "이 세션이 하던 작업과 무관한 배정이라 정리(/clear)한 뒤 다시 넣는다")
 
@@ -158,7 +175,14 @@ def start(full, role, hd, sid):
     # 말머리·작업 ID·등급은 앞 2000바이트에서 찾고, 독립 검증 항목과 남기는 원문은 자르지 않은 full을 쓴다. 원문에 길이 상한을 두면
     # 뒤쪽 독립 검증 항목이 잘려 검증이 그 항목을 놓친다(ohmystock AU-14, 22161바이트)
     prompt = h.cut_bytes(full, 2000)
-    refused = assign_gate(full, role, hd, sid)
+    text = PASTED.sub("", full).strip()
+    late = typed_after(text, h.read(h.blocked_input(hd, role)))
+    if late:
+        if late != "/clear":
+            hand_over(text, hd, role, "--resend=" + unwrap(late))
+        block("앞서 막은 배정이 입력창에 남아 있는 사이에 온 메시지라 떼어 다시 넣는다")
+        return
+    refused = assign_gate(text, role, hd, sid)
     if refused:
         block(refused)
         return

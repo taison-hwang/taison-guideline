@@ -536,6 +536,11 @@ def _limits_dir():
     return os.path.join(os.environ.get("HOME", HOME), ".claude", "herdr", "model-limits")
 
 
+def blocked_input(hd, role):
+    """worker-turn.sh가 막아 워커의 입력창에 남아 있는 글. herdr-requeue가 입력창을 비우면 지운다"""
+    return os.path.join(hd, ".%s.blocked" % role)
+
+
 def mtime_ns(path):
     try:
         return os.stat(path).st_mtime_ns

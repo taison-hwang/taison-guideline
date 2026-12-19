@@ -51,7 +51,7 @@ class GateCase(unittest.TestCase):
         (self.root / "stub").mkdir()
         self.stub(self.root / "stub/hc", HC_STUB)
         self.env = dict(os.environ, HOME=str(self.root), STUB=str(self.root), HERDR_ROLE="worker-1", HERDR_PROJECT="demo",
-                        HC_TERMINAL_ID="t2", HERDR_REQUEUE_SETTLE="0", PATH="%s:%s" % (self.root / "stub", os.environ["PATH"]))
+                        HC_TERMINAL_ID="t2", HERDR_REQUEUE_SETTLE="0", HERDR_REQUEUE_DELIVERY="0.2", PATH="%s:%s" % (self.root / "stub", os.environ["PATH"]))
 
     def stub(self, path, text):
         path.write_text(text)
@@ -112,7 +112,7 @@ class AssignGateTest(GateCase):
     def test_other_task_is_cleared_and_resent_unwrapped_when_the_earlier_one_is_merged(self):
         self.assertPasses("[배정] A-1 시작한다")
         self.finish("A-1")
-        self.assertBlocks('<hc from="t1">[배정] B-2 첫 줄\n둘째 줄</hc>')
+        self.assertBlocks('\n\n<pasted_content id="e6a5">\n<hc from="t1">[배정] B-2 첫 줄\n둘째 줄</hc>\n</pasted_content id="e6a5">')
         self.assertEqual(self.wait_for(lambda: self.calls("clear")), [["--if-idle", "--terminal", "t2", "--send", "[배정] B-2 첫 줄\n둘째 줄", "worker-1"]])
 
     def test_the_resent_assignment_passes_because_clear_gave_a_new_session(self):
@@ -166,6 +166,31 @@ class AssignGateTest(GateCase):
                 self.assertIn("[병합] A-1", note)
         self.assertEqual(self.calls("clear"), [])
 
+    def test_message_glued_to_the_blocked_text_is_cut_off_and_sent_again(self):
+        self.assertPasses("[배정] A-1 시작한다")
+        blocked = '<pasted_content id="%s">\n<hc from="t1">[배정] B-2 한다\n둘째  줄.</hc>\n</pasted_content id="%s">'
+        self.assertBlocks(blocked % ("a1", "a1"), HERDR_REQUEUE_SETTLE="1")
+        self.assertBlocks("\n\n" + blocked % ("b2", "b2") + '<hc from="t1">[배정] A-1 보완한다</hc>', HERDR_REQUEUE_SETTLE="1")
+        self.assertEqual(self.wait_for(lambda: self.sent("t2")), ["[배정] A-1 보완한다"])
+        self.wait_for(self.sent)
+        time.sleep(0.3)
+        self.assertEqual(len(self.sent()), 1)
+        self.assertIn("[반려] worker-1 B-2", self.sent()[0])
+
+    def test_clear_typed_after_the_blocked_text_is_not_sent_as_a_message(self):
+        self.assertPasses("[배정] A-1 시작한다")
+        self.assertBlocks("[배정] B-2 한다", HERDR_REQUEUE_SETTLE="1")
+        self.assertBlocks("[배정] B-2 한다/clear", HERDR_REQUEUE_SETTLE="1")
+        self.wait_for(self.sent)
+        time.sleep(0.3)
+        self.assertEqual((self.sent("t2"), len(self.sent())), ([], 1))
+
+    def test_same_assignment_with_an_added_line_is_not_cut_once_the_input_is_empty(self):
+        self.assertPasses("[배정] A-1 시작한다")
+        self.assertBlocks("[배정] B-2 한다")
+        self.wait_for(self.sent)
+        self.assertPasses("[배정] B-2 한다\n이어서: A-1")
+
     def test_turned_off_by_setting(self):
         (self.agents / "harness.env").write_text("HERDR_ASSIGN_GATE=0\n")
         self.assertPasses("[배정] A-1 시작한다")
@@ -199,8 +224,7 @@ class RequeueTest(GateCase):
         (self.handoff / "assign/worker-1").mkdir(parents=True)
         (self.handoff / "assign/worker-1/B-2.txt").write_text('<hc from="t2">[배정] B-2 한다</hc>\n')
         (self.handoff / "received.tsv").write_text("head\n%d\tx\tworker-1\ts2\t배정\tB-2\t일반\t\n" % (time.time() + 5))
-        for text in ("[배정] B-2 한다", "[배정] B-2 한다/clear"):
-            self.assertEqual(self.requeue("--turn", "0", text=text).returncode, 0)
+        self.assertEqual(self.requeue("--turn", "0").returncode, 0)
         self.assertEqual(self.sent(), [])
         self.requeue("--turn", "0", text="[배정] B-2 다른 내용")
         self.assertIn("[반려]", self.sent()[0])
