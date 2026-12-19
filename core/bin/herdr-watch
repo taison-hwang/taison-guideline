@@ -195,14 +195,17 @@ def hc_ls(*args):
     return h.run(["hc", "ls", "--json"] + list(args))
 
 
+def members(ts):
+    """jq의 .[]?: 객체는 값들, 배열은 원소들, 그 밖은 없음"""
+    return list(ts.values()) if isinstance(ts, dict) else ts if isinstance(ts, list) else []
+
+
 def enrich(text):
     """hc ls 결과 → 터미널마다 hc get으로 읽은 배열(오래된 순). hc ls는 시각·라벨을 주지 않는다"""
     vals, _ = parse_json(text)
     addrs = []
     for v in vals[:1] if vals else []:
-        ts = v.get("terminals") if isinstance(v, dict) else None
-        items = ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []
-        for t in items:
+        for t in members(v.get("terminals") if isinstance(v, dict) else None):
             if t is None or isinstance(t, dict):
                 addrs += jq_str(get(t, "address")).split()
     got = ""
@@ -229,9 +232,7 @@ def live_count(role):
             return 0
         n = 0
         for v in vals:
-            ts = get(v, "terminals")
-            items = ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []
-            n = sum(1 for t in items if get(t, "state") != "finished")
+            n = sum(1 for t in members(get(v, "terminals")) if get(t, "state") != "finished")
         return n if rc == 0 else 0
     except ValueError:
         return 0
@@ -320,10 +321,9 @@ def lost_with(last):
         fin = []
         for v in vals:
             ts = get(v, "terminals")
-            items = ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else [] if ts is None else None
-            if items is None:
+            if ts is not None and not isinstance(ts, (dict, list)):
                 return ""
-            fin += [t for t in items if get(t, "state") == "finished"]
+            fin += [t for t in members(ts) if get(t, "state") == "finished"]
         out = []
         f = h.jq_alt(last.get("finished_ms"), 0)
         for r in enrich(json.dumps({"terminals": fin})):
