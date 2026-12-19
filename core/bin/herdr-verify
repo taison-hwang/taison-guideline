@@ -518,43 +518,42 @@ def jq_e(path, test):
         return False
 
 
-def _hooks_of(d, event):
-    return h.jq_iter_try(h.jq_index(h.jq_index(d, "hooks"), event))
+def _has_hook(d, event, in_group, is_hook):
+    """설정 d의 event 묶음 가운데 in_group인 것에 is_hook인 hook이 있는지.
+    찾은 뒤에도 끝까지 본다: jq 식처럼 뒤 항목이 틀린 꼴이면 오류(JqError)로 끝나야 한다"""
+    found = False
+    for g in h.jq_iter_try(h.jq_index(h.jq_index(d, "hooks"), event)):
+        if in_group(g):
+            for hk in h.jq_iter_try(h.jq_index(g, "hooks")):
+                if is_hook(hk):
+                    found = True
+    return found
+
+
+def _matches_agent(g):
+    m = h.jq_alt(h.jq_index(g, "matcher"), "")
+    if not isinstance(m, str):
+        raise h.JqError
+    return "Agent" in m
+
+
+def _runs(part):
+    return lambda hk: h.jq_contains(h.jq_index(hk, "command"), part)
 
 
 def _pre_agent(d):
-    n = 0
-    for g in _hooks_of(d, "PreToolUse"):
-        m = h.jq_alt(h.jq_index(g, "matcher"), "")
-        if not isinstance(m, str):
-            raise h.JqError
-        if "Agent" in m:
-            for hk in h.jq_iter_try(h.jq_index(g, "hooks")):
-                if h.jq_contains(h.jq_index(hk, "command"), "verify-agent.py pre"):
-                    n += 1
-    return n > 0
+    return _has_hook(d, "PreToolUse", _matches_agent, _runs("verify-agent.py pre"))
 
 
 def _stop_agent(d):
-    n = 0
-    for g in _hooks_of(d, "SubagentStop"):
-        for hk in h.jq_iter_try(h.jq_index(g, "hooks")):
-            if h.jq_contains(h.jq_index(hk, "command"), "verify-agent.py stop"):
-                n += 1
-    return n > 0
+    return _has_hook(d, "SubagentStop", lambda g: True, _runs("verify-agent.py stop"))
 
 
 _FAIL_HOOK = {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/verify-agent.py fail", "timeout": h.Num("60")}
 
 
 def _fail_agent(d):
-    n = 0
-    for g in _hooks_of(d, "PostToolUseFailure"):
-        if h.jq_eq(h.jq_index(g, "matcher"), "Agent"):
-            for hk in h.jq_iter_try(h.jq_index(g, "hooks")):
-                if h.jq_eq(hk, _FAIL_HOOK):
-                    n += 1
-    return n > 0
+    return _has_hook(d, "PostToolUseFailure", lambda g: h.jq_eq(h.jq_index(g, "matcher"), "Agent"), lambda hk: h.jq_eq(hk, _FAIL_HOOK))
 
 
 def agent_unready():
