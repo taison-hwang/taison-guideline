@@ -124,19 +124,6 @@ def read_bytes(path):
         return f.read()
 
 
-def write_text(path, text):
-    with open(path, "wb") as f:
-        f.write(text.encode("utf-8", "surrogateescape"))
-
-
-def is_s(path):
-    """[[ -s path ]]"""
-    try:
-        return os.stat(path).st_size > 0
-    except OSError:
-        return False
-
-
 def rm_rf(path):
     if os.path.isdir(path) and not os.path.islink(path):
         shutil.rmtree(path, ignore_errors=True)
@@ -262,7 +249,7 @@ tsv = dir_ + "/verdicts.tsv"
 safe = h.safe(task)
 common = git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
 main = os.path.dirname(common)
-if criteria and mode != "status" and is_s("%s/assign/%s/%s.txt" % (dir_, ROLE, safe)):
+if criteria and mode != "status" and h.nonempty("%s/assign/%s/%s.txt" % (dir_, ROLE, safe)):
     err("[배정] 원문이 저장돼 있어 --criteria를 쓰지 않는다(수용 기준은 원문으로만 정한다): %s/assign/%s/%s.txt" % (dir_, ROLE, safe))
     sys.exit(2)
 
@@ -315,10 +302,6 @@ def tsv_rows():
     rows = h.awk_rows(tsv) or []
     blank = [""] * len(Row._fields)
     return [Row(*(r.split("\t") + blank)[:len(blank)]) for r in rows[1:]]
-
-
-def col(f, i):
-    return f[i - 1] if len(f) >= i else ""
 
 
 def verdict_of():
@@ -427,8 +410,8 @@ def assigned_at():
     at = ""
     for r in rows:
         f = r.split("\t")
-        if col(f, 5) == "배정" and h.awk_eq(col(f, 6), task):
-            at = col(f, 1)
+        if h.col(f, 5) == "배정" and h.awk_eq(h.col(f, 6), task):
+            at = h.col(f, 1)
     return h.awk_num(h.awk_fmt(h.awk_num(at)) or "0")
 
 
@@ -612,7 +595,7 @@ def read_spec(soft=False):
     재배정과 겹쳐도 옛 원문으로 요청을 만들지 않게, 작업 잠금을 쥔 뒤에 읽는다(probe는 잠금 없이 읽기만)"""
     global spec, spec_sha
     assign = criteria or "%s/assign/%s/%s.txt" % (dir_, ROLE, safe)
-    if not is_s(assign):
+    if not h.nonempty(assign):
         if soft:
             return False
         err("[배정] 원문을 찾지 못했다(%s). --criteria <파일>로 [배정]의 목표·수용 기준을 그대로 넘긴다." % assign)
@@ -731,7 +714,7 @@ def agent_create(prior=""):
     rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
     f = "%s/%s.json" % (areq, rid)
     os.makedirs(areq, exist_ok=True)
-    write_text(wt + "/.herdr-owner", "agent:%s\n" % rid)  # 이 실행이 끝나도 검증 worktree를 지우지 않는다(요청이 끝나면 hook이 지운다)
+    h.write(wt + "/.herdr-owner", "agent:%s\n" % rid)  # 이 실행이 끝나도 검증 worktree를 지우지 않는다(요청이 끝나면 hook이 지운다)
     d = {"id": jq_arg(rid), "project": jq_arg(PROJECT), "role": jq_arg(ROLE), "task": jq_arg(task), "sha": sha, "base": base,
          "patch": patch, "round": n, "record": jq_arg(record), "wt": jq_arg(wt), "out_file": jq_arg(out_file),
          "common": jq_arg(common), "prompt": jq_arg(prompt), "model": jq_arg(model), "effort": jq_arg(effort), "status": "pending",
@@ -869,7 +852,7 @@ if call(["git", "worktree", "add", "-q", "--detach", wt, sha]) != 0:
     sys.exit(2)
 # 끝날 때(끝 신호 포함)는 이 실행이 만든 폴더만 지운다. 표를 넣어 두고, 같은 경로에 다른 실행이 새로 만든 폴더면 남긴다
 own = "%d-%d-%d" % (os.getpid(), int(time.time()), int.from_bytes(os.urandom(2), "big") % 32768)
-write_text(wt + "/.herdr-owner", own + "\n")
+h.write(wt + "/.herdr-owner", own + "\n")
 
 
 def cleanup():
@@ -904,9 +887,9 @@ def make_prompt():
 - 끝나면 최종 보고(마지막 메시지)의 마지막 줄에 판정 줄을 한 번 더 쓴다.
 """.format(wt=wt, sha=sha, base=base, bin=BIN, role=ROLE, limit=limit, out_file=out_file)
     # 검증 위치의 사본은 검증받는 변경이 고쳤을 수 있어, 그 저장소의 메인 체크아웃 파일을 가리킨다
-    if is_s(main + "/.agents/project/instructions.md"):
+    if h.nonempty(main + "/.agents/project/instructions.md"):
         out += "- 프로젝트 공통 지침: %s/.agents/project/instructions.md 를 읽고 그 규약·검사 명령을 기준으로 삼는다. 이 위치 안의 사본이 아니라 그 경로의 파일을 본다.\n" % main
-    if is_s(main + "/.agents/project/verifier.md"):
+    if h.nonempty(main + "/.agents/project/verifier.md"):
         out += "- 프로젝트 검증 지침: %s/.agents/project/verifier.md 를 읽고 그 항목도 확인한다. 이 위치 안의 사본이 아니라 그 경로의 파일을 본다.\n" % main
     if agent:
         out += ("- 너는 작성 세션 안의 서브에이전트(herdr-verifier)로 돈다. 작업 폴더가 위 위치가 아니므로 명령은 모두 cd %s && … 로 실행한다. 판정은 하네스가 네 최종 보고(SubagentHandback으로 넘기면 그 message, 아니면 마지막 메시지)의 마지막 줄로 기록한다. herdr-report·hc로 보고하지 않는다.\n" % wt)
@@ -1039,7 +1022,7 @@ def watchdog(apid, start):
         if not why_:
             continue
         # 잰 때(now)를 함께 적는다. 끝난 뒤에 잰 사유는 아래에서 버린다
-        write_text(waitdir + "/.reason", "%s %s %s %s\n" % (why_, used, waited, now))
+        h.write(waitdir + "/.reason", "%s %s %s %s\n" % (why_, used, waited, now))
         try:
             os.kill(apid, signal.SIGTERM)  # timeout이 받아 검증 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
         except OSError:
@@ -1089,7 +1072,7 @@ def session(agent_argv):
         os.setpgid(c, c)  # 셸처럼 부모도 묶음을 정한다: 자식이 정하기 전에 묶음째 끊어도 빠지지 않게
     except OSError:
         pass
-    write_text(waitdir + "/.child", "%d\n" % c)
+    h.write(waitdir + "/.child", "%d\n" % c)
 
     def pass_term(*_):
         try:
@@ -1099,7 +1082,7 @@ def session(agent_argv):
     signal.signal(signal.SIGTERM, pass_term)
     signal.signal(signal.SIGINT, pass_term)
     r = h.rc_of(p.wait())
-    write_text(waitdir + "/.end", now_f() + "\n")
+    h.write(waitdir + "/.end", now_f() + "\n")
 
     # timeout이 만든 프로세스 묶음(그 PID)에 아직 산 것이 있으면(검증자가 띄운 대기열 명령 등) 끝내고 빌 때까지 기다린다
     def group_alive():
@@ -1202,11 +1185,11 @@ def stopped_by(end, used, waited):
 def keep_record(timed_out, spent):
     """검증자가 남긴 것을 기록 파일로 옮기고 그 판정을 낸다. 채택할 판정이 없으면 기록 앞에 ERROR 머리(spent: 끝 코드와 걸린 시간)를 붙이고 ERROR"""
     # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지
-    src = out_file if is_s(out_file) else last_msg if is_s(last_msg) else wt + "/.herdr-stdout"
+    src = out_file if h.nonempty(out_file) else last_msg if h.nonempty(last_msg) else wt + "/.herdr-stdout"
     try:
         shutil.copyfile(src, record)
     except OSError:
-        write_text(record, "")
+        h.write(record, "")
     result = verdict_in(record)
     # 시간 초과(실행·대기 상한, 바깥 timeout)로 끝났으면 기록에 판정 줄이 있어도 채택하지 않는다.
     # 상한 뒤에 쓴 판정이거나, 먼저 써 두고 확인을 끝내지 못한 판정이다
@@ -1231,7 +1214,7 @@ def run_agent():
     """지금 tool·model·effort로 검증 세션을 돌리고 기록을 남긴다 → Outcome"""
     say("독립 검증: %s %s · %s %s/%s · 범위 %s..%s · %d회째" % (task, sha[:12], tool, model, effort, base[:12], sha[:12], n))
     start = now_f()
-    write_text(wt + "/.herdr-prompt.md", prompt + "\n")
+    h.write(wt + "/.herdr-prompt.md", prompt + "\n")
     rc, end = launch(session_argv(), start)
     # 끝난 때로 다시 잰다. 감시 프로세스가 자는 사이에 상한을 넘기고 끝났어도 시간 초과다
     waited = queue_waited(end)
@@ -1281,12 +1264,12 @@ if outcome.result == "ERROR" and tool == "codex" and outcome.rc != 124:
         failed = h.cat(record)
         call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
         call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
-        write_text(wt + "/.herdr-owner", own + "\n")  # clean이 지운 표를 다시 넣는다: 보류(끝 코드 7)로 끝나도 이 실행이 worktree를 거둔다
+        h.write(wt + "/.herdr-owner", own + "\n")  # clean이 지운 표를 다시 넣는다: 보류(끝 코드 7)로 끝나도 이 실행이 worktree를 거둔다
         read_spec(soft=True)  # codex가 도는 사이 재배정됐으면 새 원문으로 요청을 만든다(옛 원문을 넘기지 않게)
         use_agent()  # 워커가 Claude Code면 내장 Agent로(쓸 수 없으면 보류)
         if agent:
             prompt = make_prompt()  # 내장 Agent용으로 다시 만든다(첫 검증이면 메모를 빼고, 위치·시간 안내를 바꾼다)
-            write_text(record[:-3] + "-codex.md", failed + "\n")
+            h.write(record[:-3] + "-codex.md", failed + "\n")
             agent_create(record[:-3] + "-codex.md")
             sys.exit(2)
         outcome = run_agent()
@@ -1295,7 +1278,7 @@ if outcome.result == "ERROR" and tool == "codex" and outcome.rc != 124:
         # 대체 도구를 정했는데 쓸 수 없다: 도구를 띄우기 전 보류와 같이 ERROR·오류 횟수에 세지 않는다(codex 기록은 남긴다)
         hold("codex가 판정 없이 끝났다(끝 코드 %s, 기록 %s). %s. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
              % (outcome.rc, record, fallback_why, task))
-if not is_s(tsv):
+if not h.nonempty(tsv):
     with open(tsv, "w", encoding="utf-8") as fh:
         fh.write(TSV_HEAD + "\n")
 with open(tsv, "ab") as fh:
