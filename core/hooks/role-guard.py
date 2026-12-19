@@ -348,15 +348,12 @@ def merge_acts(cmd):
     except ValueError:
         return False, False, False
     for seg in segments(toks):
-        words = [w for w in seg if not re.match(r"^[A-Za-z_]\w*=", w)] or [""]
+        words = [w for w in seg if not ASSIGNMENT.match(w)] or [""]
         while words and os.path.basename(words[0]) in WRAPPERS:
             words = words[1:] or [""]
         name, args = os.path.basename(words[0]), words[1:]
         if name == "git":
-            a = list(args)
-            while a and a[0].startswith("-"):
-                a = a[2:] if a[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else a[1:]
-            commit = commit or (bool(a) and a[0] == "commit")
+            commit = commit or git_subcommand(args)[:1] == ["commit"]
         elif (name == "hc" and args[:1] == ["send"]) or name == "herdr-tell" or (name == "xargs" and "hc" in args):
             msgs = [x for x in args[1:] if not x.startswith("-")] if name != "xargs" else ["$"]
             order = order or any(x.lstrip().startswith("[병합]") for x in msgs)
