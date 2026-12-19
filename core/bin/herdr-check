@@ -236,7 +236,7 @@ def announce(label, rc, key):
 
 
 def partial(kind, tmpl, base):
-    """바뀐 파일만 검사하고 끝 코드를 낸다. 영향 검사 명령이 범위를 정할 수 없다고 하면 기록 없이 NO_SCOPE"""
+    """바뀐 파일만 검사하고 끝 코드를 낸다. 영향 검사 명령이 범위를 정할 수 없다고 하면(NO_SCOPE) 기록 없이 None"""
     name = "경량" if kind == "LIGHT" else "영향"
     top, key = enter_tree()
     if key.endswith("+dirty"):
@@ -264,7 +264,7 @@ def partial(kind, tmpl, base):
     if kind == "AFFECTED" and rc == NO_SCOPE:
         say("영향 범위를 정할 수 없다고 했다(끝 코드 4). 전체 검사를 돈다")
         h.tail_file(log, 5)
-        return NO_SCOPE
+        return None
     record_result(kind, rc, key, started)
     return announce(name + " 검사", rc, key)
 
@@ -386,7 +386,7 @@ def main(args):
             return partial("LIGHT", ENV["HERDR_CHECK_FILE_CMD"], args[1])
         if ENV["HERDR_CHECK_AFFECTED_CMD"]:
             rc = partial("AFFECTED", ENV["HERDR_CHECK_AFFECTED_CMD"], args[1])
-            if rc != NO_SCOPE:
+            if rc is not None:
                 return rc
     elif a1 != "":
         h.show_usage(USAGE)
