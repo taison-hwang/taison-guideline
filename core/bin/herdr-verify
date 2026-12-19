@@ -725,7 +725,7 @@ def agent_stage(rid):
         say("%s. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status %s 로 보거나 herdr-report로 보낸다." % (how, task))
         qrc, ahead = run([BIN + "/herdr-queue", "ahead"], quiet_err=True)
         if qrc == 0 and ahead.isdigit() and int(ahead) > 0:
-            say("무거운 검사 대기열에 %s건이 있다. 검증자가 넣는 무거운 명령은 그 뒤에서 기다리고, 기다린 시간도 이 요청의 수명에 든다(대기열은 herdr-queue 로 본다)." % ahead)
+            say("무거운 검사 대기열에 %s건이 있다. 검증자가 넣는 무거운 명령은 자리가 날 때까지 기다릴 수 있고, 기다린 시간도 이 요청의 수명에 든다(대기열은 herdr-queue 로 본다)." % ahead)
         sys.exit(8)
     if st == "running":  # 이미 부른 요청: 다시 부르라고 안내하지 않는다(hook이 거부한다)
         say("독립 검증(내장 Agent): %s %s · 요청 %s 은 이미 돌고 있다. Agent를 다시 부르지 않는다. 끝나면 herdr-verify --status %s 로 판정을 본다."
@@ -797,7 +797,8 @@ if agent or worker_tool == "claude":
     os.makedirs(areq, exist_ok=True)
     # hook이 실패했거나 답이 약속한 꼴(빈 값, "OPEN <ID>", "BUSY <ID>")이 아닌데 열린 요청이 없다고 읽으면 아래에서 실행 중인 검증의
     # worktree를 지운다
-    # 설정이 내장 Agent 조합일 때만 모델·effort를 넘긴다(codex를 골랐으면 대체로 만든 요청의 값을 건드리지 않는다)
+    # 이 실행이 내장 Agent로 검증할 때만 그 모델·effort를 넘긴다. codex로 검증할 실행이면 넘기지 않는다(앞서 대체로 만든 요청에
+    # codex 모델을 넣지 않게)
     _rc, opened = run(["python3", AGENT_HOOK, "pending", areq, ROLE, task, patch, spec_sha] + ([model, effort] if agent else []))
     if _rc != 0:
         err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending 실패, 요청 폴더 %s). 검증 worktree를 건드리지 않고 멈춘다." % areq)

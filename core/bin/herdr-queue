@@ -314,9 +314,10 @@ def cmd_run(a):
                 last_note, last_said = state, time.time()
             time.sleep(POLL)
         while reason:
-            if reason != last_note or time.time() - last_said >= NOTICE_EVERY:
+            kind = reason.split()[:2]  # 잰 값은 뺀다(볼 때마다 달라져 매번 찍는다)
+            if kind != last_note or time.time() - last_said >= NOTICE_EVERY:
                 say(f"자리를 얻었지만 {reason}라 시작을 미룬다 · 대기 {ago(entered)}")
-                last_note, last_said = reason, time.time()
+                last_note, last_said = kind, time.time()
             time.sleep(POLL)
             reason = guard_reason()
         waited = int(time.time() - entered)
