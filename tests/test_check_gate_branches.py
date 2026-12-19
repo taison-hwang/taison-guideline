@@ -315,6 +315,21 @@ class CheckGoneTest(ProjectCase):
         self.assertEqual(sorted((r[4], r[5]) for r in self.rows("checks.tsv")), sorted([(self.sha, "SUPERSEDED"), (new, "PASS")]))
 
 
+class CheckTimeoutTest(ProjectCase):
+    def test_시간_초과_안내를_쓰지_못해도_실패_기록은_남는다(self):
+        self.set_env_file("HERDR_CHECK_CMD='sleep 3'\nHERDR_CHECK_TIMEOUT=1\n")
+        p = subprocess.Popen([str(self.bin / "herdr-check")], cwd=str(self.proj), env=self.env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.addCleanup(p.kill)
+        p.stderr.readline()
+        p.stderr.close()
+        p.wait(timeout=20)
+        status = subprocess.run([str(self.bin / "herdr-check"), "--status-of", self.sha], cwd=str(self.proj), env=self.env,
+                                stdout=subprocess.PIPE, text=True).stdout
+        self.assertEqual(status.split()[:2], ["FAIL", self.sha])
+        self.assertEqual(self.rows("checks.tsv")[-1][5], "FAIL")
+
+
 class ReportBackgroundTest(ProjectCase):
     """메인 체크아웃에서 워커가 보낸 [완료]: 커밋된 HEAD를 뒤에서 검사하고 결과대로 알린다"""
 

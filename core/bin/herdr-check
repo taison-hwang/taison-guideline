@@ -220,11 +220,15 @@ def enter_tree():
     return top, tree_key() or ""
 
 
-def conclude(label, passed_as, rc, key, started, queued=0):
-    """검사 끝 코드를 기록하고 알린 뒤 이 명령의 끝 코드를 낸다. label은 문구의 앞머리, passed_as는 통과했을 때 남길 기록"""
+def record_result(passed_as, rc, key, started, queued=0):
+    """검사 끝 코드를 기록한다. passed_as는 통과했을 때 남길 기록"""
     result = passed_as if rc == 0 else "FAIL"
     record_add(result, key)
     log_check(result, key, int(time.time()) - int(started) - queued, queued)
+
+
+def announce(label, rc, key):
+    """검사 결과를 알리고 이 명령의 끝 코드를 낸다. label은 문구의 앞머리"""
     if rc == 0:
         say("%s PASS %s" % (label, key[:12]))
         return 0
@@ -263,7 +267,8 @@ def partial(kind, tmpl, base):
         say("영향 범위를 정할 수 없다고 했다(끝 코드 4). 전체 검사를 돈다")
         h.tail_file(log, 5)
         return NO_SCOPE
-    return conclude(name + " 검사", kind, rc, key, started)
+    record_result(kind, rc, key, started)
+    return announce(name + " 검사", rc, key)
 
 
 def chdir(path):
@@ -421,9 +426,11 @@ def full_check():
             log_check(QUEUE_GONE[rc], key, int(time.time()) - int(started) - queued, queued)
             say("검사 %s %s (대기열 끝 코드 %d — 실패 아님)" % (QUEUE_GONE[rc], key[:12], rc))
             return EXIT_GONE
+    # 알리다가 죽어도(닫힌 파이프) 결과는 남도록 기록을 먼저 한다
+    record_result("PASS", rc, key, started, queued)
     if rc == TIMED_OUT:
         explain_timeout()
-    return conclude("검사", "PASS", rc, key, started, queued)
+    return announce("검사", rc, key)
 
 
 def join_same_sha(key):
