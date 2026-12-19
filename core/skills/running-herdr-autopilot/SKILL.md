@@ -121,6 +121,8 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[승인요청]` | 워커 → Orchestrator, Orchestrator → Commander | 승인할 행동과 영향, 선택지, 추천안, 답을 기다리는 단계. 기다리는 동안 가능한 일은 계속한다 |
 | `[차단]` | 워커 → Orchestrator, Orchestrator → Commander | 실제 진행 불가 원인, 시도한 복구, 필요한 조치 |
 | `[미보고]` | hook → Orchestrator | 워커가 보고 없이 턴을 끝냈다 |
+| `[정리]` | 하네스 → Orchestrator | 무관한 배정이라 워커를 `/clear`하고 같은 배정을 다시 넣었다. 다시 보내지 않는다 |
+| `[반려]` | 하네스 → Orchestrator | 무관한 배정인데 정리할 수 없어 시작하지 않았다. 이유와 다시 보내는 방법이 붙는다 |
 | `[CLEAR 요청]` | 워커 → Orchestrator, Orchestrator → Commander | 워커: 작업 중 복구가 안 되는 예외 상황. Orchestrator: 소프트 신호에 따른 자기 정리 요청 |
 | `재개` | 정리한 쪽 → 정리된 세션 | 작업 상태 파일을 읽고 이어 간다 |
 
