@@ -15,9 +15,10 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
         (decision block), INTERIM_STOPS_MAX번 돌려보낸 뒤에도 그러면 ERROR. 최종 보고에 판정 줄이 없으면 바로 ERROR.
   fail  PostToolUseFailure hook. 주 세션의 Agent 호출 실패가 요청의 세션·tool_use_id와 맞으면 ERROR 한 줄로 끝낸다.
   check <기록> <판정> <작업> <패치>   claude-agent 줄의 증거(요청·서브에이전트 기록·프롬프트 해시·마지막 메시지)가 맞으면 끝 코드 0.
-  pending <요청 폴더> <역할> <작업> <패치> [원문 해시]   같은 역할·작업의 열린 요청을 표대로 정리하고 "OPEN <ID>"(같은 패치·
-        같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다. 실행 중인 요청의 Agent 호출이 오류로
-        끝난 것이 주 세션 기록에 남아 있으면 ERROR 한 줄로 닫고 열린 요청으로 치지 않는다.
+  pending <요청 폴더> <역할> <작업> <패치> [원문 해시 [모델 effort]]   같은 역할·작업의 열린 요청을 표대로 정리하고
+        "OPEN <ID>"(같은 패치·같은 [배정] 원문) 또는 "BUSY <ID>"(다른 패치·바뀐 원문이 실행 중)를 낸다. 실행 중인 요청의
+        Agent 호출이 오류로 끝난 것이 주 세션 기록에 남아 있으면 ERROR 한 줄로 닫고 열린 요청으로 치지 않는다.
+        모델·effort를 주면 OPEN으로 답하는 시작 전 요청의 값을 그것으로 바꾼다(설정을 바꾼 뒤 다시 부른 경우).
   reclaim <요청 파일> [dry]   herdr-clean: 검증 worktree를 지워도 되면 FREE, 쓰는 중이면 KEEP.
 
 요청 상태 표 — 상태와 그것을 바꾸는 사건은 여기 한 곳에 적는다(README·정책 문서는 이 표를 가리킨다).
@@ -47,8 +48,9 @@ verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 �
       (pending. 주 세션 기록에 그 tool_use_id의                                     worktree 정리 → S-A(패치·원문이
       tool_result가 is_error이거나 API 오류 문구)                                   같든 다르든. ERROR가 상한에 닿으면
                                                                                  만들지 않고 rc 7)
-  S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G             수명 안: 그대로 → S-G(S-M이 아니면)  (새로 만든다: S-A)
-      (pending)                                수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
+  S-E herdr-verify 재호출·같은 패치·같은 원문     수명 안: 그대로 → S-G(모델·effort는  수명 안: 그대로 → S-G(S-M이 아니면)  (새로 만든다: S-A)
+      (pending)                                지금 설정으로 바꾼다)
+                                               수명 밖: 닫기 → S-A               수명 밖: 닫기(ERROR, 수명 상한)
   S-F herdr-verify 호출·패치나 [배정] 원문이       superseded(줄 없음) → S-A         그대로, 보류 rc 7(S-M이 아니면. 줄   (S-A)
       바뀜(pending)                                                              없음. 그 판정은 --status --sha <앞 SHA>)
   S-G herdr-verify 안내(바꾸지 않음, --bg 같음)    Agent 부를 방법, rc 8             --status 안내, rc 8               그 판정을 알림(부르라고 않음)
@@ -565,7 +567,7 @@ def check(record, result, task, patch):
     return 0
 
 
-def pending(folder, role, task, patch, spec=""):
+def pending(folder, role, task, patch, spec="", model="", effort=""):
     """표 S-E·S-F·S-M: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치·같은 [배정] 원문(spec 해시)이면 OPEN <ID>,
     다른 패치나 바뀐 원문의 요청이 실행 중이면 BUSY <ID>. Agent 호출이 오류로 끝난 실행 중 요청은 닫고 둘 다 내지 않는다."""
     out = ""
@@ -581,6 +583,9 @@ def pending(folder, role, task, patch, spec=""):
                 close_failed(p, r, f"주 세션 기록에 남은 Agent 호출 결과가 오류다(실패 이벤트는 오지 않았다): {err}")
                 print(f"앞 검증 요청 {r['id']}은 Agent 호출이 오류로 끝나 ERROR로 닫았다(기록 {r['record']}).", file=sys.stderr)
             elif r.get("patch") == patch and (not spec or r.get("spec_sha256") == spec) and not out.startswith("OPEN"):
+                if model and r.get("status") == "pending" and (r.get("model"), r.get("effort")) != (model, effort):
+                    r.update(model=model, effort=effort)
+                    save(p, r)
                 out = f"OPEN {r['id']}"
             elif r.get("status") == "running":  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)
                 out = out if out.startswith("OPEN") else f"BUSY {r['id']}"
@@ -622,7 +627,7 @@ def main():
         return 0
     if cmd == "check" and len(sys.argv) == 6:
         return check(*sys.argv[2:])
-    if cmd == "pending" and len(sys.argv) in (6, 7):
+    if cmd == "pending" and len(sys.argv) in (6, 7, 9):
         pending(*sys.argv[2:])
         return 0
     if cmd == "reclaim" and len(sys.argv) in (3, 4):

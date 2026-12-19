@@ -1817,11 +1817,20 @@ cd "$V/v1"; echo ag1 >ag1.txt; vcommit ag1; ag1="$(git rev-parse HEAD)"; n0="$(w
 out="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; rc=$?; id="$(printf '%s' "$out" | req_id)"; rq="$D/agent-verify/$id.json"
 check "[S-A·S-G] 워커 claude·검증 claude: claude -p를 띄우지 않고 내장 Agent 요청을 만들어 부를 방법을 알림(끝 코드 8)" "[ $rc -eq 8 ] && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && [ -s '$rq' ] && printf '%s' \"\$out\" | grep -q 'subagent_type \"herdr-verifier\"' && [ \"\$(jq -r .status '$rq')\" = pending ]"
 check "요청: 설정 모델·effort(비면 fable·medium), 검증 전용 worktree, [배정] 원문 프롬프트" "[ \"\$(jq -r '.model + \" \" + .effort' '$rq')\" = 'fable medium' ] && [ -d \"\$(jq -r .wt '$rq')\" ] && jq -r .prompt '$rq' | grep -q '목표: x' && jq -r .prompt '$rq' | grep -qF \"\$(jq -r .wt '$rq')\""
+HQ="$P/.agents/bin/herdr-queue"; "$HQ" run --role hold -- bash -c "until [ -e '$WORK/av.go' ]; do sleep 0.1; done" 2>/dev/null &
+for _ in $(seq 50); do [ "$("$HQ" ahead)" = 1 ] && break; sleep 0.1; done
+out_busy="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; : >"$WORK/av.go"; wait
+check "[S-G] 시작 전 요청을 안내할 때 무거운 검사 대기열이 차 있으면 건수를 알리고, 비어 있으면 알리지 않음" "printf '%s' \"\$out_busy\" | grep -q '대기열에 1건' && printf '%s' \"\$out_busy\" | grep -q '$id' && ! printf '%s' \"\$out\" | grep -q '대기열에'"
 jq -r .prompt "$rq" >"$V/prompt.agent"; both() { [ "$(grep -l -- "$1" "$V/prompt.last" "$V/prompt.agent" 2>/dev/null | wc -l | tr -d ' ')" = 2 ]; } # 헤드리스(앞 시험의 마지막 프롬프트)와 내장 Agent 프롬프트 둘 다
 check "검증 프롬프트(헤드리스·내장 Agent 공통): 대기열 실행은 전경에서 끝까지 기다리고(백그라운드로 넣고 응답을 끝내지 않음), 최종 보고(마지막 메시지)의 마지막 줄이 판정 줄" "both '전경에서 끝까지 기다린다' && both '백그라운드로 넣고 응답을 끝내지 않는다' && both '최종 보고(마지막 메시지)의 마지막 줄에 판정 줄'"
 check "내장 Agent 프롬프트·에이전트 정의: 판정을 읽는 자리는 최종 보고(SubagentHandback으로 넘기면 그 message)의 마지막 줄" "grep -q '최종 보고(SubagentHandback으로 넘기면 그 message, 아니면 마지막 메시지)의 마지막 줄로 기록한다' '$V/prompt.agent' && ! grep -q '최종 보고(SubagentHandback' '$V/prompt.last' && grep -q '^- 최종 보고의 마지막 줄은 정확히' '$P/.claude/agents/herdr-verifier.md'"
 out2="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; rc=$?
 check "[S-E] 같은 패치로 다시 부르면 같은 요청을 다시 알림(새 요청·worktree 없음)" "[ $rc -eq 8 ] && printf '%s' \"\$out2\" | grep -qF 'herdr-verify $id' && [ \"\$(ls '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = 1 ]"
+set_env 's/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=opus/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=high/' "$P/.agents/harness.env"
+out3="$("$VF" --criteria "$V/crit.txt" V-60 2>&1)"; m3="$(jq -r '.model + " " + .effort' "$rq")"
+set_env 's/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
+"$VF" --criteria "$V/crit.txt" V-60 >/dev/null 2>&1
+check "[S-E] 시작 전 요청은 다시 부를 때 지금 설정의 모델·effort를 따름(같은 요청, 설정을 되돌리면 되돌아감)" "[ '$m3' = 'opus high' ] && printf '%s' \"\$out3\" | grep -qF 'herdr-verify $id' && printf '%s' \"\$out3\" | grep -q '모델 opus·effort high' && [ \"\$(jq -r '.model + \" \" + .effort' '$rq')\" = 'fable medium' ] && [ \"\$(ls '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = 1 ]"
 d1="$(pre_json "herdr-verify $id 참고: 작성자는 안전하다고 본다" | dec)"; d2="$(pre_json "herdr-verify $id" general-purpose | dec)"
 d3="$(jq -nc --arg p "herdr-verify $id" '{tool_name:"Agent",agent_id:"x",tool_input:{prompt:$p,subagent_type:"herdr-verifier"}}' | python3 "$AH" pre | dec)"
 d4="$(pre_json "herdr-verify hv.nope" | dec)"
@@ -2017,6 +2026,9 @@ pre_json "herdr-verify $i8" herdr-verifier toolu_s8 >/dev/null; "$P/.agents/bin/
 check "[S-J] 수명 안의 실행 중 요청은 herdr-clean이 두고" "[ \"\$(jq -r .status '$q8')\" = running ] && [ -d \"\$(jq -r .wt '$q8')\" ]"
 mv "$P/.agents/hooks/verify-agent.py" "$WORK/va.off"; o8x="$("$P/.agents/bin/herdr-clean" 2>&1)"; mv "$WORK/va.off" "$P/.agents/hooks/verify-agent.py"
 check "[S-J] 요청 상태를 묻지 못하면(hook 실패) herdr-clean은 검증 worktree를 지우지 않고 알림" "printf '%s' \"\$o8x\" | grep -q '요청 상태를 확인하지 못해 둔다.*worker-13-S-08' && [ -d \"\$(jq -r .wt '$q8')\" ] && [ \"\$(jq -r .status '$q8')\" = running ]"
+set_env 's/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=opus/' "$P/.agents/harness.env"; "$VF" --criteria "$V/crit.txt" S-08 >/dev/null 2>&1
+set_env 's/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/' "$P/.agents/harness.env"
+check "[S-E] 실행 중인 요청은 설정이 바뀌어도 모델을 바꾸지 않음" "[ \"\$(jq -r '.model + \" \" + .status' '$q8')\" = 'fable running' ]"
 dd if=/dev/zero of="$(jq -r .wt "$q8")/big.bin" bs=1048576 count=2 2>/dev/null
 life "$q8" -5; "$P/.agents/bin/herdr-clean" --dry-run >/dev/null 2>&1; s8a="$(jq -r .status "$q8")"
 o8="$("$P/.agents/bin/herdr-clean" 2>&1)"
