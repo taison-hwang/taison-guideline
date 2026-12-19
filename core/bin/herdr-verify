@@ -1011,7 +1011,7 @@ def watchdog(apid, start):
 
 
 def session(agent_argv):
-    """검증 세션 실행기(셸 판의 ( … ) & 묶음): 세션을 자기 프로세스 묶음에서 띄우고, 끝난 때를 적고, 남은 묶음을 거둔다"""
+    """검증 세션 실행기(따로 도는 자식 프로세스): 세션을 자기 프로세스 묶음에서 띄우고, 끝난 때를 적고, 남은 묶음을 거둔다"""
     try:
         os.chdir(wt)
     except OSError as e:
@@ -1035,7 +1035,7 @@ def session(agent_argv):
         return 126 if isinstance(e, PermissionError) else 127
     c = p.pid
     try:
-        os.setpgid(c, c)  # 셸처럼 부모도 묶음을 정한다: 자식이 정하기 전에 묶음째 끊어도 빠지지 않게
+        os.setpgid(c, c)  # 부모도 묶음을 정한다: 자식이 정하기 전에 묶음째 끊어도 빠지지 않게
     except OSError:
         pass
     h.write(waitdir + "/.child", "%d\n" % c)

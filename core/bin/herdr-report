@@ -256,7 +256,7 @@ def log_report(message, tag):
 
 
 def send(message):
-    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못했거나 셸 판처럼 마지막 "보냄:" 줄을 쓰지 못하면(echo의 끝 코드) 거짓"""
+    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못했거나 마지막 "보냄:" 줄을 쓰지 못하면 거짓"""
     target, message = report_target(message)
     if not target and want != "commander":
         err("보고 대상(%s)을 찾지 못했다." % want)
@@ -712,7 +712,7 @@ def start_verify(job, mark):
     with open(out, "ab") as fo, open(os.devnull, "rb") as fi:
         proc = subprocess.Popen([BIN + "/herdr-verify", "--sha", job.sha, job.task], stdin=fi, stdout=fo, stderr=subprocess.STDOUT,
                                 env=dict(os.environ, HERDR_VERIFY_DETACHED="1"), preexec_fn=h.bg_signals)
-    # bash처럼 끝난 검증을 곧바로 거둔다: 좀비로 남으면 상태 조회의 kill -0이 아직 도는 것으로 본다
+    # 끝난 검증을 곧바로 거둔다: 좀비로 남으면 상태 조회의 kill -0이 아직 도는 것으로 본다
     signal.signal(signal.SIGCHLD, lambda *_: proc.poll())
     if os.path.isdir(mark):
         h.write(mark + "/vpid", "%d\n" % proc.pid)
@@ -744,7 +744,7 @@ def gate_check(job, wt, log, verify):
 
     def checker():
         # 같은 역할의 검사는 검사 폴더 하나를 같이 쓴다. 뒤 검사는 앞 검사가 끝난 뒤에 폴더를 제 커밋으로 맞춘다.
-        # 셸 판의 ( … ) & 처럼 잠금은 부모 번호로 쥐고 푼다(이 프로세스가 끊겨도 부모가 끝날 때 푼다)
+        # 잠금은 부모 번호로 쥐고 푼다: 이 프로세스가 끊겨도 부모가 끝날 때 풀린다
         h.lock(wt, pid=me)
         if prepare_wt(wt, job.sha):
             # 작업 worktree의 [완료]는 기본 브랜치와 갈라진 뒤의 변경만 영향 검사한다(설정이 없으면 전체 검사)
