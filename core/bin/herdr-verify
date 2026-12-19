@@ -199,10 +199,10 @@ def is_verify(pid):
     return "herdr-verify" in o
 
 
-if mode == "cancel":
+def cancel_running(role):
+    """그 역할·이 작업의 도는 검증을 끝낸다. 그 잠금을 기다리다 이어서 쥔 검증도 끝낸다"""
     # 검증은 같은 역할·작업의 잠금(<검증 worktree>.lockd/pid)을 쥔 채 돈다. 그 프로세스가 TERM을 받으면 검증 세션 묶음을 끝내고
-    # worktree·잠금을 거두며 판정 줄 없이 143으로 끝난다(run_agent의 TERM 처리)
-    role = cancel_role or ROLE
+    # worktree·잠금을 거두며 판정 줄 없이 143으로 끝난다(launch의 TERM 처리)
     if not re.fullmatch(r"[A-Za-z0-9._-]+", role):
         err("역할 이름이 맞지 않다: %s" % role)
         sys.exit(2)
@@ -237,6 +237,10 @@ if mode == "cancel":
             nap(0.1)
         p = nxt
     sys.exit(0)
+
+
+if mode == "cancel":
+    cancel_running(cancel_role or ROLE)
 
 if call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
     err("작업한 git 저장소 안에서 실행한다.")
@@ -333,19 +337,29 @@ if mode == "status":
     say(verdict_of())
     sys.exit(0)
 
-if mode == "bg":
-    _env = dict(os.environ, HERDR_VERIFY_NOTIFY="")
-    _args = [BIN + "/herdr-verify", "--probe", "--sha", sha] + (["--criteria", criteria] if criteria else []) + [task]
-    if run(_args, quiet_err=True, env=_env)[1] == "agent":
-        mode = "run"  # 내장 Agent 조합: 뒤로 떼지 않고 전경과 같이 준비·안내하고 끝난다(스크립트는 Agent를 부를 수 없다)
-if mode == "bg":
+
+def probes_agent():
+    """이 설정이면 내장 Agent로 검증하는지(--probe로 따로 불러 묻는다)"""
+    env = dict(os.environ, HERDR_VERIFY_NOTIFY="")
+    args = [BIN + "/herdr-verify", "--probe", "--sha", sha] + (["--criteria", criteria] if criteria else []) + [task]
+    return run(args, quiet_err=True, env=env)[1] == "agent"
+
+
+def detach():
+    """검증을 뒤에서 돌게 떼어 놓고 끝낸다"""
     args = ["--sha", sha] + (["--focus", focus] if focus else []) + (["--criteria", criteria] if criteria else [])
     out = "%s/.%s.verify-%s-%s.out" % (dir_, ROLE, safe, sha[:12])
-    _env = dict(os.environ, HERDR_VERIFY_NOTIFY="1", HERDR_VERIFY_DETACHED="1")
-    if call([BIN + "/herdr-detach", out, BIN + "/herdr-verify"] + args + [task], quiet_out=True, env=_env) != 0:
+    env = dict(os.environ, HERDR_VERIFY_NOTIFY="1", HERDR_VERIFY_DETACHED="1")
+    if call([BIN + "/herdr-detach", out, BIN + "/herdr-verify"] + args + [task], quiet_out=True, env=env) != 0:
         sys.exit(1)
     say("독립 검증을 뒤에서 돌린다(%s). 끝나면 이 세션에 [판정]이 온다. 출력: %s" % (sha[:12], out))
     sys.exit(0)
+
+
+if mode == "bg" and probes_agent():
+    mode = "run"  # 내장 Agent 조합: 뒤로 떼지 않고 전경과 같이 준비·안내하고 끝난다(스크립트는 Agent를 부를 수 없다)
+if mode == "bg":
+    detach()
 
 
 def tell_session(msg):
@@ -401,17 +415,22 @@ def reuse_verdict():
 if mode != "probe":
     reuse_verdict()
 
+
+def assigned_at():
+    """이 작업의 마지막 [배정]을 받은 때(epoch). 받은 기록이 없으면 0"""
+    rows = h.awk_rows(dir_ + "/received.tsv")
+    if rows is None:
+        return h.awk_num("0")
+    at = ""
+    for r in rows:
+        f = r.split("\t")
+        if col(f, 5) == "배정" and h.awk_eq(col(f, 6), task):
+            at = col(f, 1)
+    return h.awk_num(h.awk_fmt(h.awk_num(at)) or "0")
+
+
 # 횟수: 이 작업의 마지막 [배정] 뒤로 센다. 같은 지적을 두고 고치고 다시 받기를 끝없이 돌지 않게 한다
-_recv = h.awk_rows(dir_ + "/received.tsv")
-since = ""
-if _recv is not None:
-    _e = ""
-    for _r in _recv:
-        _f = _r.split("\t")
-        if col(_f, 5) == "배정" and h.awk_eq(col(_f, 6), task):
-            _e = col(_f, 1)
-    since = h.awk_fmt(h.awk_num(_e))
-since_n = h.awk_num(since or "0")
+since_n = assigned_at()
 
 
 def count_rows(error):
@@ -487,17 +506,23 @@ def use_fallback(why):
     return True
 
 
-if tool == "codex" and not which("codex"):
-    if not use_fallback("codex 명령을 찾지 못했다"):
-        hold("codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
-             % (fallback_why, task))
-if tool == "codex":
-    _u = h.codex_used_pct()
-    if _u is not None and h.bash_cmp(str(_u[0]), "ge", E["HERDR_VERIFIER_LIMIT_PCT"]):
-        used, resets = _u
+def codex_or_fallback():
+    """codex 명령이 없거나 쓴 비율이 한도 이상이면 대체 도구로 바꾼다. 바꾸지 못하면 보류로 끝낸다"""
+    if not which("codex"):
+        if not use_fallback("codex 명령을 찾지 못했다"):
+            hold("codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
+                 % (fallback_why, task))
+        return
+    u = h.codex_used_pct()
+    if u is not None and h.bash_cmp(str(u[0]), "ge", E["HERDR_VERIFIER_LIMIT_PCT"]):
+        used, resets = u
         if not use_fallback("codex 한도 %d%%(재설정 %s) ≥ %s%%" % (used, resets, E["HERDR_VERIFIER_LIMIT_PCT"])):
             hold("codex 한도 %d%%(재설정 %s)라 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 한도 …\"로 올린다."
                  % (used, resets, fallback_why, task))
+
+
+if tool == "codex":
+    codex_or_fallback()
 
 # 내장 Agent: 워커 세션이 Claude Code이고 검증 도구가 claude(직접 또는 대체)면 claude -p를 띄우지 않는다(사용자 결정 2026-11-27)
 worker_tool = E["HERDR_TOOL"] or E["HERDR_WORKER_TOOL"]
@@ -761,12 +786,41 @@ def agent_result(rid, st):
     hold("요청 %s 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)." % rid)
 
 
+def meet_open_request():
+    """같은 역할·작업의 열린 요청을 hook이 정리하게 하고, 다시 알릴 요청이나 기다릴 요청이 있으면 그 안내로 끝낸다"""
+    os.makedirs(areq, exist_ok=True)
+    # hook이 실패했거나 답이 약속한 꼴(빈 값, "OPEN <ID>", "BUSY <ID>")이 아닌데 열린 요청이 없다고 읽으면 아래에서 실행 중인 검증의
+    # worktree를 지운다
+    # 이 실행이 내장 Agent로 검증할 때만 그 모델·effort를 넘긴다. codex로 검증할 실행이면 넘기지 않는다(앞서 대체로 만든 요청에
+    # codex 모델을 넣지 않게)
+    rc, opened = run(["python3", AGENT_HOOK, "pending", areq, ROLE, task, patch, spec_sha] + ([model, effort] if agent else []))
+    if rc != 0:
+        err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending 실패, 요청 폴더 %s). 검증 worktree를 건드리지 않고 멈춘다." % areq)
+        sys.exit(2)
+    m = re.fullmatch(r"(OPEN|BUSY) ([A-Za-z0-9._-]+)", opened)
+    if not m and opened:
+        err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending의 답을 읽을 수 없다: %s). 검증 worktree를 건드리지 않고 멈춘다." % opened)
+        sys.exit(2)
+    if m and m.group(1) == "OPEN":
+        agent_stage(m.group(2))
+    if m and m.group(1) == "BUSY":
+        busy_sha = jq_r("%s/%s.json" % (areq, m.group(2)), "sha")
+        hold("앞 검증 요청(패치 %s, 다른 패치이거나 바뀌기 전 [배정] 원문)의 내장 Agent 검증(요청 %s)이 돌고 있어 새 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha %s %s 로 보고, 기록된 뒤 다시 보낸다."
+             % (busy_sha[:12], m.group(2), busy_sha, task))
+    error_cap()
+
+
+def last_verdict():
+    """같은 작업의 마지막 판정 줄(다른 패치의 것도 본다): 판정·SHA·기록을 탭으로 이은 것. 없으면 빈 값"""
+    found = ""
+    for v in tsv_rows():
+        if h.awk_eq(v.task, task) and v.result != "ERROR":
+            found = "\t".join((v.result, v.sha, v.record))
+    return found
+
+
 # 같은 작업의 앞 판정(다른 패치). 있으면 지적한 항목과 고친 부분만 다시 본다
-last = ""
-if h.awk_rows(tsv) is not None:
-    for _v in tsv_rows():
-        if h.awk_eq(_v.task, task) and _v.result != "ERROR":
-            last = "\t".join((_v.result, _v.sha, _v.record))
+last = last_verdict()
 
 
 def unused(record):
@@ -795,26 +849,7 @@ read_spec()
 # 다른 패치의 시작 전 요청·수명이 지난 요청·Agent 호출이 오류로 끝난 요청(S-M)은 닫는다. 다른 패치가 실행 중이면 닫지 않고 보류한다(그 worktree를 덮지 않게).
 # 워커가 Claude Code면 codex를 고른 경우에도 본다(codex 실패 뒤 내장 Agent로 넘어간 요청을 다시 돌리거나 그 worktree를 덮지 않게)
 if agent or worker_tool == "claude":
-    os.makedirs(areq, exist_ok=True)
-    # hook이 실패했거나 답이 약속한 꼴(빈 값, "OPEN <ID>", "BUSY <ID>")이 아닌데 열린 요청이 없다고 읽으면 아래에서 실행 중인 검증의
-    # worktree를 지운다
-    # 이 실행이 내장 Agent로 검증할 때만 그 모델·effort를 넘긴다. codex로 검증할 실행이면 넘기지 않는다(앞서 대체로 만든 요청에
-    # codex 모델을 넣지 않게)
-    _rc, opened = run(["python3", AGENT_HOOK, "pending", areq, ROLE, task, patch, spec_sha] + ([model, effort] if agent else []))
-    if _rc != 0:
-        err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending 실패, 요청 폴더 %s). 검증 worktree를 건드리지 않고 멈춘다." % areq)
-        sys.exit(2)
-    _m = re.fullmatch(r"(OPEN|BUSY) ([A-Za-z0-9._-]+)", opened)
-    if not _m and opened:
-        err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending의 답을 읽을 수 없다: %s). 검증 worktree를 건드리지 않고 멈춘다." % opened)
-        sys.exit(2)
-    if _m and _m.group(1) == "OPEN":
-        agent_stage(_m.group(2))
-    if _m and _m.group(1) == "BUSY":
-        busy_sha = jq_r("%s/%s.json" % (areq, _m.group(2)), "sha")
-        hold("앞 검증 요청(패치 %s, 다른 패치이거나 바뀌기 전 [배정] 원문)의 내장 Agent 검증(요청 %s)이 돌고 있어 새 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha %s %s 로 보고, 기록된 뒤 다시 보낸다."
-             % (busy_sha[:12], _m.group(2), busy_sha, task))
-    error_cap()
+    meet_open_request()
 record = unused(record)  # 기다리는 동안 앞 시도가 같은 번호로 ERROR 기록을 남겼을 수 있다
 
 
