@@ -147,85 +147,64 @@ def copy_if_absent(src, target):
         say("생성: %s" % rel(target))
 
 
-def project_rules(mode, data):
-    """body|rest. AGENTS.md에서 코드 블록 밖의 첫 '프로젝트 규칙' 절을 고른다.
-    body: 그 절의 본문. rest: 본문 자리에 옮긴 곳을 가리키는 줄만 남긴 파일 전체.
-    절은 다음 1·2단계 제목(세 칸까지 들여쓴 것 포함)이나 하네스 표시 앞에서 끝난다. 코드 블록(들여쓴 것 포함) 안의 '#' 줄은 제목이 아니다.
-    코드 블록은 연 문자(` 또는 ~)와 같은 문자로, 연 길이 이상인 줄만 닫는다(CommonMark). 바이트로 비교한다(셸 판의 LC_ALL=C)"""
+FENCE_OPEN = re.compile(rb"^[ \t]*(`{3,}|~{3,})")
+FENCE_CLOSE = re.compile(rb"^[ \t]*(`+|~+)[ \t]*$")
+
+
+def code_marked(lines):
+    """(줄, 코드 블록의 줄인가). 펜스 줄도 코드 블록의 줄이다. 들여쓴 펜스도 펜스로 본다.
+    코드 블록은 연 문자(` 또는 ~)와 같은 문자로, 연 길이 이상인 줄만 닫는다(CommonMark)"""
+    opened = b""
+    for line in lines:
+        g = FENCE_OPEN.match(line)
+        mark = g.group(1) if g else b""
+        if not opened:
+            opened = mark
+            yield line, bool(mark)
+        else:
+            yield line, True
+            if mark[:1] == opened[:1] and len(mark) >= len(opened) and FENCE_CLOSE.match(line):
+                opened = b""
+
+
+def split_rules(data):
+    """AGENTS.md에서 코드 블록 밖의 첫 '프로젝트 규칙' 절을 가른다: (그 절의 본문, 본문 자리에 옮긴 곳을 가리키는 줄만 남긴 파일 전체).
+    절은 다음 1·2단계 제목(세 칸까지 들여쓴 것 포함)이나 하네스 표시 앞에서 끝난다. 코드 블록 안의 '#' 줄은 제목이 아니다.
+    바이트로 비교한다(셸 판의 LC_ALL=C)"""
     heading, moved, begin = B(RULES_HEADING), B(RULES_MOVED), B(BEGIN)
-    out = []
-    fence = insec = found = started = False
-    fc, fl, m = b"", 0, b""
-    for line in records(data):
-        isf = False
-        g = re.match(rb"^[ \t]*(`{3,}|~{3,})", line)
-        if g:
-            m = g.group(1)
-            if not fence:
-                isf = True
-            elif m[:1] == fc and len(m) >= fl and re.match(rb"^[ \t]*(`+|~+)[ \t]*$", line):
-                isf = True
-
-        def step():
-            nonlocal fence, fc, fl
-            if not isf:
-                return
-            if fence:
-                fence = False
-            else:
-                fence, fc, fl = True, m[:1], len(m)
-
+    body, rest = [], []
+    found = insec = False
+    for line, in_code in code_marked(records(data)):
+        if insec and (line == begin or (not in_code and re.match(rb"^ ? ? ?##?[ \t]", line))):
+            insec = False
+            rest.append(b"")
         if insec:
-            if line == begin or (not fence and re.match(rb"^ ? ? ?##?[ \t]", line)):
-                insec = False
-                if mode == "rest":
-                    out.append(b"")
-            else:
-                step()
-                if mode == "body" and line != moved and (started or not re.match(rb"^[ \t]*$", line)):
-                    started = True
-                    out.append(line)
-                continue
-        if not found and not fence and line == heading:
+            if line != moved and (body or not re.match(rb"^[ \t]*$", line)):
+                body.append(line)
+        elif not found and not in_code and line == heading:
             found = insec = True
-            if mode == "rest":
-                out += [line, b"", moved]
-            continue
-        step()
-        if mode == "rest":
-            out.append(line)
-    return b"".join(x + b"\n" for x in out)
+            rest += [line, b"", moved]
+        else:
+            rest.append(line)
+    return b"".join(x + b"\n" for x in body), b"".join(x + b"\n" for x in rest)
 
 
 RELINK = re.compile(rb"((`+).*?\2)|\]\((?:<(?![A-Za-z][A-Za-z0-9+.-]*:|[#/])([^>]+)>|(?![A-Za-z][A-Za-z0-9+.-]*:|[#/<])([^)\s]+))"
                     rb"((?:\s+(?:\"[^\"]*\"|'[^']*'))?)\)")
 
 
+def moved_link(g):
+    if g.group(1) is not None:
+        return g.group(1)
+    if g.group(3) is not None:
+        return b"](<../../" + g.group(3) + b">" + g.group(5) + b")"
+    return b"](../../" + g.group(4) + g.group(5) + b")"
+
+
 def relink(data):
     """루트 AGENTS.md 기준 상대 링크를 .agents/project/ 기준으로 바꾼다. 코드 블록·코드 조각 안은 그대로"""
-    out, f = [], b""
-    for line in re.findall(rb"[^\n]*\n|[^\n]+$", data):
-        g = re.match(rb"^[ \t]*(`{3,}|~{3,})", line)
-        if g:
-            m = g.group(1)
-            if not f:
-                f = m
-            elif m[:1] == f[:1] and len(m) >= len(f) and re.match(rb"^[ \t]*(`+|~+)[ \t]*$", line):
-                f = b""
-            out.append(line)
-            continue
-        if f:
-            out.append(line)
-            continue
-
-        def sub(g):
-            if g.group(1) is not None:
-                return g.group(1)
-            if g.group(3) is not None:
-                return b"](<../../" + g.group(3) + b">" + g.group(5) + b")"
-            return b"](../../" + g.group(4) + g.group(5) + b")"
-        out.append(RELINK.sub(sub, line))
-    return b"".join(out)
+    lines = re.findall(rb"[^\n]*\n|[^\n]+$", data)
+    return b"".join(line if in_code else RELINK.sub(moved_link, line) for line, in_code in code_marked(lines))
 
 
 def moved_instructions(template, body):
@@ -258,14 +237,15 @@ def place_project():
     if os.path.exists(file):
         return
     mkdirs(os.path.dirname(file))
-    body = project_rules("body", read_bytes(agents)).rstrip(b"\n")
+    body, rest = split_rules(read_bytes(agents))
+    body = body.rstrip(b"\n")
     if not body:
         render_to(template, file)
         say("생성: .agents/project/instructions.md (프로젝트 고유 지침의 자리. sync가 고치지 않는다)")
         return
     # 장치를 먼저 쓰고 AGENTS.md를 줄인다. 그 사이에 끊기면 지침이 두 곳에 남을 뿐 사라지지 않는다
     replace_file(file, lambda: moved_instructions(template, body), "오류: 프로젝트 지침을 옮기지 못했다: %s" % file)
-    shrink_agents(agents, project_rules("rest", read_bytes(agents)))
+    shrink_agents(agents, rest)
     say("옮김: AGENTS.md '프로젝트 규칙' 절 %d줄 → .agents/project/instructions.md (AGENTS.md에는 가리키는 줄만 남겼다. 커밋 전에 git diff로 확인한다)"
         % sum(1 for x in body.split(b"\n") if x))
 
