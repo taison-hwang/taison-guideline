@@ -15,6 +15,7 @@ HOOK_STUB = """#!/usr/bin/env python3
 import os, sys
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
+sys.stderr.write(os.environ.get("STUB_SAYS", ""))
 sys.stdout.write(os.environ.get("STUB_VERDICT", ""))
 sys.exit(int(os.environ.get("STUB_RC", "0")))
 """
@@ -133,6 +134,16 @@ class CleanTest(unittest.TestCase):
                                      "정리함: 0개, 약 0MB\n")
         self.assertTrue(wt.is_dir())
         self.assertEqual(self.locks(), [])
+
+    def test_lines_come_out_in_order_with_what_the_hook_prints(self):
+        self.worktree("check/demo/worker-1")
+        self.agent_worktree("verify/demo/worker-1-A", "req1")
+        done = subprocess.run([self.clean], env=dict(self.env, STUB_VERDICT="KEEP\n", STUB_SAYS="hook이 한 말\n"),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        self.assertEqual(done.stdout, "지움: check/demo/worker-1 (0MB)\n"
+                                      "hook이 한 말\n"
+                                      "쓰는 중이라 둔다(내장 Agent 검증 요청): verify/demo/worker-1-A\n"
+                                      "정리함: 1개, 약 0MB\n")
 
     def test_owner_mark_without_a_request_file_does_not_ask_the_hook(self):
         wt = self.worktree("verify/demo/worker-1-B")

@@ -131,7 +131,6 @@ def clean_go_builds(cache, dry):
 
 
 def main(argv):
-    sys.stdout.reconfigure(line_buffering=True)  # 자식(git·verify-agent.py)의 출력과 순서를 맞춘다
     if argv == ["--dry-run"]:
         dry = True
     elif not argv:
