@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # herdr 세션 실행기: role·project 라벨, 모델·effort, 컨텍스트 설정을 맞춰 Codex·Claude 세션을 띄운다.
 # 값은 .agents/harness.env에서 읽는다. 세션의 모델 표는 이 파일이 원본이다.
+import collections
 import fnmatch
 import io
 import json
@@ -182,6 +183,41 @@ def commander_missing():
         return False
 
 
+def codex_agent(model, effort, slim):
+    """(더할 환경 변수, 실행할 명령)"""
+    # hc는 herdr 서버에 연결해야 하므로 Codex는 어느 쪽이든 샌드박스 없이 띄운다.
+    if E["HERDR_AUTONOMOUS"] == "1":
+        # 신뢰 승인 전의 hook은 조용히 건너뛰므로 자율 모드에서는 승인 절차를 생략한다.
+        perm = ["--yolo", "--dangerously-bypass-hook-trust"]
+    else:
+        perm = ["--sandbox", "danger-full-access", "--ask-for-approval", "on-request"]
+    # --no-daemon이 없으면 공유 백그라운드 서버가 명령을 실행해 hc 터미널 밖에서 돈다(hc --skill).
+    return [], ["codex", "--no-daemon"] + perm + ["-m", model, "-c", 'model_reasoning_effort="%s"' % effort,
+                                                  "-c", "model_auto_compact_token_limit=" + E["HERDR_COMPACT_TOKENS"]]
+
+
+def claude_agent(model, effort, slim):
+    """(더할 환경 변수, 실행할 명령). slim이면 맥락을 줄인다(claude.ai 커넥터·Chrome·플러그인 끔)"""
+    envs = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW=" + E["HERDR_COMPACT_TOKENS"]]
+    agent = ["claude"] + (["--dangerously-skip-permissions"] if E["HERDR_AUTONOMOUS"] == "1" else [])
+    agent += ["--model", model, "--effort", effort]
+    if slim:
+        envs.append("ENABLE_CLAUDEAI_MCP_SERVERS=false")
+        agent += ["--no-chrome", "--settings", SELF_ROOT + "/.agents/config/claude-slim-settings.json"]
+    return envs, agent
+
+
+# models: 역할 종류별 기본 (모델, effort). step_down: Orchestrator 기본 모델이 한도에 가까울 때 내려 띄울 모델.
+# floor: Orchestrator로 받는 모델 이름 패턴(Claude는 Opus 이상, Codex는 Sol 이상). 알려지지 않은 별칭은 허용하지 않는다.
+Tool = collections.namedtuple("Tool", "models step_down used_pct floor agent")
+TOOLS = {
+    "codex": Tool({"commander": ("gpt-6.1-sol", "high"), "orchestrator": ("gpt-6.2-astra", "medium"), "worker": ("gpt-6.1-sol", "high")},
+                  "gpt-6.2-sol", h.codex_used_pct, ("gpt-*-sol", "gpt-*-astra"), codex_agent),
+    "claude": Tool({"commander": ("sonnet", "medium"), "orchestrator": ("fable", "medium"), "worker": ("opus", "medium")},
+                   "opus", h.claude_used_pct, ("fable", "opus", "claude-fable-*", "claude-opus-*"), claude_agent),
+}
+
+
 def locked(role, name, value, arg, var):
     die("거부: .agents/harness.env가 %s의 %s을 %s로 정했다(사용자 설정). 인자 %s을 받지 않는다.\n"
         "인자 없이 다시 띄운다. 이 값을 바꾸는 것은 사용자다: harness.env의 %s를 고치거나 비운다." % (role, name, value, arg, var), 2)
@@ -279,7 +315,7 @@ def main(argv):
                          "Orchestrator는 [배정]에 '독립 검증: <확인 항목>'을 적는다(references/orchestrator.md 5절).\n")
         sys.exit(2)
     tool = effort_override = ""
-    if argv and argv[0] in ("codex", "claude"):
+    if argv and argv[0] in TOOLS:
         tool = argv.pop(0)
     if argv:
         effort_override = argv.pop(0)
@@ -305,30 +341,27 @@ def main(argv):
         locked(role, "모델", env_model, "--model " + model_override, model_var)
     if effort_override and env_effort and effort_override != env_effort:
         locked(role, "effort", env_effort, effort_override, effort_var)
-    table = {"codex:commander": ("gpt-6.1-sol", "high"), "codex:orchestrator": ("gpt-6.2-astra", "medium"),
-             "codex:worker": ("gpt-6.1-sol", "high"), "claude:commander": ("sonnet", "medium"),
-             "claude:orchestrator": ("fable", "medium"), "claude:worker": ("opus", "medium")}
-    if tool + ":" + kind not in table:
+    if tool not in TOOLS:
         sys.stderr.write("알 수 없는 도구: %s\n" % tool)
         usage()
-    model, effort = table[tool + ":" + kind]
+    spec = TOOLS[tool]
+    model, effort = spec.models[kind]
     requested_model, requested_effort = model_override or env_model, effort_override or env_effort
     model, effort = requested_model or model, requested_effort or effort
     # 사용자 결정(2026-12-03): 기본 모델(codex Astra, claude Fable)이 한도에 가까우면 한 단계(Sol, Opus)만 내려 high로 띄운다.
     # 그보다 아래로는 내리지 않고(하한 검사), 사용자가 정한 모델은 바꾸지 않는다.
     if kind == "orchestrator" and not requested_model:
-        step_down, got = ("gpt-6.2-sol", h.codex_used_pct()) if tool == "codex" else ("opus", h.claude_used_pct())
+        got = spec.used_pct()
         limit = E["HERDR_ORCHESTRATOR_LIMIT_PCT"] or "95"
         if not re.fullmatch(r"[0-9]+", limit):
             limit = "95"
         if got and got[0] >= int(limit):
             sys.stderr.write("%s 한도 %d%%(재설정 %s) ≥ %s%%라 Orchestrator를 %s 대신 %s/%s로 띄운다.\n"
-                             % (tool, got[0], got[1], limit, model, step_down, requested_effort or "high"))
-            model, effort = step_down, requested_effort or "high"
+                             % (tool, got[0], got[1], limit, model, spec.step_down, requested_effort or "high"))
+            model, effort = spec.step_down, requested_effort or "high"
 
-    # Orchestrator의 도구 대체·자동 재기동도 같은 하한을 지킨다. 알려지지 않은 별칭은 허용하지 않는다.
-    if kind == "orchestrator" and not any(fnmatch.fnmatchcase(tool + ":" + model, p) for p in (
-            "claude:fable", "claude:opus", "claude:claude-fable-*", "claude:claude-opus-*", "codex:gpt-*-sol", "codex:gpt-*-astra")):
+    # Orchestrator의 도구 대체·자동 재기동도 같은 하한을 지킨다.
+    if kind == "orchestrator" and not any(fnmatch.fnmatchcase(model, p) for p in spec.floor):
         die("[차단] Orchestrator 모델 %s/%s 거부: Claude는 Opus 이상, Codex는 Sol 이상이어야 한다.\n"
             "사용 가능한 상위 모델의 한도를 확인하고 .agents/harness.env 또는 명시 인자로 지정한다. 하한 미달 모델로 자동 대체하지 않는다."
             % (tool, model), 4)
@@ -359,24 +392,9 @@ def main(argv):
     if view_anchor:
         envs.append("HERDR_VIEW_ANCHOR=" + view_anchor)
 
-    if tool == "codex":
-        # hc는 herdr 서버에 연결해야 하므로 Codex는 어느 쪽이든 샌드박스 없이 띄운다.
-        if E["HERDR_AUTONOMOUS"] == "1":
-            # 신뢰 승인 전의 hook은 조용히 건너뛰므로 자율 모드에서는 승인 절차를 생략한다.
-            perm = ["--yolo", "--dangerously-bypass-hook-trust"]
-        else:
-            perm = ["--sandbox", "danger-full-access", "--ask-for-approval", "on-request"]
-        # --no-daemon이 없으면 공유 백그라운드 서버가 명령을 실행해 hc 터미널 밖에서 돈다(hc --skill).
-        agent = ["codex", "--no-daemon"] + perm + ["-m", model, "-c", 'model_reasoning_effort="%s"' % effort,
-                                                    "-c", "model_auto_compact_token_limit=" + E["HERDR_COMPACT_TOKENS"]]
-    else:
-        envs.append("CLAUDE_CODE_AUTO_COMPACT_WINDOW=" + E["HERDR_COMPACT_TOKENS"])
-        agent = ["claude"] + (["--dangerously-skip-permissions"] if E["HERDR_AUTONOMOUS"] == "1" else [])
-        agent += ["--model", model, "--effort", effort]
-        # Commander는 사용자 대화용이라 축소하지 않는다.
-        if not full and kind != "commander":
-            envs.append("ENABLE_CLAUDEAI_MCP_SERVERS=false")
-            agent += ["--no-chrome", "--settings", SELF_ROOT + "/.agents/config/claude-slim-settings.json"]
+    # Commander는 사용자 대화용이라 축소하지 않는다.
+    agent_envs, agent = spec.agent(model, effort, slim=not full and kind != "commander")
+    envs += agent_envs
     if task:
         agent.append(task)
     unsets = [x for v in INHERITED for x in ("-u", v)]
