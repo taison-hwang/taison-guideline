@@ -29,6 +29,9 @@ ENV_FILE = os.path.join(BIN, "..", "harness.env")
 HOME = os.path.expanduser("~")
 
 
+# --- 경로·시각
+
+
 def handoff(project):
     return os.path.join(HOME, ".claude", "herdr", "handoff", project)
 
@@ -39,6 +42,26 @@ def cache_home():
 
 def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def pwd():
+    """셸의 $PWD: 물려받은 PWD가 지금 폴더를 가리키면 그 경로(심볼릭 링크를 풀지 않는다)"""
+    p = os.environ.get("PWD", "")
+    try:
+        if p.startswith("/") and os.path.samefile(p, "."):
+            return p
+    except OSError:
+        pass
+    return os.getcwd()
+
+
+def logical_dir(path):
+    """셸의 "$(cd "$(dirname "$path")" && pwd)": 심볼릭 링크를 풀지 않은 절대 경로"""
+    d = os.path.dirname(path) or "."
+    return os.path.normpath(d if d.startswith("/") else os.path.join(pwd(), d))
+
+
+# --- 명령 실행
 
 
 def run(args, **kw):
@@ -58,6 +81,11 @@ def out(args, **kw):
     return o.rstrip("\n") if rc == 0 else None
 
 
+def rc_of(code):
+    """Popen 끝 코드 → 셸의 $?(신호로 죽으면 128+신호)"""
+    return 128 - code if code < 0 else code
+
+
 def git(*args, cwd=None):
     return out(["git"] + list(args), cwd=cwd)
 
@@ -73,6 +101,9 @@ def project_of_bin(bin_dir=BIN):
         return p
     c = common_dir(bin_dir)
     return os.path.basename(os.path.dirname(c)) if c else ""
+
+
+# --- 파일
 
 
 def read(path, default=""):
@@ -91,6 +122,47 @@ def append(path, text):
 def write(path, text):
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
+
+
+def chomp(s):
+    """$(…)가 끝 줄바꿈만 떼는 것"""
+    return s.rstrip("\n")
+
+
+def cat(path):
+    """$(cat path 2>/dev/null): 끝 줄바꿈만 뗀다. 없으면 빈 값"""
+    try:
+        with open(path, "rb") as f:
+            return chomp(f.read().decode("utf-8", "surrogateescape"))
+    except OSError:
+        return ""
+
+
+def tail_bytes(data, n):
+    """tail -n n: 마지막 n줄(끝 줄바꿈이 없으면 그 조각도 한 줄)"""
+    if not data:
+        return b""
+    *whole, rest = data.split(b"\n")
+    lines = [x + b"\n" for x in whole] + ([rest] if rest else [])
+    return b"".join(lines[-n:]) if n > 0 else b""
+
+
+def tail_file(path, n, out=None):
+    """tail -n n path >&2 (out이 주어지면 거기로). 읽는 쪽이 닫힌 파이프라 tail이 죽었으면 참"""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        sys.stderr.write("tail: %s: %s\n" % (path, e.strerror))
+        return
+    flush()
+    with external() as tail:
+        (out or sys.stderr.buffer).write(tail_bytes(data, n))
+        (out or sys.stderr.buffer).flush()
+    return tail.died
+
+
+# --- 문자열·바이트
 
 
 def safe(s):
@@ -120,6 +192,34 @@ def cut_bytes(s, n):
     return utf8_clean(s.encode("utf-8", "surrogateescape")[:n])
 
 
+def _crc_table():
+    t = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
+        t.append(c & 0xFFFFFFFF)
+    return t
+
+
+_CRC = _crc_table()
+
+
+def cksum(data):
+    """POSIX cksum: (CRC, 바이트 수)"""
+    c = 0
+    for b in data:
+        c = ((c << 8) & 0xFFFFFFFF) ^ _CRC[(c >> 24) ^ b]
+    n = len(data)
+    while n:
+        c = ((c << 8) & 0xFFFFFFFF) ^ _CRC[(c >> 24) ^ (n & 0xFF)]
+        n >>= 8
+    return (~c) & 0xFFFFFFFF, len(data)
+
+
+# --- hook 입력(셸 판이 jq -r로 읽어 $()로 받던 값)
+
+
 def hook_input():
     """hook의 표준 입력 JSON 객체. 읽지 못하면 빈 객체(셸 판의 jq가 실패해 빈 값을 받은 것과 같다).
     잘못된 UTF-8은 jq처럼 U+FFFD로 바꾼다"""
@@ -128,13 +228,6 @@ def hook_input():
     except (ValueError, OSError, AttributeError):
         return {}
     return _no_surrogates(d) if isinstance(d, dict) else {}
-
-
-def test_int(s):
-    """[ "${s:-0}" -ge … ]의 정수. 빈 값은 0, [ 가 받지 않는 값(1_00, 0x10)은 ValueError"""
-    if "_" in (s or ""):
-        raise ValueError(s)
-    return int(s or 0)
 
 
 def _no_surrogates(v):
@@ -174,25 +267,7 @@ def jq_json(obj, compact=False):
     return s.replace("\x7f", "\\u007f")
 
 
-def pwd():
-    """셸의 $PWD: 물려받은 PWD가 지금 폴더를 가리키면 그 경로(심볼릭 링크를 풀지 않는다)"""
-    p = os.environ.get("PWD", "")
-    try:
-        if p.startswith("/") and os.path.samefile(p, "."):
-            return p
-    except OSError:
-        pass
-    return os.getcwd()
-
-
-def usage(path, first, last, code=2, errexit=False):
-    """sed -n 'first,lastp' path | sed 's/^# *//' >&2; exit code. errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141,
-    닫힌 출력에 쓰지 못하면 1로 끝난다"""
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().split("\n")[first - 1:last]
-    with external() as sed:
-        sys.stderr.write("".join(re.sub(r"^# *", "", x) + "\n" for x in lines))
-    sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
+# --- 설정(harness.env)
 
 
 def load_env(defaults, names=(), keep_env=(), flags=""):
@@ -273,6 +348,30 @@ def source_env(path, defaults, names=(), flags="", quiet=False):
     return got
 
 
+def merge_mode(env_path, quiet=False, timeout=None):
+    """harness.env의 HERDR_MERGE_MODE: auto|approve|user. 빈 값·칸 없음은 auto. 모르는 값이면 알리고(quiet가 아니면) None.
+    모르는 값을 auto로 읽지 않는다: user를 잘못 적은 프로젝트에서 워커가 main에 병합하면 되돌리기 어렵다.
+    파일은 셸 문법이라 bash가 읽는다(set -u 없이: 앞 줄에서 멈추면 user를 빈 값, 곧 auto로 읽는다)"""
+    env = dict(os.environ)
+    env.pop("HERDR_MERGE_MODE", None)
+    script = '[[ -f "$1" ]] && . "$1" >/dev/null 2>&1; printf "%s" "${HERDR_MERGE_MODE:-}"'
+    try:
+        flush()
+        p = subprocess.run(["bash", "-c", script, "_", env_path], env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = chomp(p.stdout.decode("utf-8", "surrogateescape"))
+    if (m or "auto") in ("auto", "approve", "user"):
+        return m or "auto"
+    if not quiet:
+        sys.stderr.write("harness.env의 HERDR_MERGE_MODE=%s 는 모르는 값이다(auto|approve|user). 고친 뒤 다시 한다.\n" % m)
+    return None
+
+
+# --- 컨텍스트 사용률
+
+
 def codex_used_pct():
     """codex 최근 rollout의 rate_limits에서 아직 재설정되지 않은 창의 쓴 비율 중 큰 값.
     (정수, "월-일 시:분" 또는 "?"). 모르면 None"""
@@ -337,29 +436,7 @@ def claude_used_pct():
         return None
 
 
-def _crc_table():
-    t = []
-    for i in range(256):
-        c = i << 24
-        for _ in range(8):
-            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
-        t.append(c & 0xFFFFFFFF)
-    return t
-
-
-_CRC = _crc_table()
-
-
-def cksum(data):
-    """POSIX cksum: (CRC, 바이트 수)"""
-    c = 0
-    for b in data:
-        c = ((c << 8) & 0xFFFFFFFF) ^ _CRC[(c >> 24) ^ b]
-    n = len(data)
-    while n:
-        c = ((c << 8) & 0xFFFFFFFF) ^ _CRC[(c >> 24) ^ (n & 0xFF)]
-        n >>= 8
-    return (~c) & 0xFFFFFFFF, len(data)
+# --- 표준 입출력(셸 판의 쓰기 실패·닫힌 파이프와 같게 끝낸다)
 
 
 _write_failures = 0
@@ -520,62 +597,31 @@ def flush():
             pass
 
 
-def logical_dir(path):
-    """셸의 "$(cd "$(dirname "$path")" && pwd)": 심볼릭 링크를 풀지 않은 절대 경로"""
-    d = os.path.dirname(path) or "."
-    return os.path.normpath(d if d.startswith("/") else os.path.join(pwd(), d))
+def usage(path, first, last, code=2, errexit=False):
+    """sed -n 'first,lastp' path | sed 's/^# *//' >&2; exit code. errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141,
+    닫힌 출력에 쓰지 못하면 1로 끝난다"""
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")[first - 1:last]
+    with external() as sed:
+        sys.stderr.write("".join(re.sub(r"^# *", "", x) + "\n" for x in lines))
+    sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
 
 
-def chomp(s):
-    """$(…)가 끝 줄바꿈만 떼는 것"""
-    return s.rstrip("\n")
-
-
-def cat(path):
-    """$(cat path 2>/dev/null): 끝 줄바꿈만 뗀다. 없으면 빈 값"""
+def say(msg, err=False):
+    """echo msg(err면 >&2). 출력이 닫혀 있거나 쓰지 못해도 셸처럼 이어 가고, echo처럼 쓰지 못했으면 거짓을 낸다"""
+    f = sys.stderr if err else sys.stdout
+    failed = _write_failures
     try:
-        with open(path, "rb") as f:
-            return chomp(f.read().decode("utf-8", "surrogateescape"))
-    except OSError:
-        return ""
+        if f is None:
+            return False
+        f.write(msg + "\n")
+        f.flush()
+    except (OSError, ValueError):
+        return False
+    return _write_failures == failed
 
 
-def tail_bytes(data, n):
-    """tail -n n: 마지막 n줄(끝 줄바꿈이 없으면 그 조각도 한 줄)"""
-    if not data:
-        return b""
-    *whole, rest = data.split(b"\n")
-    lines = [x + b"\n" for x in whole] + ([rest] if rest else [])
-    return b"".join(lines[-n:]) if n > 0 else b""
-
-
-def tail_file(path, n, out=None):
-    """tail -n n path >&2 (out이 주어지면 거기로). 읽는 쪽이 닫힌 파이프라 tail이 죽었으면 참"""
-    try:
-        with open(path, "rb") as f:
-            data = f.read()
-    except OSError as e:
-        sys.stderr.write("tail: %s: %s\n" % (path, e.strerror))
-        return
-    flush()
-    with external() as tail:
-        (out or sys.stderr.buffer).write(tail_bytes(data, n))
-        (out or sys.stderr.buffer).flush()
-    return tail.died
-
-
-def awk_num(s):
-    """awk의 문자열 → 수(앞의 수만 읽고 아니면 0)"""
-    m = re.match(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", s or "")
-    return float(m.group(0)) if m else 0.0
-
-
-def shell_quote_q(args):
-    """bash의 printf '%q ' 와 같은 글(판마다 다르므로 bash에 맡긴다)"""
-    if not args:
-        return ""
-    return subprocess.run(["bash", "-c", 'printf "%q " "$@"', "_"] + list(args), stdout=subprocess.PIPE,
-                          check=True).stdout.decode("utf-8", "surrogateescape")
+# --- 자식 프로세스·신호·EXIT trap
 
 
 class Children:
@@ -630,9 +676,42 @@ class Children:
             signal.signal(s, on_signal)
 
 
-def rc_of(code):
-    """Popen 끝 코드 → 셸의 $?(신호로 죽으면 128+신호)"""
-    return 128 - code if code < 0 else code
+def bg_signals():
+    """셸의 & 처럼 띄운 자식은 INT·QUIT를 무시한다(작업 제어 없는 셸의 비동기 명령)"""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGQUIT, signal.SIG_IGN)
+
+
+class ExitTrap:
+    """셸의 trap … EXIT. bash는 TERM·HUP·INT로 죽을 때도 EXIT trap을 돈 뒤 그 신호로 죽는다(무시된 채 시작한 신호는 그대로 둔다)"""
+    func = None
+    dying = 0
+
+    @classmethod
+    def set(cls, func):
+        cls.func = func
+
+    @classmethod
+    def install(cls):
+        def run():
+            f, cls.func = cls.func, None
+            if f:
+                f()
+            flush()
+            if cls.dying:
+                _die_by(cls.dying)
+        atexit.register(run)
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            if signal.getsignal(s) is not signal.SIG_IGN:
+                signal.signal(s, cls.fatal)
+
+    @classmethod
+    def fatal(cls, sig, _frame=None):
+        cls.dying = sig
+        sys.exit(128 + sig)
+
+
+# --- 잠금
 
 
 def alive(pid):
@@ -723,6 +802,9 @@ def lock_busy(path):
     """살아 있는 프로세스가 쥐고 있으면 참"""
     holder = read(path + ".lockd/pid")
     return bool(holder) and alive(holder)
+
+
+# --- hc
 
 
 def hc_json(*args):
@@ -1032,34 +1114,46 @@ def jq_contains(a, b):
     raise JqError  # 이 합치기에서 b는 늘 하네스 hook의 명령 글이다
 
 
-# --- 병합 방식
-
-
-def merge_mode(env_path, quiet=False, timeout=None):
-    """harness.env의 HERDR_MERGE_MODE: auto|approve|user. 빈 값·칸 없음은 auto. 모르는 값이면 알리고(quiet가 아니면) None.
-    모르는 값을 auto로 읽지 않는다: user를 잘못 적은 프로젝트에서 워커가 main에 병합하면 되돌리기 어렵다.
-    파일은 셸 문법이라 bash가 읽는다(set -u 없이: 앞 줄에서 멈추면 user를 빈 값, 곧 auto로 읽는다)"""
-    env = dict(os.environ)
-    env.pop("HERDR_MERGE_MODE", None)
-    script = '[[ -f "$1" ]] && . "$1" >/dev/null 2>&1; printf "%s" "${HERDR_MERGE_MODE:-}"'
+def jq_lines(data, fn, err=None):
+    """$(… | jq -r '<식>')의 줄들. 값마다 fn(값)이 내는 줄을 모으고, 식이 틀린 값은 jq처럼 오류 문구를 내고 다음 값으로 간다.
+    입력이 JSON이 아니면 거기서 멈춘다"""
+    err = sys.stderr if err is None else err
+    outs = []
+    if isinstance(data, str):
+        data = data.encode("utf-8", "surrogateescape")
     try:
-        flush()
-        p = subprocess.run(["bash", "-c", script, "_", env_path], env=env, stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    m = chomp(p.stdout.decode("utf-8", "surrogateescape"))
-    if (m or "auto") in ("auto", "approve", "user"):
-        return m or "auto"
-    if not quiet:
-        sys.stderr.write("harness.env의 HERDR_MERGE_MODE=%s 는 모르는 값이다(auto|approve|user). 고친 뒤 다시 한다.\n" % m)
-    return None
+        for v, line in jq_load(data, pos=True):
+            try:
+                for x in fn(v):
+                    outs.append(x)
+            except JqError as e:
+                err.write("jq: error (at <stdin>:%d): %s\n" % (line, e))
+    except ValueError:
+        err.write("jq: parse error: 입력이 JSON이 아니다\n")
+    try:
+        err.flush()
+    except (OSError, ValueError, AttributeError):
+        pass
+    return outs
+
+
+def jq_raw(v):
+    """jq -r 이 내는 값 한 줄"""
+    if isinstance(v, str):
+        return v
+    return "null" if v is None else "true" if v is True else "false" if v is False else jq_dump(v)
 
 
 # --- awk가 읽던 기록 파일(탭으로 칸을 나눈 줄)
 
 
 _AWK_NUM = re.compile(r"[ \t\n]*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?[ \t\n]*\Z")
+
+
+def awk_num(s):
+    """awk의 문자열 → 수(앞의 수만 읽고 아니면 0)"""
+    m = re.match(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", s or "")
+    return float(m.group(0)) if m else 0.0
 
 
 def awk_strnum(s):
@@ -1134,21 +1228,14 @@ def ifs_read(line, n, ws="\t"):
     return vals
 
 
-# --- 셸 판의 출력·산술
+# --- 셸의 산술·비교·인용
 
 
-def say(msg, err=False):
-    """echo msg(err면 >&2). 출력이 닫혀 있거나 쓰지 못해도 셸처럼 이어 가고, echo처럼 쓰지 못했으면 거짓을 낸다"""
-    f = sys.stderr if err else sys.stdout
-    failed = _write_failures
-    try:
-        if f is None:
-            return False
-        f.write(msg + "\n")
-        f.flush()
-    except (OSError, ValueError):
-        return False
-    return _write_failures == failed
+def test_int(s):
+    """[ "${s:-0}" -ge … ]의 정수. 빈 값은 0, [ 가 받지 않는 값(1_00, 0x10)은 ValueError"""
+    if "_" in (s or ""):
+        raise ValueError(s)
+    return int(s or 0)
 
 
 def bash_int(expr):
@@ -1163,71 +1250,6 @@ def bash_int(expr):
     return int(p.stdout)
 
 
-def bg_signals():
-    """셸의 & 처럼 띄운 자식은 INT·QUIT를 무시한다(작업 제어 없는 셸의 비동기 명령)"""
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.signal(signal.SIGQUIT, signal.SIG_IGN)
-
-
-class ExitTrap:
-    """셸의 trap … EXIT. bash는 TERM·HUP·INT로 죽을 때도 EXIT trap을 돈 뒤 그 신호로 죽는다(무시된 채 시작한 신호는 그대로 둔다)"""
-    func = None
-    dying = 0
-
-    @classmethod
-    def set(cls, func):
-        cls.func = func
-
-    @classmethod
-    def install(cls):
-        def run():
-            f, cls.func = cls.func, None
-            if f:
-                f()
-            flush()
-            if cls.dying:
-                _die_by(cls.dying)
-        atexit.register(run)
-        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            if signal.getsignal(s) is not signal.SIG_IGN:
-                signal.signal(s, cls.fatal)
-
-    @classmethod
-    def fatal(cls, sig, _frame=None):
-        cls.dying = sig
-        sys.exit(128 + sig)
-
-
-def jq_lines(data, fn, err=None):
-    """$(… | jq -r '<식>')의 줄들. 값마다 fn(값)이 내는 줄을 모으고, 식이 틀린 값은 jq처럼 오류 문구를 내고 다음 값으로 간다.
-    입력이 JSON이 아니면 거기서 멈춘다"""
-    err = sys.stderr if err is None else err
-    outs = []
-    if isinstance(data, str):
-        data = data.encode("utf-8", "surrogateescape")
-    try:
-        for v, line in jq_load(data, pos=True):
-            try:
-                for x in fn(v):
-                    outs.append(x)
-            except JqError as e:
-                err.write("jq: error (at <stdin>:%d): %s\n" % (line, e))
-    except ValueError:
-        err.write("jq: parse error: 입력이 JSON이 아니다\n")
-    try:
-        err.flush()
-    except (OSError, ValueError, AttributeError):
-        pass
-    return outs
-
-
-def jq_raw(v):
-    """jq -r 이 내는 값 한 줄"""
-    if isinstance(v, str):
-        return v
-    return "null" if v is None else "true" if v is True else "false" if v is False else jq_dump(v)
-
-
 _CMP = {"lt": operator.lt, "le": operator.le, "gt": operator.gt, "ge": operator.ge, "eq": operator.eq, "ne": operator.ne}
 _DECIMAL = re.compile(r"[ \t\n]*[-+]?(0|[1-9][0-9]{0,17})[ \t\n]*")
 
@@ -1238,3 +1260,11 @@ def bash_cmp(a, op, b):
         return _CMP[op](int(a), int(b))
     flush()
     return subprocess.run(["bash", "-c", '[[ "$1" -%s "$2" ]]' % op, sys.argv[0], str(a), str(b)]).returncode == 0
+
+
+def shell_quote_q(args):
+    """bash의 printf '%q ' 와 같은 글(판마다 다르므로 bash에 맡긴다)"""
+    if not args:
+        return ""
+    return subprocess.run(["bash", "-c", 'printf "%q " "$@"', "_"] + list(args), stdout=subprocess.PIPE,
+                          check=True).stdout.decode("utf-8", "surrogateescape")
