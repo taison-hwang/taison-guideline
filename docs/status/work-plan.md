@@ -41,6 +41,10 @@
 | RA-FIX-F | root-auth 결함 | `herdr-end-report`의 거짓 `[종료 보고 누락]` 두 가지: 같은 role 이름을 새 터미널이 다시 쓰면 정상 종료한 옛 터미널을 새 작업 이름으로 경고, `[답변] 알림: <작업 ID> …`로 전달한 보고를 못 알아봄 | 실제 hc 터미널에서 고치기 전 거짓 경고 2건·고친 뒤 0건, 진짜 누락은 옳은 작업 이름으로 경고. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-end-report`, `tests/test_end_report.py` |
 | RA-FIX-G | root-auth 결함 | `herdr-queue run`을 직접 부르면 `harness.env`의 `HERDR_HEAVY_MEM_MAX`가 먹히지 않고 늘 50% | 새로 깐 프로젝트에서 직접 불러 herdr-scope에 설정값이 넘어감. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-queue`, `tests/smoke.sh` |
 | RA-FIX-H | root-auth 결함 | `herdr-clean`이 요청 상태를 묻는 hook 호출이 실패해도 실행 중인 검증 worktree를 지움 | hook 실패 때 지우지 않고 알림. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-clean`, `tests/smoke.sh` |
+| RA-FIX-I | root-auth 결정 | sync가 옛 하네스 판 그대로인 `herdr-verifier.md`를 사용자 수정으로 보고 갱신하지 않음 | 옛 판이면 새 판으로 바꾸고 사용자 수정은 둠. 전체 smoke 실패 0 | 없음 | `bin/harness`, `tests/smoke.sh` |
+| RA-FIX-J | root-auth 결정 | 대기열 대기 안내가 2초마다 찍힘 | 순번·앞 검사가 그대로면 한 번만. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-queue`, `tests/smoke.sh` |
+| RA-FIX-K | root-auth 결정 | 검증 요청 때 대기열 혼잡 안내가 없고, 시작 전 요청이 옛 모델로 남음 | 건수 안내, 시작 전 요청은 지금 설정의 모델. 전체 smoke 실패 0 | 없음 | `core/bin/herdr-verify`, `core/hooks/verify-agent.py`, `tests/smoke.sh` |
+| RA-FIX-L | root-auth 결정 | 본문에서 `[병합]`·`[배정]`을 언급만 한 글이 받은 지시 장부에 남음 | 말머리로 온 지시만 기록. 전체 smoke 실패 0 | 없음 | `core/hooks/worker-turn.sh`, `tests/smoke.sh` |
 
 ### 다음 세션 재개 메모
 
