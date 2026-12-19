@@ -21,11 +21,9 @@ import sys
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "bin"))
+# verify-agent.py와 herdr-usage가 이 파일을 모듈로 읽어 여기서 보이는 이름(쪼개기 함수와 상수 포함)을 쓴다
+from herdr_shell import EDIT_TOOLS, REDIRECTS, SEPARATORS, WRAPPERS, segments, strip_heredocs, tokens_of  # noqa: E402,F401
 
-SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", "{", "}", "!"}
-REDIRECTS = {">", ">>", "&>", ">|", "&>>", ">&"}
-WRAPPERS = {"timeout", "env", "nohup", "nice", "time", "command", "exec", "sudo", "stdbuf", "ionice"}
-EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 CODE_EXT = re.compile(r"\.(go|ts|tsx|js|jsx|mjs|cjs|py|rs|java|kt|kts|swift|dart|rb|php|c|cc|cpp|h|hpp|cs|sql|css|scss|vue|svelte)$")
 
 # 검사·테스트·빌드: (명령 이름, 그 뒤 첫 인자가 이 중 하나일 때만. None이면 언제나)
@@ -92,47 +90,6 @@ def allowed_path(path, cwd=None):
     if re.match(re.escape(os.path.join(home(), ".claude", "projects")) + r"/[^/]+/memory(/|$)", p):
         return True
     return bool(STATE_DOCS.search(p)) and "/.worktrees/" not in p and "/worktrees/" not in p
-
-
-def strip_heredocs(cmd):
-    """히어독 본문을 떼어 낸다. (본문 없는 명령, 본문 목록)"""
-    bodies = []
-    out, lines, i = [], cmd.split("\n"), 0
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        tags = re.findall(r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?", line)
-        i += 1
-        for tag in tags:
-            body = []
-            while i < len(lines) and lines[i].strip() != tag:
-                body.append(lines[i])
-                i += 1
-            i += 1
-            bodies.append("\n".join(body))
-    return "\n".join(out), bodies
-
-
-def tokens_of(cmd):
-    cmd = cmd.replace("\\\n", " ")
-    cmd = re.sub(r"\n", " ; ", cmd)
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()<>{}!")
-    lex.whitespace_split = True
-    lex.commenters = ""
-    return list(lex)
-
-
-def segments(tokens):
-    seg = []
-    for t in tokens:
-        if t in SEPARATORS or (set(t) <= set(";&|(){}!") and t):
-            if seg:
-                yield seg
-            seg = []
-        else:
-            seg.append(t)
-    if seg:
-        yield seg
 
 
 def expand(word, env):
