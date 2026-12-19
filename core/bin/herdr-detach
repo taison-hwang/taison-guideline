@@ -9,18 +9,10 @@ import os
 import signal
 import sys
 
+sys.dont_write_bytecode = True
+from herdr_exec import complain, exec_or_exit, restore_default_signals  # noqa: E402
+
 USAGE = "사용법: herdr-detach [--append] <출력 파일> <명령> [인자...]\n"
-EXIT_NOT_RUN = 127
-
-
-def complain(text):
-    os.write(2, text.encode("utf-8", "surrogateescape"))
-
-
-def restore_default_signals():
-    """Python이 시작하며 무시하게 바꾼 신호를 명령에 물려주지 않는다(무시된 신호는 exec 뒤에도 무시된다)"""
-    for sig in (signal.SIGPIPE, signal.SIGXFSZ):
-        signal.signal(sig, signal.SIG_DFL)
 
 
 def redirect(fd, path, flags):
@@ -35,11 +27,7 @@ def run_detached(log, command):
     redirect(0, os.devnull, os.O_RDONLY)
     redirect(1, log, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
     os.dup2(1, 2)
-    try:
-        os.execvp(command[0], command)
-    except OSError as e:
-        complain("실행하지 못했다: %s: %s\n" % (command[0], e.strerror))
-        os._exit(EXIT_NOT_RUN)
+    exec_or_exit(command)
 
 
 def main(argv):

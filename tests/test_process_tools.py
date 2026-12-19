@@ -43,6 +43,13 @@ class TmpCase(unittest.TestCase):
         return int(path.read_text().split()[0])
 
 
+    def script_without_shebang(self):
+        path = self.tmp / "no-shebang"
+        path.write_text('echo "ran $*"\n')
+        path.chmod(0o755)
+        return str(path)
+
+
 class TimeoutTest(TmpCase):
     def run_tool(self, *args, **kw):
         return subprocess.run([TIMEOUT, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
@@ -70,6 +77,17 @@ class TimeoutTest(TmpCase):
         p = self.run_tool("5", str(self.tmp / "없는-명령"))
         self.assertEqual(p.returncode, 127)
         self.assertIn("실행하지 못했다: %s: " % (self.tmp / "없는-명령"), p.stderr)
+
+    def test_샤뱅이_없는_실행_파일은_sh로_돌린다(self):
+        p = self.run_tool("5", self.script_without_shebang(), "a", "b")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "ran a b\n", ""))
+
+    def test_빈_명령_이름도_127(self):
+        p = self.run_tool("5", "")
+        self.assertEqual((p.returncode, p.stderr), (127, "실행하지 못했다: : No such file or directory\n"))
+
+    def test_제한_끝의_줄바꿈_하나는_받는다(self):
+        self.assertEqual(self.run_tool("5\n", "true").returncode, 0)
 
     def test_명령은_PATH에서_찾는다(self):
         self.assertEqual(self.run_tool("5", "sh", "-c", "exit 4").returncode, 4)
@@ -182,6 +200,16 @@ class DetachTest(TmpCase):
         self.assertEqual(p.returncode, 0)
         self.assertRegex(p.stdout, r"\A[0-9]+\n\Z")
         self.assertTrue(wait_until(lambda: "실행하지 못했다: %s: " % cmd in log.read_text()), log.read_text())
+
+    def test_샤뱅이_없는_실행_파일은_sh로_돌린다(self):
+        log = self.tmp / "log"
+        self.detach(str(log), self.script_without_shebang(), "a", "b")
+        self.assertTrue(wait_until(lambda: log.read_text() == "ran a b\n"), log.read_text())
+
+    def test_빈_명령_이름이면_이유를_출력_파일에_남긴다(self):
+        log = self.tmp / "log"
+        self.detach(str(log), "")
+        self.assertTrue(wait_until(lambda: log.read_text() == "실행하지 못했다: : No such file or directory\n"), log.read_text())
 
     def test_부른_쪽의_프로세스_묶음을_죽여도_살아남는다(self):
         pidfile = self.tmp / "pid"
