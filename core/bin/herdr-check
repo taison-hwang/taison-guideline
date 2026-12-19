@@ -173,14 +173,9 @@ def tree_key():
 def log_check(result, sha, secs, queue=0):
     """흐름 측정(herdr-flow)용. 실패해도 검사 결과는 그대로다"""
     try:
-        tsv = os.path.join(dir_, "checks.tsv")
         os.makedirs(dir_, exist_ok=True)
-        if not (os.path.isfile(tsv) and os.path.getsize(tsv) > 0):
-            with open(tsv, "w", encoding="utf-8") as f:
-                f.write("epoch\ttime\trole\tsession_id\tsha\tresult\tseconds\tqueue_s\n")
-        with open(tsv, "a", encoding="utf-8", errors="surrogateescape") as f:
-            f.write("\t".join([str(int(time.time())), h.now_iso(), role, h.cat(os.path.join(dir_, ".%s.session" % role)),
-                               sha, result, str(secs), str(queue)]) + "\n")
+        h.ledger_append(dir_, "checks", [str(int(time.time())), h.now_iso(), role, h.cat(os.path.join(dir_, ".%s.session" % role)),
+                                         sha, result, str(secs), str(queue)])
     except OSError:
         pass
 
