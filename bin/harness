@@ -325,11 +325,7 @@ def link_skills():
 def was_harness_version(rel, path):
     """path의 내용이 하네스 원본 파일 rel의 옛 판과 같은가. 원본의 git 이력을 읽지 못하면 아니라고 본다(사용자 수정으로 다룬다)"""
     def git(*args):
-        try:
-            p = subprocess.run(["git", "-C", HARNESS] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
-        except OSError:
-            return ""
-        return p.stdout if p.returncode == 0 else ""
+        return h.out(["git", "-C", HARNESS] + list(args)) or ""
     blob = git("hash-object", "--no-filters", path).strip()
     return bool(blob) and blob in git("log", "--format=", "--raw", "--no-abbrev", "--", rel).split()
 
