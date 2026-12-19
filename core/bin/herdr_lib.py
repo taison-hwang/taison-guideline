@@ -90,14 +90,10 @@ def git(*args, cwd=None):
     return out(["git"] + list(args), cwd=cwd)
 
 
-def common_dir(where=None):
-    return git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=where)
-
-
 def main_root(where=BIN):
     """where가 든 저장소의 메인 체크아웃(worktree에서 불러도 같다). git 저장소가 아니면 None"""
-    c = common_dir(where)
-    return os.path.dirname(c) if c is not None else None
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=where)
+    return os.path.dirname(common) if common is not None else None
 
 
 def project_of_bin(bin_dir=BIN):
