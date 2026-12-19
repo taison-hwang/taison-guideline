@@ -1754,6 +1754,20 @@ echo PASS >"$V/verdict.next"; echo l >l.txt; vcommit l
 PATH="$nocodex" "$VF" --criteria "$V/crit.txt" V-11 >/dev/null 2>&1; rc=$?
 check "codex 명령이 없으면 대체 도구로 검증" "[ $rc -eq 0 ] && awk -F'\t' '\$4==\"V-11\" && \$8==\"PASS\" && \$10==\"claude\"' '$D/verdicts.tsv' | grep -q ."
 check "codex만 가린 PATH는 같은 폴더의 다른 도구를 남김" "! on_path '$nocodex' codex && [ \"\$(on_path '$nocodex' timeout && echo y)\" = \"\$(on_path \"\$PATH\" timeout && echo y)\" ] && on_path '$nocodex' git"
+# 검증 모델의 사용 한도가 차면 멈추지 않고 바로 아래 모델로 다시 돌리고, 다음 검증은 처음부터 아래 모델로 돌린다
+mkdir -p "$V/real"; mv "$V/bin/claude" "$V/real/claude.link"; ln -s "$V/bin/codex-real" "$V/real/claude"
+cat >"$V/bin/claude" <<AGENT
+#!/usr/bin/env bash
+case "\$*" in *"--model fable"*) echo "You've hit your Fable limit · resets 1am (Asia/Seoul)"; exit 1 ;; esac
+exec "$V/real/claude" "\$@"
+AGENT
+chmod +x "$V/bin/claude"; echo PASS >"$V/verdict.next"; echo l2 >l2.txt; vcommit l2
+out="$(PATH="$nocodex" "$VF" --criteria "$V/crit.txt" V-61 2>&1)"; rc=$?
+check "검증 모델의 사용 한도가 차면 바로 아래 모델(opus)로 다시 돌려 판정" "[ $rc -eq 0 ] && printf '%s' \"\$out\" | grep -q 'claude fable/' && tail -n 1 '$V/agent.log' | grep -q -- '--model opus' && '$VF' --status V-61 | grep -q PASS"
+echo PASS >"$V/verdict.next"; echo l3 >l3.txt; vcommit l3
+out="$(PATH="$nocodex" "$VF" --criteria "$V/crit.txt" V-62 2>&1)"; rc=$?
+check "한도가 풀리기 전 다음 검증은 처음부터 아래 모델로 돌린다" "[ $rc -eq 0 ] && printf '%s' \"\$out\" | grep -q 'fable의 사용 한도가 차서 opus로 검증' && ! printf '%s' \"\$out\" | grep -q 'claude fable/'"
+rm "$V/bin/claude" "$V/real/claude"; mv "$V/real/claude.link" "$V/bin/claude"; rm -r "$HOME/.claude/herdr/model-limits"
 # 대체 도구로 정한 명령도 설치돼 있지 않으면 띄우지 않고 보류한다(ERROR·횟수에 세지 않음, 어느 도구가 없는지와 사용자 결정 안내)
 nofb="$(mask_path "$WORK/mask-codex-claude" codex claude)"
 echo n1 >n1.txt; vcommit n1; n0="$(wc -l <"$V/agent.log")"

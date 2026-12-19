@@ -121,6 +121,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[승인요청]` | 워커 → Orchestrator, Orchestrator → Commander | 승인할 행동과 영향, 선택지, 추천안, 답을 기다리는 단계. 기다리는 동안 가능한 일은 계속한다 |
 | `[차단]` | 워커 → Orchestrator, Orchestrator → Commander | 실제 진행 불가 원인, 시도한 복구, 필요한 조치 |
 | `[미보고]` | hook → Orchestrator | 워커가 보고 없이 턴을 끝냈다 |
+| `[모델 전환]` | 하네스 → 그 세션 | 쓰던 모델의 사용 한도가 차서 바로 아래 모델로 바꿨다. 끊긴 일을 이어서 한다 |
 | `[CLEAR 요청]` | 워커 → Orchestrator, Orchestrator → Commander | 워커: 작업 중 복구가 안 되는 예외 상황. Orchestrator: 소프트 신호에 따른 자기 정리 요청 |
 | `재개` | 정리한 쪽 → 정리된 세션 | 작업 상태 파일을 읽고 이어 간다 |
 
