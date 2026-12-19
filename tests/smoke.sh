@@ -856,15 +856,17 @@ check "디스크 가드: 첫 줄 뒤 표준 오류가 닫혀도 셸 판처럼 �
 check "SIGPIPE를 무시한 채 불려도 닫힌 표준 출력이면 보내고 기록한 뒤 141(Python은 원래 SIGPIPE 상태를 알 수 없다), Traceback 없음" "[ $rc -eq 141 ] && no_tb && grep -q 'P-03 SIGPIPE 무시' '$WORK/hc.log'"
 closed_pipe out "$P/.agents/hooks/session-start.sh" <<<'{"source":"startup"}'; rc=$?
 check "외부 명령 자리(셸 판의 jq 출력)는 표준 출력이 닫혀도 그 출력만 버리고 끝 코드 0" "[ $rc -eq 0 ] && no_tb"
-: >"$WORK/hc.log"; "$R" "[진행] P-02 닫힌 번호" >&- 2>"$WORK/cp.rest"; rc=$?
+# Rust로 만든 env(uutils coreutils)는 닫힌 0·1·2번을 /dev/null로 다시 열고 exec한다. shebang(#!/usr/bin/env python3)을 거치면
+# 닫힌 번호가 Python에 닿지 않으므로, 닫힌 번호를 시험하는 아래 호출은 python3로 바로 띄운다
+: >"$WORK/hc.log"; python3 "$R" "[진행] P-02 닫힌 번호" >&- 2>"$WORK/cp.rest"; rc=$?
 check "표준 출력이 닫힌 채(>&-) [진행]: 보내고 기록한 뒤 셸 판처럼 끝 코드 1" "[ $rc -eq 1 ] && no_tb && grep -q 'send t9 \\[진행\\] P-02 닫힌 번호' '$WORK/hc.log' && grep -q 'P-02 닫힌 번호' '$D/reports.tsv' && grep -q 'write error' '$WORK/cp.rest'"
-XDG_CACHE_HOME="$WORK/cache-closed" "$P/.agents/bin/herdr-clean" --dry-run >&- 2>"$WORK/cp.rest"; rc=$?
+XDG_CACHE_HOME="$WORK/cache-closed" python3 "$P/.agents/bin/herdr-clean" --dry-run >&- 2>"$WORK/cp.rest"; rc=$?
 check "표준 출력이 닫힌 채(>&-) herdr-clean: Traceback 없이 셸 판처럼 끝 코드 1" "[ $rc -eq 1 ] && no_tb"
-"$P/.agents/bin/herdr-tell" "닫힌 번호" >&- 2>/dev/null; r_tell=$?
-"$P/.agents/bin/herdr-harness-report" smoke "닫힌 번호 $$" </dev/null >&- 2>/dev/null; r_hr=$?
-"$P/.agents/bin/herdr-session" --dry-run worker-2 claude >&- 2>/dev/null; r_sess=$?
-"$P/.agents/bin/herdr-view" 2>&-; r_view=$?
-"$ROOT/bin/harness" 2>&-; r_harness=$?
+python3 "$P/.agents/bin/herdr-tell" "닫힌 번호" >&- 2>/dev/null; r_tell=$?
+python3 "$P/.agents/bin/herdr-harness-report" smoke "닫힌 번호 $$" </dev/null >&- 2>/dev/null; r_hr=$?
+python3 "$P/.agents/bin/herdr-session" --dry-run worker-2 claude >&- 2>/dev/null; r_sess=$?
+python3 "$P/.agents/bin/herdr-view" 2>&-; r_view=$?
+python3 "$ROOT/bin/harness" 2>&-; r_harness=$?
 check "출력이 닫힌 채 부르면 셸 판처럼 마지막 echo의 끝 코드(tell·harness-report·session --dry-run 1, set -e인 view·harness 사용법 1)" "[ '$r_tell $r_hr $r_sess $r_view $r_harness' = '1 1 1 1 1' ]"
 check "자식에게 쓰던 파이프가 닫혀도 명령은 죽지 않음" "[ \"\$(python3 -B -c 'import subprocess, sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h; h.shell_stdio(); subprocess.run([\"true\"], input=b\"x\" * 4000000); print(\"alive\")' '$P/.agents/bin')\" = alive ]"
 set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/' "$P/.agents/harness.env"; rm -f "$P/bad.txt" "$P/ok.txt"
@@ -3137,6 +3139,18 @@ check "zsh: 따옴표 없는 ==== 막음" "blocks /bin/zsh 'echo ===='"
 check "zsh: [ a == b ] 막음" "blocks /bin/zsh '[ \"\$a\" == 1 ] && echo ok'"
 check "zsh: 따옴표 안, [[ ]], \$(( )), a==b, 히어독 본문은 통과" "guard /bin/zsh 'echo \"====\"; [[ \$a == 1 ]]; echo \$((1 == 1)) a==b --x=y' && guard /bin/zsh \"\$(printf 'cat <<EOF\n====\nEOF')\""
 check "bash에서는 ==== 통과" "guard /bin/bash 'echo ===='"
+# fixed <명령> [추가 입력 JSON]: Claude Code(transcript가 .claude 아래)로 부르고 끝 코드 0일 때 updatedInput의 명령을 낸다
+fixed() { local o; o="$(jq -nc --arg c "$1" --argjson x "${2:-{\}}" '{tool_name:"Bash",transcript_path:"/home/u/.claude/projects/p/s.jsonl",tool_input:{command:$c,run_in_background:true,description:"d"}} * $x' | SHELL=/bin/zsh "$BG" 2>/dev/null)" || return 1; printf '%s' "$o" | jq -er '.hookSpecificOutput | select(.hookEventName == "PreToolUse" and (has("permissionDecision") | not) and (.additionalContext | test("bash-guard"))) | .updatedInput | select(.run_in_background == true and .description == "d") | .command'; }
+check "zsh(Claude): 따옴표 없는 = 낱말은 막지 않고 \\= 로 고쳐 돌려줌(권한 판단은 그대로)" "[ \"\$(fixed 'echo ====')\" = 'echo \\====' ] && [ \"\$(fixed '[ \"\$a\" == 1 ] && echo ok')\" = '[ \"\$a\" \\== 1 ] && echo ok' ]"
+check "zsh(Claude): 따옴표·a==b·--x=y·여러 줄 따옴표 안은 그대로 두고 밖의 낱말만 고침" "[ \"\$(fixed 'echo \"====\" \\=x; echo ===; echo a==b --x=y')\" = 'echo \"====\" \\=x; echo \\===; echo a==b --x=y' ] && [ \"\$(fixed \"\$(printf 'echo %sa\n==b%s\necho ==' \"'\" \"'\")\")\" = \"\$(printf 'echo %sa\n==b%s\necho \\\\==' \"'\" \"'\")\" ]"
+check "zsh(Claude): 고친 명령은 zsh에서 원래 뜻대로 돈다" "[ \"\$(zsh -fc \"\$(fixed 'echo ==== && [ x == x ] && echo same')\" 2>&1)\" = \"\$(printf '====\nsame')\" ]"
+check "zsh: Codex(turn_id·.codex 기록)와 어느 쪽인지 모르는 입력은 고치지 않고 막음" "! fixed 'echo ====' '{\"turn_id\":\"t\"}' && ! fixed 'echo ====' '{\"transcript_path\":\"/home/u/.codex/sessions/s.jsonl\"}' && blocks /bin/zsh 'echo ===='"
+check "zsh(Claude): 고칠 자리를 찾지 못하면(]] 뒤에 붙은 =) 그대로 돌려주지 않고 막음" "! fixed 'true;[[ -n x ]]=b' && jq -nc '{tool_name:\"Bash\",transcript_path:\"/h/.claude/projects/p/s.jsonl\",tool_input:{command:\"true;[[ -n x ]]=b\"}}' | SHELL=/bin/zsh \"\$BG\" >/dev/null 2>&1; [ \$? -eq 2 ]"
+# 독립 리뷰 재현: 이 구문들 안에서는 따옴표 판정을 믿을 수 없어 고친 명령의 뜻이 바뀌거나 문법 오류가 난다
+for c in 'echo "$(echo " =a ")"' 'echo `echo =a`' 'a=(p q); print -r -- ${(j: =:)a}' '(( (1+1) ==2 )) && echo ok' 'a=(1 2); [[ ${a[1]} == 1 ]] && echo ok' 'cat =(echo hi)'; do
+  check "zsh(Claude): \$( · \` · \${ · (( · [[ · =( 가 있으면 고치지 않고 막음(작은따옴표 없는 입력): $c" "! fixed '$c' && blocks /bin/zsh '$c'"
+done
+check "zsh(Claude): 다른 규칙에도 걸리면 고치지 않고 막음" "jq -nc '{tool_name:\"Bash\",transcript_path:\"/h/.claude/projects/p/s.jsonl\",tool_input:{command:\"echo ==== && git commit --no-verify -m x\"}}' | SHELL=/bin/zsh \"\$BG\" >/dev/null 2>&1; [ \$? -eq 2 ]"
 check "timeout으로 감싼 herdr-report 막음" "blocks /bin/zsh 'timeout 60 herdr-report \"[완료] A-01 x\"'"
 check "백그라운드 herdr-report 막음(도구 옵션, &)" "blocks /bin/zsh 'herdr-report \"[완료] A-01 x\"' true && blocks /bin/zsh 'herdr-report \"[완료] A-01 x\" &'"
 check "앞에서 보내는 herdr-report·--bg는 통과" "guard /bin/zsh 'herdr-report \"[완료] A-01 x\"' && guard /bin/zsh 'herdr-report --bg \"[완료] A-01 x\" && echo sent'"
