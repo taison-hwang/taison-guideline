@@ -442,6 +442,7 @@ def error_cap():
 
 error_cap()
 
+DEFAULT_MODEL = {"codex": "gpt-6.2-astra", "claude": "fable"}
 # 도구·모델·effort: 검증 설정, 비면 워커 설정(effort는 high). 설정 모델은 도구가 같을 때만 쓴다
 if E["HERDR_VERIFIER_TOOL"]:
     tool, model, effort = E["HERDR_VERIFIER_TOOL"], E["HERDR_VERIFIER_MODEL"], E["HERDR_VERIFIER_EFFORT"]
@@ -449,13 +450,10 @@ else:
     tool, model, effort = E["HERDR_WORKER_TOOL"] or E["HERDR_TOOL"], "", ""
     if E["HERDR_WORKER_TOOL"]:
         model = E["HERDR_WORKER_MODEL"]
-if tool == "codex":
-    model = model or "gpt-6.2-astra"
-elif tool == "claude":
-    model = model or "fable"
-else:
+if tool not in DEFAULT_MODEL:
     err("검증 도구를 정하지 못했다. harness.env의 HERDR_VERIFIER_TOOL(또는 HERDR_WORKER_TOOL)을 정한다.")
     sys.exit(2)
+model = model or DEFAULT_MODEL[tool]
 effort_blank = not effort  # 내장 Agent는 effort를 비우면 medium(사용자 결정 2026-11-27)
 effort = effort or "high"
 
@@ -484,9 +482,8 @@ def use_fallback(why):
     fallback_unusable = False
     err("%s — 대체 도구 %s로 검증한다" % (why, fb))
     # 대체는 대체 설정(비면 medium)을 그대로 쓴다
-    tool, model, effort, effort_blank = fb, E["HERDR_VERIFIER_FALLBACK_MODEL"], E["HERDR_VERIFIER_FALLBACK_EFFORT"] or "medium", False
-    if tool == "claude":
-        model = model or "fable"
+    tool, model = fb, E["HERDR_VERIFIER_FALLBACK_MODEL"] or DEFAULT_MODEL[fb]
+    effort, effort_blank = E["HERDR_VERIFIER_FALLBACK_EFFORT"] or "medium", False
     return True
 
 
