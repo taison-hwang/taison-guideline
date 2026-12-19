@@ -108,6 +108,7 @@ EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 # 판정 줄 없는 멈춤을 돌려보내는 횟수. 첫 번째는 전경에서 기다리라는 지시를 처음 받는 것이고, 두 번째는 긴 대기열 대기를
 # (Bash 한 번의 시간 제한 때문에) 여러 번 나눠 기다리다 한 번 더 놓친 경우를 받아 준다. 그 뒤는 지시를 따르지 않는 것으로 보고 닫는다
 INTERIM_STOPS_MAX = 2
+OPEN = ("pending", "running")
 HANDOFF = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff")
 
 
@@ -578,7 +579,7 @@ def pending(folder, role, task, patch, spec="", model="", effort=""):
     with locked(folder):
         for p in sorted(glob.glob(os.path.join(folder, "*.json")), key=os.path.getmtime):
             r = load(p)
-            if not r or r.get("role") != role or r.get("task") != task or r.get("status") not in ("pending", "running"):
+            if not r or r.get("role") != role or r.get("task") != task or r.get("status") not in OPEN:
                 continue
             err = call_error(r) if r.get("status") == "running" and alive(r) else ""
             if not alive(r):
@@ -605,7 +606,7 @@ def reclaim(path, dry=""):
     """표 S-J(herdr-clean): 열린 요청이 수명 안이면 KEEP. 아니면(수명 밖은 닫고) FREE."""
     with locked(os.path.dirname(path)):
         r = load(path)
-        if r and r.get("status") in ("pending", "running"):
+        if r and r.get("status") in OPEN:
             if alive(r):
                 print("KEEP")
                 return
