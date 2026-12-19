@@ -603,16 +603,6 @@ def user_prompts(text):
     return picked
 
 
-def is_user_input(item):
-    """hook(commander-input.sh)과 같은 규칙으로 사용자가 친 글인지 가린다"""
-    h.flush()
-    try:
-        return subprocess.run([BIN + "/../hooks/commander-input.sh", "--classify"],
-                              input=h.jq_json(item, compact=True).encode("utf-8", "surrogateescape")).returncode == 0
-    except OSError:
-        return False
-
-
 def transcript_input():
     """Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다"""
     f = ""
@@ -624,7 +614,7 @@ def transcript_input():
     with open(f, "rb") as fh:
         text = h.tail_bytes(fh.read(), 4000).decode("utf-8", "surrogateescape")
     for item in reversed(user_prompts(text)[-200:]):
-        if is_user_input(item):
+        if h.is_user_prompt(h.jq_text(item["prompt"])):  # jq_text: hook(commander-input.sh)이 입력에서 꺼낸 글과 같게
             return item["ts"]
     return 0
 

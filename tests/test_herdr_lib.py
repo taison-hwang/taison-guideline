@@ -137,5 +137,19 @@ class FileToolsTest(unittest.TestCase):
         self.assertEqual([h.nonempty(p) for p in (empty, full, os.path.join(self.dir, "none"))], [False, True, False])
 
 
+class UserPromptTest(unittest.TestCase):
+    def test_what_the_user_typed(self):
+        for prompt in ("진행 상황 알려줘", "\n  다음 작업 시작\n", "(참고) 03-01 10:00 에 회의", "보고 형식은 (worker-1 t1 · 12-01 10:00) 이런 꼴이다"):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(h.is_user_prompt(prompt))
+
+    def test_what_sessions_and_tools_put_in(self):
+        for prompt in ("", " \n\t", '<hc from="t1">[완료] A-1</hc>', "<environment_context>…", "[상태 조회] 12분 무입력", "# AGENTS.md\n…",
+                       "[완료] A-1 끝 (worker-1 t1 · 12-01 10:00)", "[완료] A-1\n끝 (worker-1 t1 · ctx 40% · 12-01 10:00)\n\n",
+                       "배정 바꿔 달라 (commander 2026-12-01 10:00 보냄)", "x" * 500 + " (orchestrator 2026-12-01 10:00 보냄) \n"):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(h.is_user_prompt(prompt))
+
+
 if __name__ == "__main__":
     unittest.main()

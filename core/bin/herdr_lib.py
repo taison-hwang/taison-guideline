@@ -251,6 +251,25 @@ def hook_input():
     return _no_surrogates(d) if isinstance(d, dict) else {}
 
 
+_SPACE = " \t\n\r\v\f"
+_RELAYED_TAILS = (  # herdr-report 보고의 꼬리 "(<역할> <터미널> · … MM-DD HH:MM)", herdr-tell 전달의 꼬리 "(<보낸 쪽> YYYY-MM-DD HH:MM 보냄)"
+    r"\([a-z][a-z0-9-]* [^ ]* ·.*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\)[" + _SPACE + "]*$",
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} 보냄\)[" + _SPACE + "]*$",
+)
+
+
+def is_user_prompt(prompt):
+    """Commander에 들어온 글이 사용자가 친 것인가. 아닌 것: 에이전트 세션이 hc send로 보낸 글(<hc from="…">로 감싸 들어온다),
+    herdr-report 보고와 herdr-tell 전달(꼬리가 붙는다. 셸에서 보내면 감싸지 않는다), 감시자의 [상태 조회],
+    도구가 넣는 글(<environment_context>, <command-name> 등 <로 시작하는 것)"""
+    prompt = prompt.lstrip(_SPACE)
+    head = prompt[:200]
+    if not head or head.startswith(("<", "[상태 조회]", "# AGENTS.md")):
+        return False
+    tail = prompt[-200:].replace("\n", " ")
+    return not any(re.search(p, tail) for p in _RELAYED_TAILS)
+
+
 def _no_surrogates(v):
     """jq는 짝 없는 \\ud800 이스케이프를 U+FFFD로 읽는다"""
     if isinstance(v, str):
