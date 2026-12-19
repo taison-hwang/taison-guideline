@@ -145,8 +145,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:  # hook이 실패해도 턴을 막지 않는다(셸 판의 exec 2>/dev/null)
-        pass
-    sys.exit(0)
+    h.fail_open(main)  # hook이 실패해도 턴을 막지 않는다(셸 판의 exec 2>/dev/null)

@@ -251,6 +251,15 @@ def hook_input():
     return _no_surrogates(d) if isinstance(d, dict) else {}
 
 
+def fail_open(main):
+    """hook의 끝: main()이 돌려준 끝 코드로 끝내고(없으면 0), hook 자체가 실패하면 도구 호출을 막지 않도록 0으로 끝낸다"""
+    try:
+        code = main()
+    except Exception:
+        code = 0
+    sys.exit(code or 0)
+
+
 _SPACE = " \t\n\r\v\f"
 _RELAYED_TAILS = (  # herdr-report 보고의 꼬리 "(<역할> <터미널> · … MM-DD HH:MM)", herdr-tell 전달의 꼬리 "(<보낸 쪽> YYYY-MM-DD HH:MM 보냄)"
     r"\([a-z][a-z0-9-]* [^ ]* ·.*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\)[" + _SPACE + "]*$",

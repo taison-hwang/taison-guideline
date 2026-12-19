@@ -137,6 +137,16 @@ class FileToolsTest(unittest.TestCase):
         self.assertEqual([h.nonempty(p) for p in (empty, full, os.path.join(self.dir, "none"))], [False, True, False])
 
 
+class FailOpenTest(unittest.TestCase):
+    def ends(self, body):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h\ndef main():\n    %s\nh.fail_open(main)" % body
+        return subprocess.run([sys.executable, "-B", "-c", code, str(Path(h.__file__).parent)], stderr=subprocess.PIPE).returncode
+
+    def test_ends_with_what_main_returns_and_lets_a_broken_hook_pass(self):
+        self.assertEqual([self.ends(body) for body in ("return 2", "return 0", "return None", "raise KeyError('x')", "sys.exit(2)")],
+                         [2, 0, 0, 0, 2])
+
+
 class UserPromptTest(unittest.TestCase):
     def test_what_the_user_typed(self):
         for prompt in ("진행 상황 알려줘", "\n  다음 작업 시작\n", "(참고) 03-01 10:00 에 회의", "보고 형식은 (worker-1 t1 · 12-01 10:00) 이런 꼴이다"):

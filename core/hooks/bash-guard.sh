@@ -246,8 +246,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:  # 명령을 읽지 못하면 막지 않는다
-        pass
-    sys.exit(0)
+    h.fail_open(main)  # 명령을 읽지 못하면 막지 않는다

@@ -103,8 +103,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:  # 신호가 빠져도 작업을 막지 않는다
-        pass
-    sys.exit(0)
+    h.fail_open(main)  # 신호가 빠져도 작업을 막지 않는다
