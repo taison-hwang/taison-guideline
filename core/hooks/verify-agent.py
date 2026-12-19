@@ -502,7 +502,7 @@ def stop(d):
             with locked(os.path.dirname(p)):  # 표 S-D: 잠금 안에서 다시 읽고 running일 때만 끝낸다
                 r = load(p)
                 if r and r.get("status") == "running" and r.get("tool_use_id") == tuid and r.get("session_id") == d["session_id"]:
-                    finish_stop(d, atp, meta, tuid, p, r)
+                    finish_stop(d, meta, p, r)
             return
     # herdr-verify가 만들지 않은 호출이거나, 수명 상한으로 이미 닫힌 뒤 끝났다
 
@@ -519,23 +519,33 @@ def send_back(path, req, last):
         "끝낼 때 최종 보고(SubagentHandback으로 넘기면 그 message)의 마지막 줄은 판정 줄(판정: PASS, 판정: ISSUES, 판정: BLOCKED 중 하나)이다.")}, ensure_ascii=False))
 
 
-def finish_stop(d, atp, meta, tuid, path, req):
-    t = transcript_messages(atp)
-    last = d.get("last_assistant_message") or t.last
-    result, why = verdict_in(last), ""
+def judge(req, t, last, agent_type):
+    """표 S-D·S-L. 멈춘 검증 에이전트의 (판정, ERROR 이유). 둘 다 없으면 판정 줄 없는 멈춤이라 돌려보낼 차례다."""
+    result = verdict_in(last)
     if t.first is None or sha256(t.first) != req["prompt_sha256"]:
-        result, why = None, "검증 에이전트가 받은 프롬프트가 준비된 것과 다르다(서브에이전트 기록의 첫 메시지)."
-    elif meta.get("agentType") != AGENT_TYPE:
-        result, why = None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
-    elif not result:
+        return None, "검증 에이전트가 받은 프롬프트가 준비된 것과 다르다(서브에이전트 기록의 첫 메시지)."
+    if agent_type != AGENT_TYPE:
+        return None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
+    if not result:
         # 최종 보고를 넘긴 실행은 끝났다: 돌려보내도 이어 가지 않는다(Claude Code 2.1.339에서 관찰)
         if not t.reported and alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
-            send_back(path, req, last)
-            return
-        why = "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
-    elif not alive(req):
-        result, why = None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX)을 "
-                             "넘겨 끝나 판정을 채택하지 않았다.")
+            return None, ""
+        return None, "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
+    if not alive(req):
+        return None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX)을 "
+                      "넘겨 끝나 판정을 채택하지 않았다.")
+    return result, ""
+
+
+def finish_stop(d, meta, path, req):
+    """표 S-D·S-L. 잠금 안에서 부른다. 세션·tool_use_id가 맞는 running 요청에 판정 또는 ERROR를 남기거나 돌려보낸다."""
+    atp = d["agent_transcript_path"]
+    t = transcript_messages(atp)
+    last = d.get("last_assistant_message") or t.last
+    result, why = judge(req, t, last, meta.get("agentType"))
+    if not result and not why:
+        send_back(path, req, last)
+        return
     model = t.model or meta.get("model") or req["model"]
     effort = meta.get("effort") or req["effort"]
     secs = elapsed(req)
@@ -557,7 +567,8 @@ def finish_stop(d, atp, meta, tuid, path, req):
         if req.get("prior"):
             f.write(f"--- 앞서 codex가 판정 없이 끝나 내장 Agent로 다시 돌렸다. codex 기록: {req['prior']}\n\n")
         f.write(f"--- 하네스 기록(내장 Agent {AGENT_TYPE}, {model}/{effort}, {int(secs + 0.5)}초)\n")
-        f.write(EVIDENCE + " " + json.dumps({"request": req["id"], "agent": d.get("agent_id", ""), "tool_use_id": tuid,
+        f.write(EVIDENCE + " " + json.dumps({"request": req["id"], "agent": d.get("agent_id", ""),
+                                             "tool_use_id": req["tool_use_id"],
                                              "result": final, "task": req["task"], "patch": req["patch"],
                                              "prompt_sha256": req["prompt_sha256"], "transcript": atp},
                                             ensure_ascii=False) + "\n")
