@@ -400,13 +400,45 @@ def fail(d):
             return
 
 
+def failed_notice(d, tuid):
+    """주 세션 기록 한 줄이 그 호출의 실패 알림이면 그 내용, 아니면 None. 알림 글은 사람이 보낸 메시지에도 인용될 수 있어,
+    Claude Code가 알림으로 전달했다고 표시한 줄(queued_command attachment의 commandMode·origin.kind가 task-notification)만 본다."""
+    attachment = d.get("attachment")
+    origin = attachment.get("origin") if isinstance(attachment, dict) else None
+    note = attachment.get("prompt") if isinstance(origin, dict) else None
+    if not (isinstance(note, str) and attachment.get("type") == "queued_command"
+            and attachment.get("commandMode") == "task-notification" and origin.get("kind") == "task-notification"):
+        return None
+    for block in re.findall(r"<task-notification>(.*?)</task-notification>", note, re.S):
+        call, status = (re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S) for tag in ("tool-use-id", "status"))
+        if call and status and call.group(1) == tuid and status.group(1) == "failed":
+            summary = re.search(r"<summary>(.*?)</summary>", block, re.S)
+            return (summary.group(1).strip() if summary else "") or "내용 없는 실패 알림(task-notification failed)"
+    return None
+
+
+def error_result(d, tuid):
+    """주 세션 기록 한 줄에 그 호출의 결과(tool_result)가 있고 오류면 그 내용, 아니면 None."""
+    message = d.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    for x in content if isinstance(content, list) else []:
+        if not isinstance(x, dict) or x.get("type") != "tool_result" or x.get("tool_use_id") != tuid:
+            continue
+        body = x.get("content")
+        text = body if isinstance(body, str) else "".join(
+            y["text"] for y in (body if isinstance(body, list) else [])
+            if isinstance(y, dict) and y.get("type") == "text" and isinstance(y.get("text"), str))
+        if x.get("is_error") is True or text.lstrip().startswith(API_ERROR):
+            return text.strip() or "내용 없는 오류 결과(is_error)"
+    return None
+
+
 def call_error(req):
     """주 세션 기록에 남은 그 Agent 호출의 결과(tool_result)가 오류이거나, 그 호출의 실패 알림(task-notification, status failed)이
     있으면 그 내용. 결과가 없거나 오류가 아니거나(정상 결과, 에이전트가 자기 백그라운드 작업을 기다린다는 중간 안내) 기록을 읽지
     못하면 빈 값. 기록은 Claude Code가 쓰는 파일이라 꼴을 믿지 않는다: 기대한 꼴이 아닌 줄·조각은 건너뛴다.
     Claude Code 2.1.332의 실제 기록(2026-11-30 kms-ingest, 사용 한도 429)에서는 Agent 호출이 띄웠다는 결과만 돌려주고 실패는
-    알림으로 남았다. 알림 글은 사람이 보낸 메시지에도 인용될 수 있어, Claude Code가 알림으로 전달했다고 표시한 줄(queued_command
-    attachment의 commandMode·origin.kind가 task-notification)만 근거로 쓴다."""
+    알림으로 남았다."""
     tuid, path = req.get("tool_use_id"), req.get("main_transcript")
     if not isinstance(tuid, str) or not tuid or not isinstance(path, str):
         return ""
@@ -421,27 +453,9 @@ def call_error(req):
                     continue
                 if not isinstance(d, dict):
                     continue
-                attachment = d.get("attachment")
-                origin = attachment.get("origin") if isinstance(attachment, dict) else None
-                note = attachment.get("prompt") if isinstance(origin, dict) else None
-                if (isinstance(note, str) and attachment.get("type") == "queued_command"
-                        and attachment.get("commandMode") == "task-notification" and origin.get("kind") == "task-notification"):
-                    for block in re.findall(r"<task-notification>(.*?)</task-notification>", note, re.S):
-                        call, status = (re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S) for tag in ("tool-use-id", "status"))
-                        if call and status and call.group(1) == tuid and status.group(1) == "failed":
-                            summary = re.search(r"<summary>(.*?)</summary>", block, re.S)
-                            return (summary.group(1).strip() if summary else "") or "내용 없는 실패 알림(task-notification failed)"
-                message = d.get("message")
-                content = message.get("content") if isinstance(message, dict) else None
-                for x in content if isinstance(content, list) else []:
-                    if not isinstance(x, dict) or x.get("type") != "tool_result" or x.get("tool_use_id") != tuid:
-                        continue
-                    body = x.get("content")
-                    text = body if isinstance(body, str) else "".join(
-                        y["text"] for y in (body if isinstance(body, list) else [])
-                        if isinstance(y, dict) and y.get("type") == "text" and isinstance(y.get("text"), str))
-                    if x.get("is_error") is True or text.lstrip().startswith(API_ERROR):
-                        return text.strip() or "내용 없는 오류 결과(is_error)"
+                found = failed_notice(d, tuid) or error_result(d, tuid)
+                if found:
+                    return found
     except (OSError, ValueError):
         return ""
     return ""
