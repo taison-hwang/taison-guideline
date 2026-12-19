@@ -29,7 +29,8 @@ elif args[0] == "read":
 """
 USAGE = ('  herdr-clear <역할>                       쉬기를 기다려 /clear 뒤 "재개"를 보낸다\n'
          '  herdr-clear --send "<메시지>" <역할>     /clear 뒤 그 메시지(예: [배정] …)를 보낸다\n'
-         "  herdr-clear --if-idle <역할>             지금 쉬고 있을 때만 한다. 바쁘면 끝 코드 3(감시자가 쓴다)\n")
+         "  herdr-clear --if-idle <역할>             지금 쉬고 있을 때만 한다. 바쁘면 끝 코드 3(감시자가 쓴다)\n"
+         "  herdr-clear --terminal <t> <역할>        역할의 가장 최근 세션 대신 그 터미널을 정리한다(herdr-requeue가 쓴다)\n")
 
 
 class ClearTest(unittest.TestCase):

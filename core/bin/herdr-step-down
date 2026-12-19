@@ -17,7 +17,8 @@ import herdr_lib as h  # noqa: E402
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 ROW = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*)$", re.M)
-WAIT = 10  # 화면이 바뀌기를 기다리는 상한(초)
+BOX = re.compile(r"^─{10,}[^\n]*\n(❯.*?)\n─{10,}", re.M | re.S)  # 입력창은 위아래 줄 사이에 있다
+WAIT = float(os.environ.get("HERDR_STEP_DOWN_WAIT", "10"))  # 화면이 바뀌기를 기다리는 상한(초)
 
 
 class Stuck(Exception):
@@ -35,7 +36,7 @@ class Picker:
         """ready(화면 끝부분)가 참인 값을 낼 때까지 읽는다"""
         deadline = time.monotonic() + WAIT
         while True:
-            text = "\n".join([x for x in h.run(["hc", "read", self.terminal])[1].split("\n") if x.strip()][-25:])
+            text = "\n".join([x for x in h.run(["hc", "read", self.terminal])[1].split("\n") if x.strip()][-40:])
             got = ready(text)
             if got:
                 return got
@@ -46,12 +47,30 @@ class Picker:
     def rows(self):
         """[(커서가 있는가, 글)]. 선택 창이 아니면 빈 목록"""
         def read(text):
-            return "to use this session only" in text and [(bool(c), label) for c, _n, label in ROW.findall(text[text.rindex("Select model"):])]
+            top = text.rfind("Select model")
+            return top >= 0 and "to use this session only" in text and [(bool(c), label) for c, _n, label in ROW.findall(text[top:])]
         return self.screen(read, "모델 선택 창이 열리지 않았다")
+
+    def type_command(self):
+        """쓰던 글이 있으면 명령이 그 뒤에 붙어 프롬프트로 제출된다. enter 전에 입력창을 확인하고, 있으면 친 것만 지운다"""
+        self.keys(*"/model")
+        try:
+            typed = self.screen(lambda t: next((b for b in BOX.findall(t)[-1:] if b.rstrip().endswith("/model")), None), "입력창을 읽지 못했다")
+            if typed.lstrip("❯").strip() != "/model":
+                raise Stuck("입력창에 쓰던 글이 있다")
+        except Stuck:
+            self.keys(*["backspace"] * len("/model"))
+            raise
+        self.keys("enter")
+
+    def close(self):
+        """선택 창이 열린 채면 다음에 온 메시지가 들어가지 않는다. 열려 있지 않을 때의 esc는 도는 턴을 끊는다"""
+        if "esc to cancel" in "\n".join(h.run(["hc", "read", self.terminal])[1].split("\n")[-15:]):
+            self.keys("esc")
 
     def choose(self, family):
         """family의 줄로 옮겨 이 세션만 바꾼다"""
-        self.keys("/", "m", "o", "d", "e", "l", "enter")
+        self.type_command()
         rows = self.rows()
         want = next((i for i, (_c, label) in enumerate(rows) if label.lower().startswith(family)), None)
         at = next((i for i, (c, _l) in enumerate(rows) if c), None)
@@ -82,7 +101,7 @@ def step_down(limited, role, terminal):
     try:
         picker.choose(lower)
     except Stuck:
-        picker.keys("esc")  # 선택 창이 열린 채면 다음에 온 메시지가 들어가지 않는다
+        picker.close()
         raise
     return lower
 

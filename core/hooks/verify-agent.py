@@ -556,6 +556,8 @@ def finish_stop(d, meta, path, req):
     t = transcript_messages(atp)
     last = d.get("last_assistant_message") or t.last
     result, why = judge(req, t, last, meta.get("agentType"))
+    if not result and last.startswith("You've hit your"):
+        note_limit(last)
     if not result and not why:
         send_back(path, req, last)
         return

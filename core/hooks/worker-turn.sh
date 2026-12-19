@@ -69,11 +69,10 @@ def late_notice(full, prompt, role, hd):
         return False
 
 
-def order_of(prompt):
-    """(말머리, 작업 ID). 지시가 아니면 None"""
-    m = ASSIGN.search(prompt)
-    task = TASK_END.split(m.group(2))[0] if m else ""
-    return (m.group(1), task) if task else None
+def orders_in(prompt):
+    """[(말머리, 작업 ID)]. 쉬는 사이 쌓인 메시지는 한 입력으로 묶여 온다"""
+    found = [(m.group(1), TASK_END.split(m.group(2))[0]) for m in ASSIGN.finditer(prompt)]
+    return [(tag, task) for tag, task in found if task]
 
 
 def session_tasks(hd, role, sid):
@@ -91,38 +90,46 @@ def session_tasks(hd, role, sid):
 
 
 def finished(hd, role, task, assigned):
-    """마지막 배정 뒤에 병합까지 보고했는가. [완료]는 병합과 ISSUES 수정이 남아 있을 수 있어 끝난 것으로 보지 않는다"""
-    rep = last_row(os.path.join(hd, "reports.tsv"), lambda c: len(c) > 5 and c[2] == role and c[5] == task)
+    """마지막 배정 뒤에 병합까지 보고했는가. [완료]는 병합과 ISSUES 수정이 남아 있을 수 있어 끝난 것으로 보지 않는다.
+    [답변]은 작업 상태를 바꾸지 않는다"""
+    rep = last_row(os.path.join(hd, "reports.tsv"), lambda c: len(c) > 5 and c[2] == role and c[5] == task and c[4] != "답변")
     return bool(rep) and rep[4] in ("병합완료", "병합대기") and rep[0].isdigit() and int(rep[0]) >= assigned
 
 
-def assign_gate(full, prompt, role, hd, sid):
+def assign_gate(full, role, hd, sid):
     """무관한 [배정]을 하던 작업의 맥락 위에서 시작하지 않게 막는다(사용자 결정 2026-12-20). 막으면 이유, 아니면 None.
     관련이 있는지는 보내는 쪽만 안다: `이어서: <이 세션이 받은 작업 ID>` 줄이 있어야 이어 받고, 없으면 무관한 것으로 본다"""
-    order = order_of(prompt)
-    if not order or order[0] != "배정" or not sid:
+    orders = orders_in(full)
+    if not orders or not sid:
         return None
-    task, earlier = order[1], session_tasks(hd, role, sid)
-    if not earlier or task in earlier or any(TASK_END.split(x)[0] in earlier for x in CONTINUES.findall(full)):
+    earlier = session_tasks(hd, role, sid)
+    task = next((t for tag, t in orders if tag == "배정" and t not in earlier), None)
+    if not earlier or not task or any(TASK_END.split(x)[0] in earlier for x in CONTINUES.findall(full)):
         return None
     if h.source_env(os.path.join(BIN, "..", "harness.env"), {"HERDR_ASSIGN_GATE": "1"}, quiet=True)["HERDR_ASSIGN_GATE"] == "0":
         return None
     wrapped = WRAPPED.match(full)
-    args = [task, wrapped.group(1) if wrapped else full]
+    args = ["--turn", str(h.mtime_ns(turn_files(hd, role)[0])), "--", task, wrapped.group(1) if wrapped else full]
     still_open = [t for t, at in earlier.items() if not finished(hd, role, t, at)]
+    bundled = [o for o in orders if o != ("배정", task)]
+    why = []
     if still_open:
-        args = ["--reject", "이 세션이 받은 %s의 [병합완료]·[병합대기]가 없어 정리하지 않았다" % ", ".join(still_open)] + args
+        why.append("이 세션이 받은 %s의 [병합완료]·[병합대기]가 없어 정리하지 않았다" % ", ".join(still_open))
+    if bundled:
+        why.append("한 입력으로 함께 온 %s도 시작하지 않았으니 따로 다시 보낸다" % ", ".join("[%s] %s" % o for o in bundled))
+    if why:
+        args = ["--reject", ". ".join(why)] + args
     subprocess.run([BIN + "/herdr-detach", "--append", os.path.join(hd, "requeue.log"), BIN + "/herdr-requeue"] + args,
                    stdout=subprocess.DEVNULL, check=True)
-    return ("이 세션이 하던 작업과 무관한 배정이라 Orchestrator에 돌려준다" if still_open
+    return ("이 세션이 하던 작업과 무관한 배정이라 Orchestrator에 돌려준다" if why
             else "이 세션이 하던 작업과 무관한 배정이라 정리(/clear)한 뒤 다시 넣는다")
 
 
 def record_order(full, prompt, role, hd):
-    order = order_of(prompt)
-    if not order:
+    orders = orders_in(prompt)
+    if not orders:
         return
-    tag, task = order
+    tag, task = orders[0]
     grade = "경량" if re.search(r"등급:\s*경량", prompt) else "일반"
     verify = ""
     if tag == "배정" and re.search(r"독립\s*검증\s*:", full):
@@ -151,7 +158,7 @@ def start(full, role, hd, sid):
     # 말머리·작업 ID·등급은 앞 2000바이트에서 찾고, 독립 검증 항목과 남기는 원문은 자르지 않은 full을 쓴다. 원문에 길이 상한을 두면
     # 뒤쪽 독립 검증 항목이 잘려 검증이 그 항목을 놓친다(ohmystock AU-14, 22161바이트)
     prompt = h.cut_bytes(full, 2000)
-    refused = assign_gate(full, prompt, role, hd, sid)
+    refused = assign_gate(full, role, hd, sid)
     if refused:
         block(refused)
         return

@@ -15,7 +15,9 @@ import json, os, sys
 root, args = os.environ["STUB"], sys.argv[1:]
 with open(os.path.join(root, "hc.log"), "a") as log:
     log.write(json.dumps(args, ensure_ascii=False) + "\\n")
-if args[0] == "ls":
+if args[0] == "ls" and os.environ.get("STUB_ALONE"):
+    print('{"terminals": []}')
+elif args[0] == "ls":
     role = [a[5:] for a in args if a.startswith("role=")]
     print(json.dumps({"terminals": [{"address": {"orchestrator": "t1"}.get(role[0] if role else "", "t2")}]}))
 elif args[0] == "get":
@@ -111,7 +113,7 @@ class AssignGateTest(GateCase):
         self.assertPasses("[배정] A-1 시작한다")
         self.finish("A-1")
         self.assertBlocks('<hc from="t1">[배정] B-2 첫 줄\n둘째 줄</hc>')
-        self.assertEqual(self.wait_for(lambda: self.calls("clear")), [["--if-idle", "--send", "[배정] B-2 첫 줄\n둘째 줄", "worker-1"]])
+        self.assertEqual(self.wait_for(lambda: self.calls("clear")), [["--if-idle", "--terminal", "t2", "--send", "[배정] B-2 첫 줄\n둘째 줄", "worker-1"]])
 
     def test_the_resent_assignment_passes_because_clear_gave_a_new_session(self):
         self.assertPasses("[배정] A-1 시작한다")
@@ -145,6 +147,25 @@ class AssignGateTest(GateCase):
         self.wait_for(self.sent)
         self.assertEqual(self.calls("clear"), [])
 
+    def test_answer_after_the_merge_does_not_reopen_the_task(self):
+        self.assertPasses("[배정] A-1 시작한다")
+        self.finish("A-1")
+        self.finish("A-1", "답변")
+        self.assertBlocks("[배정] B-2 시작한다")
+        self.wait_for(lambda: self.calls("clear"))
+
+    def test_unrelated_assignment_bundled_with_another_order_is_returned_whole(self):
+        self.assertPasses("[배정] A-1 시작한다")
+        self.finish("A-1")
+        for i, text in enumerate(('<hc from="t1">[배정] B-2 한다</hc>\n<hc from="t1">[병합] A-1 판정 SHA abc</hc>',
+                                  '<hc from="t1">[병합] A-1 판정 SHA abc</hc>\n<hc from="t1">[배정] B-2 한다</hc>')):
+            with self.subTest(text=text):
+                self.assertBlocks(text)
+                note = self.wait_for(lambda: self.sent()[i:])[0]
+                self.assertIn("[반려] worker-1 B-2", note)
+                self.assertIn("[병합] A-1", note)
+        self.assertEqual(self.calls("clear"), [])
+
     def test_turned_off_by_setting(self):
         (self.agents / "harness.env").write_text("HERDR_ASSIGN_GATE=0\n")
         self.assertPasses("[배정] A-1 시작한다")
@@ -152,28 +173,63 @@ class AssignGateTest(GateCase):
 
 
 class RequeueTest(GateCase):
-    def requeue(self, **env):
-        return subprocess.run([str(self.agents / "bin/herdr-requeue"), "B-2", "[배정] B-2 한다"], env=dict(self.env, **env),
+    def requeue(self, *options, text="[배정] B-2 한다", **env):
+        return subprocess.run([str(self.agents / "bin/herdr-requeue"), *options, "B-2", text], env=dict(self.env, **env),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+
+    def start_turn(self):
+        (self.handoff / ".worker-1.turn-start").write_text("%d\n" % time.time())
 
     def keys(self):
         return [c[1:] for c in self.calls("hc") if c[0] == "keys"]
 
     def test_empties_the_input_claude_code_gave_back_before_clearing(self):
         self.assertEqual(self.requeue().returncode, 0)
-        self.assertEqual(self.keys(), [["t2", "ctrl+c"]])
+        self.assertEqual({k for call in self.keys() for k in call[1:]}, {"ctrl+u"})  # ctrl+c는 그사이 시작한 턴을 끊는다
         self.assertEqual(len(self.calls("clear")), 1)
+
+    def test_turn_started_after_the_block_is_not_cleared(self):
+        self.start_turn()
+        self.requeue("--turn", "0")
+        self.assertEqual(self.calls("clear"), [])
+        self.assertIn("[반려]", self.sent()[0])
+
+    def test_copy_of_an_assignment_that_already_started_is_dropped_silently(self):
+        self.start_turn()
+        (self.handoff / "assign/worker-1").mkdir(parents=True)
+        (self.handoff / "assign/worker-1/B-2.txt").write_text('<hc from="t2">[배정] B-2 한다</hc>\n')
+        (self.handoff / "received.tsv").write_text("head\n%d\tx\tworker-1\ts2\t배정\tB-2\t일반\t\n" % (time.time() + 5))
+        for text in ("[배정] B-2 한다", "[배정] B-2 한다/clear"):
+            self.assertEqual(self.requeue("--turn", "0", text=text).returncode, 0)
+        self.assertEqual(self.sent(), [])
+        self.requeue("--turn", "0", text="[배정] B-2 다른 내용")
+        self.assertIn("[반려]", self.sent()[0])
+
+    def test_result_reaches_the_user_when_no_session_can_take_it(self):
+        (self.agents / "bin/herdr-notify").unlink()
+        self.stub(self.agents / "bin/herdr-notify", CLEAR_STUB.replace("clear.log", "notify.log"))
+        self.requeue(STUB_CLEAR_RC="3", STUB_ALONE="1")
+        self.assertIn("B-2", " ".join(self.calls("notify")[0]))
 
     def test_does_not_press_ctrl_c_in_codex_where_it_would_quit(self):
         self.requeue(STUB_APP="codex")
         self.assertEqual(self.keys(), [])
         self.assertEqual(len(self.calls("clear")), 1)
 
-    def test_overlapping_run_returns_the_assignment_without_clearing(self):
+    def test_overlapping_run_waits_for_the_first_and_then_empties_its_own_text(self):
         lock = self.handoff / ".worker-1.requeue.lockd"
         lock.mkdir()
         (lock / "pid").write_text("%d\n" % os.getpid())
-        self.requeue()
+        second = subprocess.Popen([str(self.agents / "bin/herdr-requeue"), "--turn", "0", "B-2", "[배정] B-2 한다"], env=self.env,
+                                  stdout=subprocess.DEVNULL)
+        self.addCleanup(second.wait)
+        time.sleep(0.5)
+        self.assertEqual(self.keys(), [])
+        self.start_turn()
+        (lock / "pid").unlink()
+        lock.rmdir()
+        second.wait(20)
+        self.assertTrue(self.keys())
         self.assertEqual(self.calls("clear"), [])
         self.assertIn("[반려]", self.sent()[0])
 

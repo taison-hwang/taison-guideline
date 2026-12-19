@@ -536,6 +536,13 @@ def _limits_dir():
     return os.path.join(os.environ.get("HOME", HOME), ".claude", "herdr", "model-limits")
 
 
+def mtime_ns(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def limited_model(text):
     """한도 오류 문구가 가리키는 모델 계열. 계정 전체 한도이거나 한도 오류가 아니면 None"""
     m = _MODEL_LIMIT.search(text or "")
@@ -543,9 +550,10 @@ def limited_model(text):
 
 
 def note_model_limit(family, until=None):
-    """재설정 시각을 모르면 한 시간 뒤로 적는다: 그 뒤 다시 걸리면 다시 적힌다"""
+    """재설정 시각을 모르면 한 시간 뒤로 적는다: 그 뒤 다시 걸리면 다시 적힌다. 이미 아는 더 늦은 시각은 줄이지 않는다"""
     os.makedirs(_limits_dir(), exist_ok=True)
-    write(os.path.join(_limits_dir(), family), "%d\n" % (until or time.time() + 3600))
+    path = os.path.join(_limits_dir(), family)
+    write(path, "%d\n" % (until or max(time.time() + 3600, test_int(read(path) or "0"))))
 
 
 def model_family(model):
