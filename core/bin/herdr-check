@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-# 프로젝트 검사 실행기. 검사 명령은 .agents/harness.env에서 읽는다(하네스는 언어별 설정을 담지 않는다).
-#   herdr-check                전체 검사를 지금 폴더의 git 작업 트리 최상위에서 돌리고 결과를 기록한다
-#   herdr-check --files <파일…>  빠른 파일 검사(HERDR_CHECK_FILE_CMD). 이 프로젝트 저장소(worktree 포함)의 파일만 본다. 기록하지 않는다. 편집 hook이 쓴다
-#   herdr-check --status       지금 HEAD의 기록을 출력한다: PASS <sha> [이어받음 <sha>] | FAIL <sha> | NONE | UNSET
-#   herdr-check --status-of <SHA>  그 커밋의 기록을 출력한다. 작업 트리의 커밋 안 된 변경은 보지 않는다(병합 확인용)
-#   herdr-check --affected <기준>  일반 작업의 관문: 기준과 갈라진 뒤 바뀐 파일을 HERDR_CHECK_AFFECTED_CMD에 넘겨 그 파일에
-#                              영향을 받는 검사만 돌리고 AFFECTED로 기록한다. 명령이 없거나 끝 코드 4(범위를 정할 수 없음)면 전체 검사를 돈다
-#   herdr-check --light <기준>  경량 작업의 관문: 바뀐 파일에 빠른 파일 검사(HERDR_CHECK_FILE_CMD)만 돌리고 LIGHT로 기록한다
-#                              --affected·--light는 커밋된 상태에서만 돈다. 전체 회귀는 병합 뒤 기본 브랜치에서 돈다(herdr-report)
-# 끝 코드: 0 통과, 1 실패, 3 검사 명령 미설정, 5 디스크 여유 부족(검사를 돌리지 않음),
-# 7 대기열에서 빠지거나(herdr-queue drop) 뒤 커밋의 검사가 거둠(실패가 아니다 — checks.tsv 에 DROPPED·SUPERSEDED). 기록은 HEAD SHA와 커밋 안 된 변경 유무에 묶인다.
 # --status-of는 이 역할의 기록에 없으면 같은 프로젝트의 다른 역할 기록(병합 뒤 검사 merged 포함)에서 찾는다.
 # 전체 검사 = 가벼운 단계(HERDR_CHECK_CMD, 잠금 없음) 다음 무거운 단계(HERDR_CHECK_HEAVY_CMD, 공용 대기열 herdr-queue 아래).
 # 시간 제한(HERDR_CHECK_TIMEOUT)은 두 단계의 실행 시간 합에만 건다. 대기열에서 기다린 시간은 세지 않는다.
@@ -29,6 +18,20 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herdr_lib as h  # noqa: E402
+
+USAGE = """\
+프로젝트 검사 실행기. 검사 명령은 .agents/harness.env에서 읽는다(하네스는 언어별 설정을 담지 않는다).
+herdr-check                전체 검사를 지금 폴더의 git 작업 트리 최상위에서 돌리고 결과를 기록한다
+herdr-check --files <파일…>  빠른 파일 검사(HERDR_CHECK_FILE_CMD). 이 프로젝트 저장소(worktree 포함)의 파일만 본다. 기록하지 않는다. 편집 hook이 쓴다
+herdr-check --status       지금 HEAD의 기록을 출력한다: PASS <sha> [이어받음 <sha>] | FAIL <sha> | NONE | UNSET
+herdr-check --status-of <SHA>  그 커밋의 기록을 출력한다. 작업 트리의 커밋 안 된 변경은 보지 않는다(병합 확인용)
+herdr-check --affected <기준>  일반 작업의 관문: 기준과 갈라진 뒤 바뀐 파일을 HERDR_CHECK_AFFECTED_CMD에 넘겨 그 파일에
+영향을 받는 검사만 돌리고 AFFECTED로 기록한다. 명령이 없거나 끝 코드 4(범위를 정할 수 없음)면 전체 검사를 돈다
+herdr-check --light <기준>  경량 작업의 관문: 바뀐 파일에 빠른 파일 검사(HERDR_CHECK_FILE_CMD)만 돌리고 LIGHT로 기록한다
+--affected·--light는 커밋된 상태에서만 돈다. 전체 회귀는 병합 뒤 기본 브랜치에서 돈다(herdr-report)
+끝 코드: 0 통과, 1 실패, 3 검사 명령 미설정, 5 디스크 여유 부족(검사를 돌리지 않음),
+7 대기열에서 빠지거나(herdr-queue drop) 뒤 커밋의 검사가 거둠(실패가 아니다 — checks.tsv 에 DROPPED·SUPERSEDED). 기록은 HEAD SHA와 커밋 안 된 변경 유무에 묶인다.
+"""
 
 h.raw_stdio()
 
@@ -392,7 +395,7 @@ def main(args):
             if rc != NO_SCOPE:
                 return rc
     elif a1 != "":
-        h.usage(SELF, 2, 12)
+        h.show_usage(USAGE)
     return full_check()
 
 
