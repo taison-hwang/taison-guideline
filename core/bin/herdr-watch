@@ -514,16 +514,11 @@ def check_clear():
 # 지난 조회 뒤 바뀐 것이 없으면 HERDR_POLL_STALL초가 지날 때까지 보내지 않는다. 쉬거나 결정을 기다리는 것은
 # 완료가 아니므로 감시자가 끄지 않는다. Commander가 최종 [완료]를 시작 계약 전체로 확인한 뒤 --poll done으로 끝낸다.
 # 설정 파일은 셸 문법(p_이름=값)이다. 예전 셸 감시자가 쓴 파일도 그대로 읽는다.
-P = {}
-
-
-def poll_load():
-    """설정을 읽는다. 꺼져 있으면 False"""
-    global P
+def poll_config():
+    """설정(p_started, p_idle, p_every, p_stall, p_goal). 꺼져 있으면 None"""
     if not os.path.isfile(POLL):
-        return False
-    P = h.source_env(POLL, {"p_started": "0", "p_idle": "300", "p_every": "300", "p_stall": "1800", "p_goal": ""}, flags="-uo pipefail")
-    return True
+        return None
+    return h.source_env(POLL, {"p_started": "0", "p_idle": "300", "p_every": "300", "p_stall": "1800", "p_goal": ""}, flags="-uo pipefail")
 
 
 def cksum_of(path):
@@ -653,7 +648,8 @@ def dur(n):
 
 
 def check_poll():
-    if not poll_load():
+    p = poll_config()
+    if p is None:
         return
     t = now()
     live = unfinished(terminals("commander"))
@@ -661,7 +657,7 @@ def check_poll():
     if not cmd:
         return  # Commander가 없으면 check_commander가 사용자에게 알린다
     inp = num(h.cat(DIR + "/.commander.input"))
-    started, idle = num(P["p_started"]), num(P["p_idle"])
+    started, idle = num(p["p_started"]), num(p["p_idle"])
     since = inp if inp > started else started
     if t - since < idle:
         return
@@ -673,7 +669,7 @@ def check_poll():
     last = num(h.cat(POLL + ".last"))
     if last < since:
         last = 0  # 사용자 입력이 새로 오면 간격을 처음부터 잰다
-    if t - last < num(P["p_every"]):
+    if t - last < num(p["p_every"]):
         return
     vals, _ = parse_json(h.run(["hc", "get", cmd, "--json"])[1])
     if vals and isinstance(vals[0], dict) and h.jq_text(h.jq_alt(status_word(vals[0].get("status")))) == "working":
@@ -682,7 +678,7 @@ def check_poll():
     snap = poll_snapshot()
     changes = poll_changes(POLL + ".snap", snap)
     if not changes:
-        if not (t - last >= num(P["p_stall"]) and last > 0):
+        if not (t - last >= num(p["p_stall"]) and last > 0):
             log_once(POLL + ".same", last, "상태 조회: 지난 조회 뒤 변동 없음 — 보내지 않음")
             return
         changes = "%s째 변동 없음 — 멈춘 곳이 없는지 본다" % dur(t - last)
@@ -690,7 +686,7 @@ def check_poll():
            "docs/status/status-board.md와 hc ls --label project=%s 로 지금 상태를 읽는다. 완료·차단·결정 요청처럼 사용자가 알아야 할 "
            "변화만 짧게 알리고, 없으면 한 줄로 끝낸다. Orchestrator를 깨워 상태를 묻지 않는다. Orchestrator의 최종 [완료]를 시작 계약 "
            "전체로 확인했으면 .agents/bin/herdr-watch --poll done \"<근거>\" 로 이 조회를 끝낸다."
-           % (dur(t - since), dur(num(P["p_every"])), changes, P["p_goal"] or "시작 계약", PROJECT))
+           % (dur(t - since), dur(num(p["p_every"])), changes, p["p_goal"] or "시작 계약", PROJECT))
     if h.hc_send(cmd, msg):
         write(POLL + ".last", "%d\n" % t)
         write(POLL + ".snap", snap + "\n")
@@ -735,21 +731,22 @@ def poll_cmd(argv):
         if sub == "done" and not why:
             sys.stderr.write("--poll done \"<완료 근거>\"(최종 [완료]를 확인한 근거)를 적는다\n")
             sys.exit(2)
-        if not os.path.isfile(POLL):
+        p = poll_config()
+        if p is None:
             print("상태 조회: 꺼져 있다")
             sys.exit(0)
-        poll_load()
         with open(STATE + "/poll.history", "a", encoding="utf-8", errors="surrogateescape") as f:
-            f.write("%s\t%s\t%s\t%s\n" % (h.now_iso(), sub, P["p_goal"], why))
+            f.write("%s\t%s\t%s\t%s\n" % (h.now_iso(), sub, p["p_goal"], why))
         rm(POLL, POLL + ".goal", POLL + ".last", POLL + ".snap", POLL + ".busy", POLL + ".same")
         log("상태 조회 끝(%s): %s" % (sub, why or "사용자 중지"))
         print("상태 조회: 끝냈다(%s)" % sub)
         sys.exit(0)
     if sub == "status":
-        if poll_load():
+        p = poll_config()
+        if p:
             t, inp, last = now(), num(h.cat(DIR + "/.commander.input")), num(h.cat(POLL + ".last"))
             print("상태 조회: 켜짐 — 무입력 %s초 뒤 %s초 간격(변동 없으면 %s초까지 보내지 않음), 목표: %s"
-                  % (P["p_idle"], P["p_every"], P["p_stall"], P["p_goal"] or "시작 계약"))
+                  % (p["p_idle"], p["p_every"], p["p_stall"], p["p_goal"] or "시작 계약"))
             print("  마지막 사용자 입력: %s · 마지막 조회: %s" % ("%d분 전" % int((t - inp) / 60) if inp > 0 else "없음",
                                                        "%d분 전" % int((t - last) / 60) if last > 0 else "아직"))
         else:
