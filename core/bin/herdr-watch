@@ -37,11 +37,10 @@ h.raw_stdio()
 SELF0 = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
 BIN = h.logical_dir(SELF0)
 SELF = BIN + "/herdr-watch"
-_common = h.out(["git", "-C", BIN, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+_common = h.common_dir(BIN)
 ROOT = os.path.dirname(_common) if _common is not None else os.path.normpath(os.path.join(BIN, "..", ".."))
 PROJECT = os.environ.get("HERDR_PROJECT") or os.path.basename(ROOT)
-HOME = os.environ.get("HOME", "")
-DIR = os.path.join(HOME, ".claude", "herdr", "handoff", PROJECT)
+DIR = h.handoff(PROJECT)
 STATE = DIR + "/watch"
 os.makedirs(STATE, exist_ok=True)
 UNIT = "herdr-watch-" + re.sub(r"[^A-Za-z0-9_.-]", "_", PROJECT)
@@ -87,15 +86,6 @@ def log(*msg):
         pass
 
 
-def cat(path, default=None):
-    """$(cat 파일 2>/dev/null || echo 기본값)"""
-    try:
-        with open(path, "rb") as f:
-            return h.chomp(f.read().decode("utf-8", "surrogateescape"))
-    except OSError:
-        return default
-
-
 def write(path, text):
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
@@ -120,11 +110,6 @@ def nonempty(path):
         return False
 
 
-def run_quiet(args, **kw):
-    """명령의 (끝 코드, 표준 출력). 실행하지 못하면 (127, "")"""
-    return h.run(args, **kw)
-
-
 def notify(title, body):
     h.flush()
     try:
@@ -135,7 +120,7 @@ def notify(title, body):
 
 def has_systemd():
     return (shutil.which("systemd-run") is not None and os.path.exists(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "bus"))
-            and run_quiet(["systemctl", "--user", "show-environment"], stdout=subprocess.DEVNULL)[0] == 0)
+            and h.run(["systemctl", "--user", "show-environment"], stdout=subprocess.DEVNULL)[0] == 0)
 
 
 # ── jq 대신 ─────────────────────────────────────────────────────────────
@@ -150,10 +135,6 @@ def jq_str(v):
     if v is False:
         return "false"
     return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
-
-
-def alt(*vals):
-    return h.jq_alt(*vals)
 
 
 def get(d, k):
@@ -192,7 +173,7 @@ def jq_sort_key(v):
 
 def hc_ls(*args):
     """hc ls --json … 의 (끝 코드, 출력)"""
-    return run_quiet(["hc", "ls", "--json"] + list(args))
+    return h.run(["hc", "ls", "--json"] + list(args))
 
 
 def enrich(text):
@@ -207,13 +188,13 @@ def enrich(text):
                 addrs += jq_str(get(t, "address")).split()
     got = ""
     for a in addrs:
-        got += run_quiet(["hc", "get", a, "--json"])[1]
+        got += h.run(["hc", "get", a, "--json"])[1]
     vals, bad = parse_json(got)
     if bad:
         return []
     keys = ("address", "state", "status", "reason", "signal", "exit_code", "created_ms", "finished_ms", "labels", "argv")
     rows = [{k: v.get(k) for k in keys} for v in vals if isinstance(v, dict)]
-    return sorted(rows, key=lambda r: jq_sort_key(alt(r["created_ms"], 0)))
+    return sorted(rows, key=lambda r: jq_sort_key(h.jq_alt(r["created_ms"], 0)))
 
 
 def terminals(role, all_=False):
@@ -243,7 +224,7 @@ def unfinished(rows):
 
 def abnormal(t):
     """터미널 → 최근 한 시간 안에 비정상으로 끝났으면 이유. 오래된 종료는 이미 사람이 본 것으로 친다"""
-    fin = alt(t.get("finished_ms"), 0)
+    fin = h.jq_alt(t.get("finished_ms"), 0)
     if not isinstance(fin, (int, float)) or fin / 1000 < now() - 3600:
         return ""
     if t.get("reason") == "holder_lost":
@@ -295,14 +276,14 @@ def prev_args(t):
     except ValueError:
         tool = ""
     try:
-        model = h.jq_text(alt(argv_value(argv, "HERDR_REQUESTED_MODEL="), argv_after(argv, "-m", "--model")))
+        model = h.jq_text(h.jq_alt(argv_value(argv, "HERDR_REQUESTED_MODEL="), argv_after(argv, "-m", "--model")))
     except ValueError:
         model = ""
     try:
         eff = argv_value(argv, "model_reasoning_effort=")
         if eff is not None:
             eff = re.sub(r'"$', "", re.sub(r'^"?', "", eff, count=1), count=1)
-        effort = h.jq_text(alt(argv_value(argv, "HERDR_REQUESTED_EFFORT="), argv_after(argv, "--effort"), eff))
+        effort = h.jq_text(h.jq_alt(argv_value(argv, "HERDR_REQUESTED_EFFORT="), argv_after(argv, "--effort"), eff))
     except ValueError:
         effort = ""
     return tool, model, effort
@@ -310,7 +291,7 @@ def prev_args(t):
 
 def lost_with(last):
     """같은 때(1분 안) 비정상으로 끝난 세션들: 역할(주소), …"""
-    rc, text = run_quiet(["hc", "ls", "--all", "--json", "--label", "project=" + PROJECT])
+    rc, text = h.run(["hc", "ls", "--all", "--json", "--label", "project=" + PROJECT])
     vals, bad = parse_json(text)
     try:
         if bad or not vals:
@@ -323,11 +304,11 @@ def lost_with(last):
                 return ""
             fin += [t for t in items if get(t, "state") == "finished"]
         out = []
-        f = alt(last.get("finished_ms"), 0)
+        f = h.jq_alt(last.get("finished_ms"), 0)
         for r in enrich(json.dumps({"terminals": fin})):
             hit = r.get("reason") == "holder_lost" or re.search(r"^(9|KILL|SIGKILL)$", jq_str(r.get("signal")))
-            if hit and abs(alt(r.get("finished_ms"), 0) - f) < 60000:
-                out.append("%s(%s)" % (jq_str(alt(get(r.get("labels"), "role"), "?")), jq_str(r.get("address"))))
+            if hit and abs(h.jq_alt(r.get("finished_ms"), 0) - f) < 60000:
+                out.append("%s(%s)" % (jq_str(h.jq_alt(get(r.get("labels"), "role"), "?")), jq_str(r.get("address"))))
         return ", ".join(out)
     except (ValueError, TypeError):
         return ""
@@ -459,7 +440,7 @@ def check_commander():
     if approvals:
         title = "[승인요청] %d건 대기(Commander 없음)" % len(approvals)
         latest = approvals[-1]
-    mark = num(cat(STATE + "/notified", "0"))
+    mark = num(h.cat(STATE + "/notified"))
     if int(os.stat(pending).st_mtime) > mark or t - mark >= num(E["HERDR_WATCH_RENOTIFY"]):
         write(STATE + "/notified", "%d\n" % t)
         log("Commander 없음, 전하지 못한 보고 %d건 — 사용자에게 알림" % n)
@@ -467,12 +448,7 @@ def check_commander():
 
 
 def tsv_rows(path):
-    try:
-        with open(path, "rb") as f:
-            text = f.read().decode("utf-8", "surrogateescape")
-    except OSError:
-        return []
-    return [x.split("\t") for x in (text[:-1] if text.endswith("\n") else text).split("\n")] if text else []
+    return [x.split("\t") for x in h.awk_rows(path) or []]
 
 
 def col(row, i):
@@ -504,7 +480,7 @@ def check_clear():
         return
     # 요청보다 나중에 뜬 Orchestrator(재기동·교체)에는 해당하지 않는다
     live = unfinished(terminals("orchestrator"))
-    born = alt(live[-1].get("created_ms"), 0) if live else 0
+    born = h.jq_alt(live[-1].get("created_ms"), 0) if live else 0
     born = int(born // 1000) if isinstance(born, (int, float)) else 0
     if born > since:
         rm(req)
@@ -550,7 +526,7 @@ def cksum_of(path):
 def status_state(st, state):
     """(.status | if type == "object" then .state else . end) // .state // "?" """
     s = st.get("state") if isinstance(st, dict) else st
-    return alt(s, state, "?")
+    return h.jq_alt(s, state, "?")
 
 
 def poll_snapshot():
@@ -564,7 +540,7 @@ def poll_snapshot():
     try:
         for r in enrich(hc_ls("--label", "project=" + PROJECT)[1]):
             if get(r.get("labels"), "role") != "commander":
-                sess.append("session %s(%s) %s" % (jq_str(alt(get(r.get("labels"), "role"), "?")), jq_str(r.get("address")),
+                sess.append("session %s(%s) %s" % (jq_str(h.jq_alt(get(r.get("labels"), "role"), "?")), jq_str(r.get("address")),
                                                    jq_str(status_state(r.get("status"), r.get("state")))))
     except (ValueError, TypeError):
         sess = []
@@ -640,7 +616,7 @@ def transcript_input():
                 else:
                     c = get(payload, "content")
                     items = c if isinstance(c, list) else list(c.values()) if isinstance(c, dict) else []
-                    texts = [alt(get(x, "text")) for x in items]
+                    texts = [h.jq_alt(get(x, "text")) for x in items]
                     prompt = " ".join("" if x is None else jq_str(x) for x in texts if x is not None)
                 picked.append({"ts": ts, "prompt": prompt})
     except (ValueError, TypeError):
@@ -665,10 +641,10 @@ def check_poll():
         return
     t = now()
     live = unfinished(terminals("commander"))
-    cmd = h.jq_text(alt(live[-1].get("address"))) if live else ""
+    cmd = h.jq_text(h.jq_alt(live[-1].get("address"))) if live else ""
     if not cmd:
         return  # Commander가 없으면 check_commander가 사용자에게 알린다
-    inp = num(cat(DIR + "/.commander.input", "0"))
+    inp = num(h.cat(DIR + "/.commander.input"))
     started, idle = num(P["p_started"]), num(P["p_idle"])
     since = inp if inp > started else started
     if t - since < idle:
@@ -678,18 +654,18 @@ def check_poll():
         since = tin
         if t - since < idle:
             return
-    last = num(cat(POLL + ".last", "0"))
+    last = num(h.cat(POLL + ".last"))
     if last < since:
         last = 0  # 사용자 입력이 새로 오면 간격을 처음부터 잰다
     if t - last < num(P["p_every"]):
         return
-    vals, _ = parse_json(run_quiet(["hc", "get", cmd, "--json"])[1])
+    vals, _ = parse_json(h.run(["hc", "get", cmd, "--json"])[1])
     st = ""
     if vals and isinstance(vals[0], dict):
         s = vals[0].get("status")
-        st = h.jq_text(alt(s.get("state") if isinstance(s, dict) else s))
+        st = h.jq_text(h.jq_alt(s.get("state") if isinstance(s, dict) else s))
     if st == "working":
-        if cat(POLL + ".busy") != str(last):
+        if h.cat(POLL + ".busy") != str(last):
             write(POLL + ".busy", "%d\n" % last)
             log("상태 조회: Commander(%s)가 일하는 중이라 미룸" % cmd)
         return
@@ -697,7 +673,7 @@ def check_poll():
     changes = poll_changes(POLL + ".snap", snap)
     if not changes:
         if not (t - last >= num(P["p_stall"]) and last > 0):
-            if cat(POLL + ".same") != str(last):
+            if h.cat(POLL + ".same") != str(last):
                 write(POLL + ".same", "%d\n" % last)
                 log("상태 조회: 지난 조회 뒤 변동 없음 — 보내지 않음")
             return
@@ -763,7 +739,7 @@ def poll_cmd(argv):
         sys.exit(0)
     if sub == "status":
         if poll_load():
-            t, inp, last = now(), num(cat(DIR + "/.commander.input", "0")), num(cat(POLL + ".last", "0"))
+            t, inp, last = now(), num(h.cat(DIR + "/.commander.input")), num(h.cat(POLL + ".last"))
             print("상태 조회: 켜짐 — 무입력 %s초 뒤 %s초 간격(변동 없으면 %s초까지 보내지 않음), 목표: %s"
                   % (P["p_idle"], P["p_every"], P["p_stall"], P["p_goal"] or "시작 계약"))
             print("  마지막 사용자 입력: %s · 마지막 조회: %s" % ("%d분 전" % int((t - inp) / 60) if inp > 0 else "없음",
@@ -816,7 +792,7 @@ def once():
 
 def pid_of():
     """$(cat "$state/pid")가 살아 있는 프로세스면 그 번호"""
-    p = cat(STATE + "/pid")
+    p = h.cat(STATE + "/pid")
     try:
         pid = int(p)
     except (TypeError, ValueError):
@@ -826,7 +802,7 @@ def pid_of():
 
 def kill_pid():
     try:
-        os.kill(int(cat(STATE + "/pid")), signal.SIGTERM)
+        os.kill(int(h.cat(STATE + "/pid")), signal.SIGTERM)
     except (TypeError, ValueError, OSError):
         pass
 
@@ -861,15 +837,15 @@ def ensure():
         sys.exit(0)
     # 도는 감시 루프는 띄울 때 읽은 코드로 돈다. sync로 코드가 바뀌었으면 끄고 새로 띄운다(세션은 건드리지 않는다)
     with open(SELF, "rb") as f:
-        stale = cat(STATE + "/loop.version") != "%d %d" % h.cksum(f.read())
+        stale = h.cat(STATE + "/loop.version") != "%d %d" % h.cksum(f.read())
     if has_systemd():
-        if run_quiet(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
+        if h.run(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
             if not stale:
                 print("감시자: 이미 돈다(%s)" % UNIT)
                 sys.exit(0)
-            run_quiet(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
+            h.run(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
             log("코드가 바뀌어 감시자를 다시 띄운다")
-        run_quiet(["systemctl", "--user", "reset-failed", UNIT], stdout=subprocess.DEVNULL)
+        h.run(["systemctl", "--user", "reset-failed", UNIT], stdout=subprocess.DEVNULL)
         envs = ["--setenv=PATH=" + E["PATH"], "--setenv=HOME=" + E["HOME"], "--setenv=HERDR_PROJECT=" + PROJECT]
         if env_notify:
             envs.append("--setenv=HERDR_NOTIFY=" + env_notify)
@@ -919,16 +895,16 @@ def main(argv):
         ensure()
     elif a1 == "--stop":
         if has_systemd():
-            run_quiet(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
+            h.run(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
         if os.path.isfile(STATE + "/pid"):
             kill_pid()
         rm(STATE + "/pid")
         print("감시자: 껐다")
     elif a1 == "--status":
-        if has_systemd() and run_quiet(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
+        if has_systemd() and h.run(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
             print("감시자: 돈다(%s)" % UNIT)
         elif pid_of():
-            print("감시자: 돈다(pid %s)" % cat(STATE + "/pid"))
+            print("감시자: 돈다(pid %s)" % h.cat(STATE + "/pid"))
         else:
             print("감시자: 없음")
         if not os.path.isfile(DIR + "/watch.log"):
