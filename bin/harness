@@ -619,22 +619,15 @@ def check_commands():
     return ", ".join(x for x in "\n".join(lines).split("\n") if x)
 
 
-def init():
-    # 이미 쓰는 같은 이름의 스킬을 덮어쓰지 않는다.
-    installed = os.path.isfile(TARGET + "/.agents/harness.version")
-    if not installed:
-        for s in MANAGED_SKILLS:
-            if os.path.exists(TARGET + "/.agents/skills/" + s) or os.path.exists(TARGET + "/.claude/skills/" + s):
-                say("중단: 프로젝트에 같은 이름의 스킬이 이미 있다: %s" % s, err=True)
-                raise Stop(1)
-    if subprocess.run(["git", "-C", TARGET, "rev-parse", "--git-dir"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-        run(["git", "-C", TARGET, "init", "-q", "-b", "main"])
-        say("생성: git 저장소")
-    # 하네스 전부터 있던 지침 파일. 내용은 고치지 않고, 통합 절차와 목록을 docs/status/adopt-instructions.md에 남긴다
-    found = [] if installed else instruction_files()
-    copy_if_absent(HARNESS + "/templates/AGENTS.md", TARGET + "/AGENTS.md")
-    copy_if_absent(HARNESS + "/templates/CLAUDE.md", TARGET + "/CLAUDE.md")
-    # 이미 있던 AGENTS.md에 하네스 규칙 자리가 없으면 끝에 붙인다. 스킬을 복사하기 전에 해야 중간에 멈춰 다시 init을 못 하는 일이 없다
+def refuse_same_named_skills():
+    for s in MANAGED_SKILLS:
+        if os.path.exists(TARGET + "/.agents/skills/" + s) or os.path.exists(TARGET + "/.claude/skills/" + s):
+            say("중단: 프로젝트에 같은 이름의 스킬이 이미 있다: %s" % s, err=True)
+            raise Stop(1)
+
+
+def ensure_marker_lines():
+    """이미 있던 AGENTS.md에 하네스 규칙 자리가 없으면 끝에 붙인다"""
     agents = read_bytes(TARGET + "/AGENTS.md")
     has_b, has_e = B(BEGIN) in agents, B(END) in agents
     if not has_b and not has_e:
@@ -644,42 +637,64 @@ def init():
     elif not has_b or not has_e:
         say("중단: AGENTS.md에 '%s'·'%s' 가운데 한 줄만 있다. 두 줄을 모두 두고 다시 실행한다." % (BEGIN, END), err=True)
         raise Stop(1)
+
+
+def ensure_gitignore():
+    ignore = TARGET + "/.gitignore"
+    with open(ignore, "ab", buffering=0) as f:
+        os.utime(ignore)
+        data = read_bytes(ignore)
+        have = records(data)
+        # 끝 줄에 줄바꿈이 없으면 덧붙인 줄이 그 줄에 이어 붙어 두 규칙이 모두 깨진다(uni-auth: .serena//docs/.worktrees/)
+        if data and data[-1:] not in (b"\n", b"\0"):
+            f.write(b"\n")
+        for ignored in ("/docs/.worktrees/", "/graft/", "/.ignore"):
+            if B(ignored) not in have:
+                f.write(B(ignored) + b"\n")
+                say("추가: .gitignore에 %s" % ignored)
+
+
+def write_adopt_instructions(found, checks):
+    """하네스 전부터 있던 지침 파일의 통합 절차와 목록. 지침 파일의 내용은 고치지 않는다"""
+    adopt = TARGET + "/docs/status/adopt-instructions.md"
+    if os.path.exists(adopt):
+        return
+    text = read_bytes(HARNESS + "/templates/adopt-instructions.md") + b"\n"
+    text += b"".join(b"- `" + B(f) + b"`\n" for f in found)
+    if checks:
+        text += ("\n## 검사 명령 후보\n\n%s\n" % checks).encode()
+    with open(adopt, "wb") as f:
+        f.write(text)
+    say("기존 지침: 통합할 파일이 있다. 절차와 목록은 docs/status/adopt-instructions.md (Commander가 첫 요청과 함께 Orchestrator에 넘긴다)")
+
+
+def init():
+    installed = os.path.isfile(TARGET + "/.agents/harness.version")
+    if not installed:
+        refuse_same_named_skills()
+    if subprocess.run(["git", "-C", TARGET, "rev-parse", "--git-dir"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        run(["git", "-C", TARGET, "init", "-q", "-b", "main"])
+        say("생성: git 저장소")
+    found = [] if installed else instruction_files()
+    copy_if_absent(HARNESS + "/templates/AGENTS.md", TARGET + "/AGENTS.md")
+    copy_if_absent(HARNESS + "/templates/CLAUDE.md", TARGET + "/CLAUDE.md")
+    # 스킬을 복사하기 전에 해야 중간에 멈춰 다시 init을 못 하는 일이 없다
+    ensure_marker_lines()
     copy_if_absent(HARNESS + "/templates/intent.md", TARGET + "/intent.md")
     copy_if_absent(HARNESS + "/templates/harness.env", TARGET + "/.agents/harness.env")
     for f in ("service-plan/index.md", "design/index.md", "status/index.md", "status/work-plan.md", "status/status-board.md",
               "status/decisions.tsv", "progress/.gitkeep"):
         copy_if_absent(HARNESS + "/templates/docs/" + f, TARGET + "/docs/" + f)
     merge_hook_configs()
-
-    ignore = TARGET + "/.gitignore"
-    with open(ignore, "ab"):
-        pass
-    os.utime(ignore)
-    # 끝 줄에 줄바꿈이 없으면 덧붙인 줄이 그 줄에 이어 붙어 두 규칙이 모두 깨진다(uni-auth: .serena//docs/.worktrees/)
-    data = read_bytes(ignore)
-    if data and data[-1:] not in (b"\n", b"\0"):
-        with open(ignore, "ab") as f:
-            f.write(b"\n")
-    for ignored in ("/docs/.worktrees/", "/graft/", "/.ignore"):
-        if B(ignored) not in records(read_bytes(ignore)):
-            with open(ignore, "ab") as f:
-                f.write(B(ignored) + b"\n")
-            say("추가: .gitignore에 %s" % ignored)
+    ensure_gitignore()
 
     sync_managed()
 
     checks = check_commands()
     if checks:
         say("검사 명령 후보: %s (harness.env의 HERDR_CHECK_CMD와 .agents/project/instructions.md의 검사 명령에 맞춰 넣는다)" % checks)
-    adopt = TARGET + "/docs/status/adopt-instructions.md"
-    if found and not os.path.exists(adopt):
-        text = read_bytes(HARNESS + "/templates/adopt-instructions.md") + b"\n"
-        text += b"".join(b"- `" + B(f) + b"`\n" for f in found)
-        if checks:
-            text += ("\n## 검사 명령 후보\n\n%s\n" % checks).encode()
-        with open(adopt, "wb") as f:
-            f.write(text)
-        say("기존 지침: 통합할 파일이 있다. 절차와 목록은 docs/status/adopt-instructions.md (Commander가 첫 요청과 함께 Orchestrator에 넘긴다)")
+    if found:
+        write_adopt_instructions(found, checks)
     say("완료: %s" % TARGET)
     say("다음: intent.md와 .agents/project/instructions.md의 '프로젝트 규칙'을 채운 뒤, harness.env의 역할별 도구를 정하고, herdr 패널에서 .agents/bin/herdr-session --here commander [codex|claude]")
 
