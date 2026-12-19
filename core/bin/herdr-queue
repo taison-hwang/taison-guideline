@@ -424,7 +424,8 @@ def cmd_drop(a):
         print(f"뺄 대기 줄이 없다: {project}/{a.role}" + (f" {a.sha}" if a.sha else ""))
 
 
-def cmd_mark(a, prio):
+def cmd_mark(a):
+    prio = PRIO_URGENT if a.cmd == "urgent" else PRIO_NORMAL
     project = project_of(a)
     with Mutex():
         running, waiting = ordered(load())
@@ -485,7 +486,21 @@ def cmd_cancel(a):
         print(f"취소할 검사가 없다: {project}/{role}")
 
 
-def cmd_list():
+def cmd_ahead(_a):
+    if not os.path.isdir(TICKETS):
+        print(0)
+        return
+    with Mutex():
+        print(len(load()))
+
+
+def cmd_list(a):
+    show_tickets()
+    if a.cmd is None:
+        print("쓰는 법: herdr-queue -h · 대기 줄 빼기: herdr-queue drop <역할> [--sha S] [--project P]")
+
+
+def show_tickets():
     if not os.path.isdir(TICKETS):
         print("대기열이 비었다")
         return
@@ -536,25 +551,10 @@ def main():
     sub.add_parser("ahead")
     sub.add_parser("list")
     a = ap.parse_args(argv)
-    if a.cmd == "run":
-        a.command = command
-        sys.exit(cmd_run(a))
-    if a.cmd == "drop":
-        cmd_drop(a)
-    elif a.cmd in ("urgent", "normal"):
-        cmd_mark(a, PRIO_URGENT if a.cmd == "urgent" else PRIO_NORMAL)
-    elif a.cmd == "cancel":
-        cmd_cancel(a)
-    elif a.cmd == "ahead":
-        if not os.path.isdir(TICKETS):
-            print(0)
-            return
-        with Mutex():
-            print(len(load()))
-    else:
-        cmd_list()
-        if not argv:
-            print("쓰는 법: herdr-queue -h · 대기 줄 빼기: herdr-queue drop <역할> [--sha S] [--project P]")
+    a.command = command
+    commands = {"run": cmd_run, "drop": cmd_drop, "urgent": cmd_mark, "normal": cmd_mark, "cancel": cmd_cancel,
+                "ahead": cmd_ahead, "list": cmd_list, None: cmd_list}
+    sys.exit(commands[a.cmd](a))
 
 
 if __name__ == "__main__":
