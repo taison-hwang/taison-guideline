@@ -302,47 +302,52 @@ def status(args):
     sys.exit(0)
 
 
+def file_groups(data):
+    """herdr-check-files의 출력 → (최상위, 파일들). 묶음마다 최상위, 파일들, 빈 항목을 NUL로 끊어 낸다"""
+    group = []
+    for raw in data.split(b"\0")[:-1]:
+        item = raw.decode("utf-8", "surrogateescape")
+        if item:
+            group.append(item)
+        elif group:
+            yield group[0], group[1:]
+            group = []
+
+
+def check_group(top, files, back):
+    """묶음 하나를 그 최상위에서 빠르게 검사하고 back으로 돌아온다. 실패하면 출력 끝부분을 내고 거짓"""
+    cmd = with_files(ENV["HERDR_CHECK_FILE_CMD"], files)
+    out = b""
+    try:
+        os.chdir(top)
+    except OSError as e:
+        say("%s: line 187: cd: %s: %s" % (SELF, top, e.strerror))
+        rc = 1
+    else:
+        with tempfile.TemporaryFile() as tf:
+            rc = run_limited(cmd, tf)
+            tf.seek(0)
+            out = tf.read()
+        os.chdir(back)
+    if rc == 0:
+        return True
+    tail = h.tail_bytes(out.rstrip(b"\n") + b"\n", 40).rstrip(b"\n").decode("utf-8", "surrogateescape")
+    sys.stderr.write("빠른 검사 실패: %s\n%s\n" % (cmd, tail))
+    return False
+
+
 def files_check(paths):
     if not ENV["HERDR_CHECK_FILE_CMD"]:
         sys.exit(3)
-    rc, group = 0, []
+    back = os.getcwd()
     # 고르기 실패와 볼 파일 없음을 가르려고 출력을 다 받은 뒤 본다
     h.flush()
     p = subprocess.run([os.path.join(BIN, "herdr-check-files"), SELF_ROOT] + paths, stdout=subprocess.PIPE)
     if p.returncode != 0:
         say("빠른 검사가 볼 파일을 고르지 못했다(%s 실패). 검사를 돌리지 않았다" % os.path.join(BIN, "herdr-check-files"))
         sys.exit(1)
-    # herdr-check-files가 묶음마다 최상위, 파일들, 빈 항목을 NUL로 끊어 낸다
-    for raw in p.stdout.split(b"\0")[:-1]:
-        item = raw.decode("utf-8", "surrogateescape")
-        if item:
-            group.append(item)
-            continue
-        if not group:
-            continue
-        cmd = with_files(ENV["HERDR_CHECK_FILE_CMD"], group[1:])
-        out = b""
-        try:
-            os.chdir(group[0])
-            ok = True
-        except OSError as e:
-            say("%s: line 187: cd: %s: %s" % (SELF, group[0], e.strerror))
-            ok = False
-        if ok:
-            with tempfile.TemporaryFile() as tf:
-                c = run_limited(cmd, tf)
-                tf.seek(0)
-                out = tf.read()
-            os.chdir(start_dir)
-        else:
-            c = 1
-        if c != 0:
-            rc = 1
-            text = h.chomp(out.decode("utf-8", "surrogateescape")) + "\n"
-            t = h.chomp(h.tail_bytes(text.encode("utf-8", "surrogateescape"), 40).decode("utf-8", "surrogateescape"))
-            sys.stderr.write("빠른 검사 실패: %s\n%s\n" % (cmd, t))
-        group = []
-    sys.exit(rc)
+    failed = [top for top, files in file_groups(p.stdout) if not check_group(top, files, back)]
+    sys.exit(1 if failed else 0)
 
 
 def disk_free_gb(paths):
@@ -478,6 +483,5 @@ def held(path):
     atexit.register(h.unlock, path)
 
 
-start_dir = os.getcwd()
 if __name__ == "__main__":
     main(sys.argv[1:])
