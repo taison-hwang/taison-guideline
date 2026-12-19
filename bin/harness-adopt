@@ -29,7 +29,8 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def read(path):
+def read(*parts):
+    path = os.path.join(*parts)
     try:
         with open(path, encoding="utf-8", newline="") as f:
             return f.read()
@@ -81,7 +82,8 @@ def sub_instructions(root):
     return found
 
 
-def frontmatter(path):
+def description_of(path):
+    """스킬·에이전트 파일 머리말의 description"""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -92,6 +94,22 @@ def frontmatter(path):
     return meta.get("description", "").strip()
 
 
+def hook_commands(path):
+    """hook 설정 파일에 등록된 (이벤트, 명령). 읽지 못하거나 모양이 다른 곳은 건너뛴다"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            hooks = json.load(f).get("hooks", {})
+    except (OSError, ValueError, AttributeError):
+        return
+    for event, groups in hooks.items() if isinstance(hooks, dict) else []:
+        for group in groups if isinstance(groups, list) else []:
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            for entry in entries if isinstance(entries, list) else []:
+                command = entry.get("command") if isinstance(entry, dict) else None
+                if isinstance(command, str) and command:
+                    yield event, command
+
+
 def assets(root):
     """하네스 밖의 Claude·Codex 자산(.claude 스킬·에이전트, 등록된 hook). 하네스가 놓은 링크·hook·검증 에이전트는 뺀다"""
     lines = []
@@ -100,26 +118,16 @@ def assets(root):
         for name in sorted(os.listdir(skills)):
             d = os.path.join(skills, name)
             if os.path.isdir(d) and not os.path.islink(d):
-                lines.append(f"- 스킬 `.claude/skills/{name}` (프로젝트 스킬): {frontmatter(os.path.join(d, 'SKILL.md'))}")
+                lines.append(f"- 스킬 `.claude/skills/{name}` (프로젝트 스킬): {description_of(os.path.join(d, 'SKILL.md'))}")
     agents = os.path.join(root, ".claude/agents")
     if os.path.isdir(agents):
         for name in sorted(os.listdir(agents)):
             if name.endswith(".md") and name != "herdr-verifier.md":
-                lines.append(f"- 에이전트 `.claude/agents/{name}`: {frontmatter(os.path.join(agents, name))}")
+                lines.append(f"- 에이전트 `.claude/agents/{name}`: {description_of(os.path.join(agents, name))}")
     # settings.local.json은 개인 설정이라 비밀값이 든 명령이 있을 수 있어 LLM에 넘기지 않는다
     for cfg in (".claude/settings.json", ".codex/hooks.json"):
-        try:
-            with open(os.path.join(root, cfg), encoding="utf-8") as f:
-                hooks = json.load(f).get("hooks", {})
-        except (OSError, ValueError, AttributeError):
-            continue
-        for event, groups in hooks.items() if isinstance(hooks, dict) else []:
-            for g in groups if isinstance(groups, list) else []:
-                hs = g.get("hooks") if isinstance(g, dict) else None
-                for h in hs if isinstance(hs, list) else []:
-                    cmd = h.get("command") if isinstance(h, dict) else None
-                    if isinstance(cmd, str) and cmd and ".agents/hooks/" not in cmd:
-                        lines.append(f"- hook `{cfg}` {event}: `{cmd}`")
+        lines += [f"- hook `{cfg}` {event}: `{command}`" for event, command in hook_commands(os.path.join(root, cfg))
+                  if ".agents/hooks/" not in command]
     return lines
 
 
@@ -131,11 +139,15 @@ def allowed(path, sources):
     return re.fullmatch(r"docs/design/[a-z0-9][a-z0-9-]*\.md", path) is not None
 
 
+def quoted(title, text):
+    return f"## {title}\n\n````\n{text}\n````\n"
+
+
 def prompt(root, harness, sources, subs):
-    policy = read(os.path.join(harness, "templates/adopt-instructions.md")) or ""
+    policy = read(harness, "templates/adopt-instructions.md") or ""
     table = policy[policy.find("## 옮길 곳"):policy.find("## 찾은 파일")].strip()
-    template = read(os.path.join(harness, "templates/project/instructions.md")) or ""
-    agents = read(os.path.join(root, "AGENTS.md")) or ""
+    template = read(harness, "templates/project/instructions.md") or ""
+    agents = read(root, "AGENTS.md") or ""
     parts = [f"""너는 herdr 하네스의 지침 정리기다. 프로젝트 `{os.path.basename(root)}`의 고유 지침을 하네스 정책대로 옮기는 초안을 만든다.
 파일을 직접 쓰지 않는다. 아래 형식의 JSON 하나만 답한다(앞뒤 설명·코드 블록 금지).
 
@@ -163,15 +175,15 @@ def prompt(root, harness, sources, subs):
 """]
     for path in sources:
         note = " (링크라 바꾸지 않는다. files에 넣지 않는다)" if linked(root, path) else ""
-        parts.append(f"## 원문: {path}{note}\n\n````\n{read(os.path.join(root, path))}\n````\n")
+        parts.append(quoted(f"원문: {path}{note}", read(root, path)))
     for path in [f".agents/project/{n}" for n in ROLE_FILES] + ["intent.md"]:
-        text = read(os.path.join(root, path))
+        text = read(root, path)
         if text is not None:
-            parts.append(f"## 지금 있는 파일: {path}\n\n````\n{text}\n````\n")
+            parts.append(quoted(f"지금 있는 파일: {path}", text))
     found = assets(root)
     parts.append("## 하네스 밖 자산(바꾸지 않는다. 겹치는 자산 표에만 쓴다)\n\n" + ("\n".join(found) if found else "- 없음") + "\n")
     for path in subs:
-        parts.append(f"## 하위 폴더 지침(충돌만 본다): {path}\n\n````\n{read(os.path.join(root, path))}\n````\n")
+        parts.append(quoted(f"하위 폴더 지침(충돌만 본다): {path}", read(root, path)))
     if not block(agents):
         die("AGENTS.md에 하네스 표시 블록이 없다. 먼저 harness sync를 한다")
     return "\n".join(parts)
@@ -221,7 +233,7 @@ def check_files(root, files, sources):
     if bad:
         die(f"링크를 거치는 경로는 바꾸지 않는다: {', '.join(bad)}")
     for path, text in files.items():
-        cur = read(os.path.join(root, path))
+        cur = read(root, path)
         if path.startswith("docs/design/") and cur is not None:
             die(f"docs/design의 있는 파일은 바꾸지 않는다: {path}")
         if path == "AGENTS.md" and block(text) != block(cur or ""):
@@ -230,13 +242,17 @@ def check_files(root, files, sources):
             die("CLAUDE.md에서 @AGENTS.md 줄을 지우려 했다")
 
 
-def propose(root, harness):
-    out = os.path.join(root, PROPOSAL)
+def proposal_dir(root):
     if linked(root, PROPOSAL):
         die(f"초안 폴더 자리에 링크가 있다: {PROPOSAL}")
+    return os.path.join(root, PROPOSAL)
+
+
+def propose(root, harness):
+    out = proposal_dir(root)
     if os.path.exists(out):
         die(f"앞 초안이 남아 있다: {PROPOSAL}. 반영(--adopt-apply)하거나 지운 뒤 다시 한다")
-    sources = [p for p in ROOT_SOURCES if (read(os.path.join(root, p)) or "").strip()]
+    sources = [p for p in ROOT_SOURCES if (read(root, p) or "").strip()]
     obj = parse(run_llm(prompt(root, harness, sources, sub_instructions(root))))
     files = obj["files"]
     check_files(root, files, sources)
@@ -246,7 +262,7 @@ def propose(root, harness):
         return
     for path, text in sorted(files.items()):
         write(root, f"{PROPOSAL}/files/{path}", text)
-    write(root, f"{PROPOSAL}/base.tsv", "".join(f"{p}\t{sha(read(os.path.join(root, p)))}\n" for p in sorted(files)))
+    write(root, f"{PROPOSAL}/base.tsv", "".join(f"{p}\t{sha(read(root, p))}\n" for p in sorted(files)))
     write(root, f"{PROPOSAL}/README.md", f"# 지침 정리 초안\n\n`harness sync --adopt`가 LLM으로 만든 초안이다. 원문은 아직 바뀌지 않았다.\n"
                 f"`files/` 아래가 바꿀 파일의 새 내용이다. 원문과 비교해 보고, 충돌 표는 사용자가 정한다.\n"
                 f"고칠 것이 있으면 `files/`를 직접 고친다. 반영: `harness sync --adopt-apply <프로젝트>`. 버리기: 이 폴더를 지운다.\n\n"
@@ -256,17 +272,15 @@ def propose(root, harness):
 
 
 def apply(root):
-    out = os.path.join(root, PROPOSAL)
-    if linked(root, PROPOSAL):
-        die(f"초안 폴더 자리에 링크가 있다: {PROPOSAL}")
-    base = read(os.path.join(out, "base.tsv"))
+    out = proposal_dir(root)
+    base = read(out, "base.tsv")
     if base is None:
         die(f"초안이 없다: {PROPOSAL}. 먼저 harness sync --adopt")
     entries = [line.split("\t") for line in base.splitlines() if line]
     if not entries or any(len(e) != 2 for e in entries):
         die(f"{PROPOSAL}/base.tsv 형식이 틀렸다(줄마다 '경로<탭>값'). 초안 폴더를 지우고 --adopt를 다시 한다")
-    files = {p: read(os.path.join(out, "files", p)) for p, _ in entries}
-    changed = [p for p, h in entries if sha(read(os.path.join(root, p))) != h]
+    files = {p: read(out, "files", p) for p, _ in entries}
+    changed = [p for p, h in entries if sha(read(root, p)) != h]
     if changed:
         die(f"초안을 만든 뒤 바뀐 파일이 있다: {', '.join(changed)}. 초안 폴더를 지우고 --adopt를 다시 한다")
     missing = [p for p, t in files.items() if t is None]

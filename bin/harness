@@ -5,7 +5,6 @@
 #   harness sync --adopt <폴더>        sync 뒤 LLM이 프로젝트 고유 지침을 정책대로 정리한 초안을 docs/status/adopt-proposal/에 쓴다
 #   harness sync --adopt-apply <폴더>  그 초안을 반영한다
 # 전역(~/.agents, ~/.claude)은 건드리지 않는다. 모든 파일은 그 프로젝트 안에 들어간다.
-import json
 import os
 import re
 import subprocess
@@ -15,7 +14,7 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "core", "bin"))
 import herdr_lib as h  # noqa: E402
-from herdr_lib import JqError, jq_contains, jq_dump, jq_eq, jq_index, jq_iter, jq_iter_try, jq_load  # noqa: E402
+from herdr_lib import JqError, jq_alt, jq_contains, jq_dump, jq_eq, jq_index, jq_iter, jq_iter_try, jq_load  # noqa: E402
 
 h.raw_stdio()
 
@@ -101,14 +100,6 @@ def mkdirs(path):
     os.makedirs(path, exist_ok=True)
 
 
-def new_file(path):
-    """대상 폴더에 umask를 따르는 빈 임시 파일을 만들어 경로를 낸다(mktemp는 0600으로 만든다)"""
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", dir=os.path.dirname(path) or ".")
-    os.close(fd)
-    os.chmod(tmp, 0o666 & ~umask())
-    return tmp
-
-
 def render(template):
     """템플릿의 {{PROJECT}}를 폴더 이름 그대로 바꾼다(&·역슬래시도 글자로). 못 읽으면 None"""
     try:
@@ -119,25 +110,32 @@ def render(template):
     return data.replace(b"{{PROJECT}}", B(PROJECT))
 
 
-def render_to(template, target):
-    """다 쓴 뒤에만 대상에 둔다. 도중에 실패한 반쪽 파일이 남으면 다음 sync가 있는 파일로 보고 건너뛴다"""
+def replace_file(path, content, failed, keep_mode=False):
+    """다 쓴 뒤에만 대상에 둔다. 도중에 실패한 반쪽 파일이 남으면 다음 sync가 있는 파일로 보고 건너뛴다.
+    content()가 None을 내면 쓸 내용을 만들지 못한 것이다. keep_mode면 있는 파일의 권한을 잇고, 아니면 umask를 따른다
+    (mkstemp는 0600으로 만든다)"""
     tmp = None
     try:
-        tmp = new_file(target)
-        data = render(template)
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", dir=os.path.dirname(path) or ".")
+        os.close(fd)
+        os.chmod(tmp, os.stat(path).st_mode & 0o7777 if keep_mode else 0o666 & ~umask())
+        data = content()
         if data is None:
             raise OSError
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, target)
+        write_over(tmp, data)
+        os.replace(tmp, path)
     except OSError:
         if tmp:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
-        say("오류: 만들지 못했다: %s" % rel(target), err=True)
+        say(failed, err=True)
         raise Stop(1)
+
+
+def render_to(template, target):
+    replace_file(target, lambda: render(template), "오류: 만들지 못했다: %s" % rel(target))
 
 
 def copy_if_absent(src, target):
@@ -149,85 +147,86 @@ def copy_if_absent(src, target):
         say("생성: %s" % rel(target))
 
 
-def project_rules(mode, data):
-    """body|rest. AGENTS.md에서 코드 블록 밖의 첫 '프로젝트 규칙' 절을 고른다.
-    body: 그 절의 본문. rest: 본문 자리에 옮긴 곳을 가리키는 줄만 남긴 파일 전체.
-    절은 다음 1·2단계 제목(세 칸까지 들여쓴 것 포함)이나 하네스 표시 앞에서 끝난다. 코드 블록(들여쓴 것 포함) 안의 '#' 줄은 제목이 아니다.
-    코드 블록은 연 문자(` 또는 ~)와 같은 문자로, 연 길이 이상인 줄만 닫는다(CommonMark). 바이트로 비교한다(셸 판의 LC_ALL=C)"""
+FENCE_OPEN = re.compile(rb"^[ \t]*(`{3,}|~{3,})")
+FENCE_CLOSE = re.compile(rb"^[ \t]*(`+|~+)[ \t]*$")
+
+
+def code_marked(lines):
+    """(줄, 코드 블록의 줄인가). 펜스 줄도 코드 블록의 줄이다. 들여쓴 펜스도 펜스로 본다.
+    코드 블록은 연 문자(` 또는 ~)와 같은 문자로, 연 길이 이상인 줄만 닫는다(CommonMark)"""
+    opened = b""
+    for line in lines:
+        g = FENCE_OPEN.match(line)
+        mark = g.group(1) if g else b""
+        if not opened:
+            opened = mark
+            yield line, bool(mark)
+        else:
+            yield line, True
+            if mark[:1] == opened[:1] and len(mark) >= len(opened) and FENCE_CLOSE.match(line):
+                opened = b""
+
+
+def split_rules(data):
+    """AGENTS.md에서 코드 블록 밖의 첫 '프로젝트 규칙' 절을 가른다: (그 절의 본문, 본문 자리에 옮긴 곳을 가리키는 줄만 남긴 파일 전체).
+    절은 다음 1·2단계 제목(세 칸까지 들여쓴 것 포함)이나 하네스 표시 앞에서 끝난다. 코드 블록 안의 '#' 줄은 제목이 아니다.
+    바이트로 비교한다(셸 판의 LC_ALL=C)"""
     heading, moved, begin = B(RULES_HEADING), B(RULES_MOVED), B(BEGIN)
-    out = []
-    fence = insec = found = started = False
-    fc, fl, m = b"", 0, b""
-    for line in records(data):
-        isf = False
-        g = re.match(rb"^[ \t]*(`{3,}|~{3,})", line)
-        if g:
-            m = g.group(1)
-            if not fence:
-                isf = True
-            elif m[:1] == fc and len(m) >= fl and re.match(rb"^[ \t]*(`+|~+)[ \t]*$", line):
-                isf = True
-
-        def step():
-            nonlocal fence, fc, fl
-            if not isf:
-                return
-            if fence:
-                fence = False
-            else:
-                fence, fc, fl = True, m[:1], len(m)
-
+    body, rest = [], []
+    found = insec = False
+    for line, in_code in code_marked(records(data)):
+        if insec and (line == begin or (not in_code and re.match(rb"^ ? ? ?##?[ \t]", line))):
+            insec = False
+            rest.append(b"")
         if insec:
-            if line == begin or (not fence and re.match(rb"^ ? ? ?##?[ \t]", line)):
-                insec = False
-                if mode == "rest":
-                    out.append(b"")
-            else:
-                step()
-                if mode == "body" and line != moved and (started or not re.match(rb"^[ \t]*$", line)):
-                    started = True
-                    out.append(line)
-                continue
-        if not found and not fence and line == heading:
+            if line != moved and (body or not re.match(rb"^[ \t]*$", line)):
+                body.append(line)
+        elif not found and not in_code and line == heading:
             found = insec = True
-            if mode == "rest":
-                out += [line, b"", moved]
-            continue
-        step()
-        if mode == "rest":
-            out.append(line)
-    return b"".join(x + b"\n" for x in out)
+            rest += [line, b"", moved]
+        else:
+            rest.append(line)
+    return b"".join(x + b"\n" for x in body), b"".join(x + b"\n" for x in rest)
 
 
 RELINK = re.compile(rb"((`+).*?\2)|\]\((?:<(?![A-Za-z][A-Za-z0-9+.-]*:|[#/])([^>]+)>|(?![A-Za-z][A-Za-z0-9+.-]*:|[#/<])([^)\s]+))"
                     rb"((?:\s+(?:\"[^\"]*\"|'[^']*'))?)\)")
 
 
+def moved_link(g):
+    if g.group(1) is not None:
+        return g.group(1)
+    if g.group(3) is not None:
+        return b"](<../../" + g.group(3) + b">" + g.group(5) + b")"
+    return b"](../../" + g.group(4) + g.group(5) + b")"
+
+
 def relink(data):
     """루트 AGENTS.md 기준 상대 링크를 .agents/project/ 기준으로 바꾼다. 코드 블록·코드 조각 안은 그대로"""
-    out, f = [], b""
-    for line in re.findall(rb"[^\n]*\n|[^\n]+$", data):
-        g = re.match(rb"^[ \t]*(`{3,}|~{3,})", line)
-        if g:
-            m = g.group(1)
-            if not f:
-                f = m
-            elif m[:1] == f[:1] and len(m) >= len(f) and re.match(rb"^[ \t]*(`+|~+)[ \t]*$", line):
-                f = b""
-            out.append(line)
-            continue
-        if f:
-            out.append(line)
-            continue
+    lines = re.findall(rb"[^\n]*\n|[^\n]+$", data)
+    return b"".join(line if in_code else RELINK.sub(moved_link, line) for line, in_code in code_marked(lines))
 
-        def sub(g):
-            if g.group(1) is not None:
-                return g.group(1)
-            if g.group(3) is not None:
-                return b"](<../../" + g.group(3) + b">" + g.group(5) + b")"
-            return b"](../../" + g.group(4) + g.group(5) + b")"
-        out.append(RELINK.sub(sub, line))
-    return b"".join(out)
+
+def moved_instructions(template, body):
+    """지침 틀의 머리말('프로젝트 규칙' 제목까지) 아래에 AGENTS.md에서 옮긴 본문을 둔다. 틀을 못 읽으면 None"""
+    data = render(template)
+    if data is None:
+        return None
+    head = []
+    for line in records(data):
+        head.append(line + b"\n")
+        if line == B(RULES_HEADING):
+            break
+    return b"".join(head) + relink(b"\n" + body + b"\n")
+
+
+def shrink_agents(agents, rest):
+    """링크면 링크를 남기고 대상에 쓴다"""
+    if os.path.islink(agents):
+        write_over(agents, rest)
+    else:
+        replace_file(agents, lambda: rest, "오류: AGENTS.md를 줄이지 못했다(지침은 .agents/project/instructions.md에 옮겼다). 그 절을 직접 지운다",
+                     keep_mode=True)
 
 
 def place_project():
@@ -238,56 +237,17 @@ def place_project():
     if os.path.exists(file):
         return
     mkdirs(os.path.dirname(file))
-    body = project_rules("body", read_bytes(agents)).rstrip(b"\n")
+    body, rest = split_rules(read_bytes(agents))
+    body = body.rstrip(b"\n")
     if not body:
         render_to(template, file)
         say("생성: .agents/project/instructions.md (프로젝트 고유 지침의 자리. sync가 고치지 않는다)")
         return
     # 장치를 먼저 쓰고 AGENTS.md를 줄인다. 그 사이에 끊기면 지침이 두 곳에 남을 뿐 사라지지 않는다
-    tmp = None
-    try:
-        tmp = new_file(file)
-        data = render(template)
-        if data is None:
-            raise OSError
-        head = []
-        for line in records(data):
-            head.append(line + b"\n")
-            if line == B(RULES_HEADING):
-                break
-        with open(tmp, "wb") as f:
-            f.write(b"".join(head) + relink(b"\n" + body + b"\n"))
-        os.replace(tmp, file)
-    except OSError:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        say("오류: 프로젝트 지침을 옮기지 못했다: %s" % file, err=True)
-        raise Stop(1)
-    # AGENTS.md도 교체본을 다 쓴 뒤 바꾼다. 권한은 그대로 두고, 링크면 링크를 남기고 대상에 쓴다
-    rest = project_rules("rest", read_bytes(agents))
-    if os.path.islink(agents):
-        write_over(agents, rest)
-    else:
-        tmp = None
-        try:
-            fd, tmp = tempfile.mkstemp(prefix="AGENTS.md.", dir=TARGET)
-            os.close(fd)
-            os.chmod(tmp, os.stat(agents).st_mode & 0o7777)
-            write_over(tmp, rest)
-            os.replace(tmp, agents)
-        except OSError:
-            if tmp:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-            say("오류: AGENTS.md를 줄이지 못했다(지침은 .agents/project/instructions.md에 옮겼다). 그 절을 직접 지운다", err=True)
-            raise Stop(1)
-    n = sum(1 for x in (body + b"\n").split(b"\n")[:-1] if x)
-    say("옮김: AGENTS.md '프로젝트 규칙' 절 %d줄 → .agents/project/instructions.md (AGENTS.md에는 가리키는 줄만 남겼다. 커밋 전에 git diff로 확인한다)" % n)
+    replace_file(file, lambda: moved_instructions(template, body), "오류: 프로젝트 지침을 옮기지 못했다: %s" % file)
+    shrink_agents(agents, rest)
+    say("옮김: AGENTS.md '프로젝트 규칙' 절 %d줄 → .agents/project/instructions.md (AGENTS.md에는 가리키는 줄만 남겼다. 커밋 전에 git diff로 확인한다)"
+        % sum(1 for x in body.split(b"\n") if x))
 
 
 def link_skills():
@@ -326,11 +286,7 @@ def link_skills():
 def was_harness_version(rel, path):
     """path의 내용이 하네스 원본 파일 rel의 옛 판과 같은가. 원본의 git 이력을 읽지 못하면 아니라고 본다(사용자 수정으로 다룬다)"""
     def git(*args):
-        try:
-            p = subprocess.run(["git", "-C", HARNESS] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
-        except OSError:
-            return ""
-        return p.stdout if p.returncode == 0 else ""
+        return h.out(["git", "-C", HARNESS] + list(args)) or ""
     blob = git("hash-object", "--no-filters", path).strip()
     return bool(blob) and blob in git("log", "--format=", "--raw", "--no-abbrev", "--", rel).split()
 
@@ -398,34 +354,40 @@ def update_agents_block():
 ENV_KEY = re.compile(rb"^[A-Z_]+=")
 
 
+def new_env_settings(have_lines, template_lines):
+    """템플릿에만 있는 설정 칸의 이름들과, 그 칸들을 바로 위 설명과 함께 적은 글"""
+    have = {x.split(b"=", 1)[0] for x in have_lines if ENV_KEY.match(x)}
+    keys, block = [], b""
+    note = shown = b""
+    afterkey = False
+    for line in template_lines:
+        if line.startswith(b"#"):
+            if afterkey:
+                note, afterkey = b"", False
+            note += line + b"\n"
+            continue
+        if ENV_KEY.match(line):
+            # 한 설명 묶음 아래 연달아 있는 칸은 그 묶음의 설명을 함께 쓴다(같은 묶음에서 여럿 붙이면 설명은 한 번만)
+            k = line.split(b"=", 1)[0]
+            if k not in have:
+                block += (b"" if note and note == shown else b"\n" + note) + line + b"\n"
+                shown = note
+                keys.append(k)
+            afterkey = True
+            continue
+        note, afterkey = b"", False
+    return keys, block
+
+
 def merge_env():
-    """템플릿에 새로 생긴 설정 칸을 바로 위 설명과 함께 끝에 붙인다. 있는 칸의 값은 건드리지 않는다"""
+    """템플릿에 새로 생긴 설정 칸을 끝에 붙인다. 있는 칸의 값은 건드리지 않는다"""
     env = TARGET + "/.agents/harness.env"
     if not os.path.isfile(env):
         return
     have_lines = records(read_bytes(env))
     tpl = records(read_bytes(HARNESS + "/templates/harness.env"))
-    keys, block = [], b""
-    if have_lines:  # 셸 판의 awk NR == FNR: 설정 파일이 비면 템플릿도 있는 칸으로 읽어 아무것도 붙이지 않는다
-        have = {x.split(b"=", 1)[0] for x in have_lines if ENV_KEY.match(x)}
-        note = shown = b""
-        afterkey = False
-        for line in tpl:
-            if line.startswith(b"#"):
-                if afterkey:
-                    note, afterkey = b"", False
-                note += line + b"\n"
-                continue
-            if ENV_KEY.match(line):
-                # 한 설명 묶음 아래 연달아 있는 칸은 그 묶음의 설명을 함께 쓴다(같은 묶음에서 여럿 붙이면 설명은 한 번만)
-                k = line.split(b"=", 1)[0]
-                if k not in have:
-                    block += (b"" if note and note == shown else b"\n" + note) + line + b"\n"
-                    shown = note
-                    keys.append(k)
-                afterkey = True
-                continue
-            note, afterkey = b"", False
+    # 셸 판의 awk NR == FNR: 설정 파일이 비면 템플릿도 있는 칸으로 읽어 아무것도 붙이지 않는다
+    keys, block = new_env_settings(have_lines, tpl) if have_lines else ([], b"")
     old = [k for k in OBSOLETE_ENV if any(x.startswith(B(k) + b"=") for x in have_lines)]
     if old:
         say("harness.env의 더 쓰지 않는 설정: %s (하네스가 읽지 않는다. 지워도 된다)" % " ".join(old))
@@ -492,11 +454,7 @@ def sync_managed():
     say("동기화: 스킬 %d개, 실행기, hook, AGENTS.md 표시 블록" % len(MANAGED_SKILLS))
 
 
-# --- merge_note: 셸 판의 jq 합치기와 같은 결과(오류 조건 포함)를 낸다
-
-
-def jq_alt(v, d):
-    return d if v is None or v is False else v
+# --- hook 설정 합치기: 셸 판의 jq 합치기와 같은 결과(오류 조건 포함)를 낸다
 
 
 def merge_hooks(doc, src):
@@ -519,12 +477,8 @@ def merge_hooks(doc, src):
             else:
                 keep = []
                 for hk in entry["hooks"]:
-                    c, hit = hk["command"], False
-                    for x in have:
-                        if jq_contains(x, c):
-                            hit = True
-                            break
-                    if not hit:
+                    command = hk["command"]
+                    if not any(jq_contains(x, command) for x in have):
                         keep.append(hk)
             if keep:
                 e = dict(entry)
@@ -538,7 +492,7 @@ def merge_hooks(doc, src):
     return doc
 
 
-def merge_note(src, target):
+def merge_hook_config(src, target):
     """대상이 이미 있으면 하네스 hook 가운데 대상에 없는 것만 덧붙인다"""
     if not os.path.exists(target):
         mkdirs(os.path.dirname(target))
@@ -566,6 +520,11 @@ def merge_note(src, target):
         return
     write_over(target, "".join(jq_dump(d) + "\n" for d in merged).encode("utf-8", "surrogateescape"))
     say("합침: %s에 빠진 하네스 hook을 덧붙였다" % rel(target))
+
+
+def merge_hook_configs():
+    merge_hook_config(HARNESS + "/core/config/claude-settings.json", TARGET + "/.claude/settings.json")
+    merge_hook_config(HARNESS + "/core/config/codex-hooks.json", TARGET + "/.codex/hooks.json")
 
 
 # --- init
@@ -627,22 +586,15 @@ def check_commands():
     return ", ".join(x for x in "\n".join(lines).split("\n") if x)
 
 
-def init():
-    # 이미 쓰는 같은 이름의 스킬을 덮어쓰지 않는다.
-    installed = os.path.isfile(TARGET + "/.agents/harness.version")
-    if not installed:
-        for s in MANAGED_SKILLS:
-            if os.path.exists(TARGET + "/.agents/skills/" + s) or os.path.exists(TARGET + "/.claude/skills/" + s):
-                say("중단: 프로젝트에 같은 이름의 스킬이 이미 있다: %s" % s, err=True)
-                raise Stop(1)
-    if subprocess.run(["git", "-C", TARGET, "rev-parse", "--git-dir"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-        run(["git", "-C", TARGET, "init", "-q", "-b", "main"])
-        say("생성: git 저장소")
-    # 하네스 전부터 있던 지침 파일. 내용은 고치지 않고, 통합 절차와 목록을 docs/status/adopt-instructions.md에 남긴다
-    found = [] if installed else instruction_files()
-    copy_if_absent(HARNESS + "/templates/AGENTS.md", TARGET + "/AGENTS.md")
-    copy_if_absent(HARNESS + "/templates/CLAUDE.md", TARGET + "/CLAUDE.md")
-    # 이미 있던 AGENTS.md에 하네스 규칙 자리가 없으면 끝에 붙인다. 스킬을 복사하기 전에 해야 중간에 멈춰 다시 init을 못 하는 일이 없다
+def refuse_same_named_skills():
+    for s in MANAGED_SKILLS:
+        if os.path.exists(TARGET + "/.agents/skills/" + s) or os.path.exists(TARGET + "/.claude/skills/" + s):
+            say("중단: 프로젝트에 같은 이름의 스킬이 이미 있다: %s" % s, err=True)
+            raise Stop(1)
+
+
+def ensure_marker_lines():
+    """이미 있던 AGENTS.md에 하네스 규칙 자리가 없으면 끝에 붙인다"""
     agents = read_bytes(TARGET + "/AGENTS.md")
     has_b, has_e = B(BEGIN) in agents, B(END) in agents
     if not has_b and not has_e:
@@ -652,43 +604,64 @@ def init():
     elif not has_b or not has_e:
         say("중단: AGENTS.md에 '%s'·'%s' 가운데 한 줄만 있다. 두 줄을 모두 두고 다시 실행한다." % (BEGIN, END), err=True)
         raise Stop(1)
+
+
+def ensure_gitignore():
+    ignore = TARGET + "/.gitignore"
+    with open(ignore, "ab", buffering=0) as f:
+        os.utime(ignore)
+        data = read_bytes(ignore)
+        have = records(data)
+        # 끝 줄에 줄바꿈이 없으면 덧붙인 줄이 그 줄에 이어 붙어 두 규칙이 모두 깨진다(uni-auth: .serena//docs/.worktrees/)
+        if data and data[-1:] not in (b"\n", b"\0"):
+            f.write(b"\n")
+        for ignored in ("/docs/.worktrees/", "/graft/", "/.ignore"):
+            if B(ignored) not in have:
+                f.write(B(ignored) + b"\n")
+                say("추가: .gitignore에 %s" % ignored)
+
+
+def write_adopt_instructions(found, checks):
+    """하네스 전부터 있던 지침 파일의 통합 절차와 목록. 지침 파일의 내용은 고치지 않는다"""
+    adopt = TARGET + "/docs/status/adopt-instructions.md"
+    if os.path.exists(adopt):
+        return
+    text = read_bytes(HARNESS + "/templates/adopt-instructions.md") + b"\n"
+    text += b"".join(b"- `" + B(f) + b"`\n" for f in found)
+    if checks:
+        text += ("\n## 검사 명령 후보\n\n%s\n" % checks).encode()
+    with open(adopt, "wb") as f:
+        f.write(text)
+    say("기존 지침: 통합할 파일이 있다. 절차와 목록은 docs/status/adopt-instructions.md (Commander가 첫 요청과 함께 Orchestrator에 넘긴다)")
+
+
+def init():
+    installed = os.path.isfile(TARGET + "/.agents/harness.version")
+    if not installed:
+        refuse_same_named_skills()
+    if subprocess.run(["git", "-C", TARGET, "rev-parse", "--git-dir"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        run(["git", "-C", TARGET, "init", "-q", "-b", "main"])
+        say("생성: git 저장소")
+    found = [] if installed else instruction_files()
+    copy_if_absent(HARNESS + "/templates/AGENTS.md", TARGET + "/AGENTS.md")
+    copy_if_absent(HARNESS + "/templates/CLAUDE.md", TARGET + "/CLAUDE.md")
+    # 스킬을 복사하기 전에 해야 중간에 멈춰 다시 init을 못 하는 일이 없다
+    ensure_marker_lines()
     copy_if_absent(HARNESS + "/templates/intent.md", TARGET + "/intent.md")
     copy_if_absent(HARNESS + "/templates/harness.env", TARGET + "/.agents/harness.env")
     for f in ("service-plan/index.md", "design/index.md", "status/index.md", "status/work-plan.md", "status/status-board.md",
               "status/decisions.tsv", "progress/.gitkeep"):
         copy_if_absent(HARNESS + "/templates/docs/" + f, TARGET + "/docs/" + f)
-    merge_note(HARNESS + "/core/config/claude-settings.json", TARGET + "/.claude/settings.json")
-    merge_note(HARNESS + "/core/config/codex-hooks.json", TARGET + "/.codex/hooks.json")
-
-    ignore = TARGET + "/.gitignore"
-    with open(ignore, "ab"):
-        pass
-    os.utime(ignore)
-    # 끝 줄에 줄바꿈이 없으면 덧붙인 줄이 그 줄에 이어 붙어 두 규칙이 모두 깨진다(uni-auth: .serena//docs/.worktrees/)
-    data = read_bytes(ignore)
-    if data and data[-1:] not in (b"\n", b"\0"):
-        with open(ignore, "ab") as f:
-            f.write(b"\n")
-    for ignored in ("/docs/.worktrees/", "/graft/", "/.ignore"):
-        if B(ignored) not in records(read_bytes(ignore)):
-            with open(ignore, "ab") as f:
-                f.write(B(ignored) + b"\n")
-            say("추가: .gitignore에 %s" % ignored)
+    merge_hook_configs()
+    ensure_gitignore()
 
     sync_managed()
 
     checks = check_commands()
     if checks:
         say("검사 명령 후보: %s (harness.env의 HERDR_CHECK_CMD와 .agents/project/instructions.md의 검사 명령에 맞춰 넣는다)" % checks)
-    adopt = TARGET + "/docs/status/adopt-instructions.md"
-    if found and not os.path.exists(adopt):
-        text = read_bytes(HARNESS + "/templates/adopt-instructions.md") + b"\n"
-        text += b"".join(b"- `" + B(f) + b"`\n" for f in found)
-        if checks:
-            text += ("\n## 검사 명령 후보\n\n%s\n" % checks).encode()
-        with open(adopt, "wb") as f:
-            f.write(text)
-        say("기존 지침: 통합할 파일이 있다. 절차와 목록은 docs/status/adopt-instructions.md (Commander가 첫 요청과 함께 Orchestrator에 넘긴다)")
+    if found:
+        write_adopt_instructions(found, checks)
     say("완료: %s" % TARGET)
     say("다음: intent.md와 .agents/project/instructions.md의 '프로젝트 규칙'을 채운 뒤, harness.env의 역할별 도구를 정하고, herdr 패널에서 .agents/bin/herdr-session --here commander [codex|claude]")
 
@@ -721,8 +694,7 @@ def main(argv):
             say("하네스가 설치된 프로젝트가 아니다: %s (먼저 init)" % TARGET, err=True)
             raise Stop(1)
         sync_managed()
-        merge_note(HARNESS + "/core/config/claude-settings.json", TARGET + "/.claude/settings.json")
-        merge_note(HARNESS + "/core/config/codex-hooks.json", TARGET + "/.codex/hooks.json")
+        merge_hook_configs()
         if adopt:
             args = ["propose", TARGET, HARNESS] if adopt == "adopt" else ["apply", TARGET]
             h.flush()
