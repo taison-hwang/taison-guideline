@@ -284,15 +284,7 @@ def pane_rows(panes_text):
         rows = None
     if rows is None:
         return []
-    return list(rows.values()) if isinstance(rows, dict) else rows if isinstance(rows, list) else []
-
-
-def field(row, key):
-    if row is None:
-        return None
-    if not isinstance(row, dict):
-        raise ValueError("Cannot index")
-    return row.get(key)
+    return h.jq_iter_try(rows)
 
 
 def select_ids(panes_text, keep):
@@ -301,8 +293,8 @@ def select_ids(panes_text, keep):
     try:
         for row in pane_rows(panes_text):
             if keep(row):
-                out += h.jq_text(field(row, "pane_id")).split() if field(row, "pane_id") is not None else ["null"]
-    except (ValueError, TypeError, AttributeError):
+                out += h.jq_text(h.jq_index(row, "pane_id")).split() if h.jq_index(row, "pane_id") is not None else ["null"]
+    except (ValueError, TypeError, AttributeError, h.JqError):
         pass
     return out
 
@@ -310,10 +302,10 @@ def select_ids(panes_text, keep):
 def labelled(panes_text):
     """기준 탭의 hc: 라벨 패널 ID. 기준 패널은 라벨과 상관없이 뺀다"""
     def keep(r):
-        label = h.jq_alt(field(r, "label"), "")
+        label = h.jq_alt(h.jq_index(r, "label"), "")
         if not isinstance(label, str):
             raise ValueError
-        return field(r, "tab_id") == TAB and field(r, "pane_id") != ANCHOR and label.startswith(PREFIX)
+        return h.jq_index(r, "tab_id") == TAB and h.jq_index(r, "pane_id") != ANCHOR and label.startswith(PREFIX)
     return select_ids(panes_text, keep)
 
 
@@ -336,13 +328,13 @@ def marked(pane, role):
         return 2
     try:
         if isinstance(run, list) and len(run) == 1:
-            argv = field(run[0], "argv")
+            argv = h.jq_index(run[0], "argv")
             if isinstance(argv, list) and len(argv) == 3 and argv[0] == mark(role) and argv[1] == "attach":
                 if not isinstance(argv[2], str):
                     return 1
                 if re.match(r"^[^-]", argv[2]):
                     return 0
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, h.JqError):
         pass
     return 1
 
@@ -354,7 +346,7 @@ def watching(pane):
         return 2
     try:
         for p in run if isinstance(run, list) else run.values():
-            argv = field(p, "argv")
+            argv = h.jq_index(p, "argv")
             n = len(argv) if isinstance(argv, (list, str, dict)) else 0 if argv is None else None
             if n is None or n < 3:
                 continue
@@ -362,7 +354,7 @@ def watching(pane):
                 return 1
             if argv[0].split("/")[-1] == "hc" and argv[1] == "attach":
                 return 0
-    except (ValueError, TypeError, AttributeError, KeyError):
+    except (ValueError, TypeError, AttributeError, KeyError, h.JqError):
         pass
     return 1
 
@@ -378,7 +370,7 @@ def adopt():
         return False
 
     def keep(r):
-        return field(r, "tab_id") == TAB and field(r, "pane_id") != ANCHOR and h.jq_alt(field(r, "label"), "") == ""
+        return h.jq_index(r, "tab_id") == TAB and h.jq_index(r, "pane_id") != ANCHOR and h.jq_alt(h.jq_index(r, "label"), "") == ""
     for p in select_ids(panes, keep):
         ok, run = foreground(p)
         if not ok:
@@ -392,7 +384,7 @@ def adopt():
                 continue
             m = MARK.match(name)
             role = m.group("r") if m else ""
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, h.JqError):
             continue
         if role and quiet_rc(["herdr", "pane", "rename", p, PREFIX + role]) != 0:
             return False
@@ -400,7 +392,7 @@ def adopt():
 
 
 def get_argv(proc, i):
-    argv = field(proc, "argv")
+    argv = h.jq_index(proc, "argv")
     if argv is None:
         return None
     if not isinstance(argv, list):
@@ -445,7 +437,7 @@ def open_at(target, direction, ratio, addr, role):
     try:
         shell = ok and isinstance(run, list) and len(run) == 1 and isinstance(get_argv(run[0], 0), str) and \
             re.search(r"(^|[-/])(bash|sh|dash|ksh|fish)$", get_argv(run[0], 0)) is not None
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, h.JqError):
         shell = False
     if shell and quiet_rc(["herdr", "pane", "run", new, "export HOME='%s'; hc attach %s; exit" % (HOME.replace("'", "'\\''"), addr)]) == 0:
         say("%s (%s%s → %s)" % (new, PREFIX, role, addr))
@@ -656,7 +648,7 @@ def want(addr, role):
         if item.split(" ", 1)[-1] == role:
             say("이미 있다(%s%s)" % (PREFIX, role))
             return 0
-    for p in select_ids(PANES, lambda r: field(r, "tab_id") == TAB and field(r, "label") == PREFIX + role):
+    for p in select_ids(PANES, lambda r: h.jq_index(r, "tab_id") == TAB and h.jq_index(r, "label") == PREFIX + role):
         got = watching(p)
         if got == 2:
             say("%s 를 확인하지 못해 새로 열지 않는다(%s%s)" % (p, PREFIX, role))
@@ -719,9 +711,9 @@ def select_tab(panes_text):
     out = []
     try:
         for r in pane_rows(panes_text):
-            if field(r, "pane_id") == ANCHOR:
-                out.append(h.jq_text(field(r, "tab_id")) if field(r, "tab_id") is not None else "null")
-    except (ValueError, TypeError):
+            if h.jq_index(r, "pane_id") == ANCHOR:
+                out.append(h.jq_text(h.jq_index(r, "tab_id")) if h.jq_index(r, "tab_id") is not None else "null")
+    except (ValueError, TypeError, h.JqError):
         pass
     return "\n".join(out)
 
@@ -739,7 +731,7 @@ def addresses(listing):
     d = parse(listing)
     ts = d.get("terminals") if isinstance(d, dict) else None
     addrs = []
-    for t in (ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []):
+    for t in h.jq_iter_try(ts):
         if t is None or isinstance(t, dict):
             a = (t or {}).get("address")
             addrs += (h.jq_text(a) if a is not None else "null").split()
@@ -753,8 +745,8 @@ def role_of(addr):
     if r != 0 or (got.strip() and g is None):
         return None
     try:
-        return h.jq_text(h.jq_alt(field(field(g, "labels"), "role")))
-    except ValueError:
+        return h.jq_text(h.jq_alt(h.jq_index(h.jq_index(g, "labels"), "role")))
+    except (ValueError, h.JqError):
         return None
 
 
