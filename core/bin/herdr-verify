@@ -293,8 +293,7 @@ if not patch:
     sys.exit(2)
 
 
-TSV_HEAD = "epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds"
-Row = collections.namedtuple("Row", TSV_HEAD.split("\t"))
+Row = collections.namedtuple("Row", h.LEDGERS["verdicts"])
 
 
 def tsv_rows():
@@ -1278,11 +1277,6 @@ if outcome.result == "ERROR" and tool == "codex" and outcome.rc != 124:
         # 대체 도구를 정했는데 쓸 수 없다: 도구를 띄우기 전 보류와 같이 ERROR·오류 횟수에 세지 않는다(codex 기록은 남긴다)
         hold("codex가 판정 없이 끝났다(끝 코드 %s, 기록 %s). %s. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
              % (outcome.rc, record, fallback_why, task))
-if not h.nonempty(tsv):
-    with open(tsv, "w", encoding="utf-8") as fh:
-        fh.write(TSV_HEAD + "\n")
-with open(tsv, "ab") as fh:
-    fh.write(("\t".join(Row(epoch=str(int(time.time())), time=h.now_iso(), role=ROLE, task=task, base=base, sha=sha, patch=patch,
-                            result=outcome.result, record=record, tool=tool, model=model, effort=effort, seconds=outcome.secs))
-              + "\n").encode("utf-8", "surrogateescape"))
+h.ledger_append(dir_, "verdicts", Row(epoch=str(int(time.time())), time=h.now_iso(), role=ROLE, task=task, base=base, sha=sha, patch=patch,
+                                      result=outcome.result, record=record, tool=tool, model=model, effort=effort, seconds=outcome.secs))
 finish(outcome)
