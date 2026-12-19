@@ -2112,6 +2112,8 @@ check "[S-M] 주 세션 기록이 없거나 그 호출의 결과가 오류가 �
 tres "$mt24" toolu_s24 "\"You've hit your Fable limit · resets Dec 6, 4pm (error type rate_limit, HTTP 429)\"" true
 out="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"; rc=$?; i24b="$(printf '%s' "$out" | req_id)"
 check "[S-M] 그 호출의 결과가 오류면 다시 부를 때 ERROR 한 줄로 닫고(닫았다고 알림) 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i24b' ] && [ '$i24b' != '$i24' ] && printf '%s' \"\$out\" | grep -qF '$i24' && printf '%s' \"\$out\" | grep -q 'ERROR로 닫았다' && [ \"\$(jq -r '.status + \" \" + .result' '$q24')\" = 'done ERROR' ] && [ \"\$(rows S-24)\" = 'ERROR ' ] && grep -q 'Fable limit' \"\$(jq -r .record '$q24')\" && [ \"\$(cat \"\$(jq -r .wt '$q24')/.herdr-owner\")\" = 'agent:$i24b' ] && [ \"\$('$VF' --status S-24)\" = NONE ]"
+check "[S-M] 그 오류가 모델의 사용 한도면 적어 두어 다음 검증이 아래 모델로 간다" "[ \"\$(cat '$HOME/.claude/herdr/model-limits/fable')\" -gt \"\$(date +%s)\" ]"
+rm -rf "${HOME:?}/.claude/herdr/model-limits"
 echo s25 >s25.txt; vcommit s25; i25="$("$VF" --criteria "$V/crit.txt" S-25 2>&1 | req_id)"; q25="$D/agent-verify/$i25.json"; mt25="$V/main25.jsonl"
 pre_json "herdr-verify $i25" herdr-verifier toolu_s25 "$mt25" >/dev/null
 tres "$mt25" toolu_s25 '[{"type":"text","text":"Agent terminated early due to an API error: 429"}]' null

@@ -390,6 +390,7 @@ def record_error(req, text):
 
 def note_limit(text):
     """모델의 사용 한도로 끝났으면 적어 둔다: 다음 herdr-verify가 바로 아래 모델로 요청을 만든다. 적지 못해도 ERROR 기록은 남는다"""
+    sys.dont_write_bytecode = True  # 설치된 프로젝트의 .agents/bin에 __pycache__를 남기지 않는다
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
     try:
         import herdr_lib
