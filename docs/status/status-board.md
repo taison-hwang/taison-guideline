@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-19T02:10:00+09:00
+갱신: 2026-12-19T09:00:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -23,10 +23,10 @@
 | RA-FIX-E | root-auth 결함 | 단일 세션(fix/root-auth) | 안내 주석만 반영, 기본값은 사용자 결정 대기 | 없음 | 140a950 |
 | MAC-FIX | macOS 호환 | 단일 세션(fix/root-auth) | 원격 main 반영(e2f95a5) | 없음 | c75c6ec·94c605c·48a22e9, 기준 e669124는 이 기계에서 실패 17 → 0 |
 | RA-FIX-F | root-auth 결함 | 단일 세션(fix/end-report) | 원격 main 반영(21f3a9a) | 없음 | 21f3a9a, smoke 936/0, 실제 hc 터미널로 거짓 경고 2건 → 0건, 독립 리뷰 6차 승인 |
-| RA-FIX-G | root-auth 결함 | 단일 세션(fix/queue-mem-max) | main 병합, push 대기 | 없음 | a6d4909. 새로 깐 프로젝트에서 `herdr-queue run` 직접 호출 시 MemoryMax 50% → harness.env의 4G(systemd-run만 가짜), smoke 973/0, 독립 리뷰 2차 승인. 리눅스에서 상한이 걸리는지는 미확인 |
-| RA-FIX-H | root-auth 결함 | 단일 세션(fix/queue-mem-max) | main 병합, push 대기 | 없음 | ce007fe. hook 실패 세 경우에서 실행 중인 검증 worktree가 지워짐 → 남음, smoke 973/0, 독립 리뷰 승인 |
-| RA-DOC | root-auth 결함 | 단일 세션(fix/ra-docs) | main 병합, push 대기 | 없음 | f9b8833·0f47b53. 지침 네 군데(sync 범위, 경량 작업 정리, 뮤테이션 대기열, 검사 경로 옮기기). 독립 리뷰의 사실 확인 뒤 지적 반영 |
-| SMOKE-FIX | py-port | 단일 세션(fix/queue-mem-max) | main 병합, push 대기 | 없음 | 4233412. 이 기계의 main ce227e8은 smoke 960/1(`__pycache__` 검사), 고친 뒤 실패 0 |
+| RA-FIX-G | root-auth 결함 | 단일 세션(fix/queue-mem-max) | 원격 main 반영(a6d4909) | 없음 | a6d4909. 새로 깐 프로젝트에서 `herdr-queue run` 직접 호출 시 MemoryMax 50% → harness.env의 4G(systemd-run만 가짜), smoke 973/0, 독립 리뷰 2차 승인. 리눅스에서 상한이 걸리는지는 미확인 |
+| RA-FIX-H | root-auth 결함 | 단일 세션(fix/queue-mem-max) | 원격 main 반영(ce007fe) | 없음 | ce007fe. hook 실패 세 경우에서 실행 중인 검증 worktree가 지워짐 → 남음, smoke 973/0, 독립 리뷰 승인 |
+| RA-DOC | root-auth 결함 | 단일 세션(fix/ra-docs) | 원격 main 반영(0f47b53) | 없음 | f9b8833·0f47b53. 지침 네 군데(sync 범위, 경량 작업 정리, 뮤테이션 대기열, 검사 경로 옮기기). 독립 리뷰의 사실 확인 뒤 지적 반영 |
+| SMOKE-FIX | py-port | 단일 세션(fix/queue-mem-max) | 원격 main 반영(4233412) | 없음 | 4233412. 이 기계의 main ce227e8은 smoke 960/1(`__pycache__` 검사), 고친 뒤 실패 0 |
 
 ## 대기
 
