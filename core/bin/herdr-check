@@ -17,6 +17,7 @@
 # 디스크 가드: 전체 검사 전에 저장소와 하네스 캐시가 있는 파일 시스템의 여유가 HERDR_MIN_DISK_GB 미만이면 하네스 캐시를
 # 정리(herdr-clean)하고 다시 본다. 그래도 모자라면 검사를 돌리지 않고 끝 코드 5로 끝낸다(코드 문제가 아니다. [차단]으로 올린다).
 # 이 명령이 TERM·INT·HUP을 받으면 돌던 검사(herdr-timeout·herdr-queue)에 넘겨 프로세스 묶음째 끝내고 잠금을 푼다.
+import collections
 import glob
 import os
 import subprocess
@@ -107,43 +108,38 @@ def record_add(result, key, frm=""):
         os.replace(record + ".tmp", record)
 
 
-def lines_of(path):
-    try:
-        with open(path, "rb") as f:
-            data = f.read().decode("utf-8", "surrogateescape")
-    except OSError:
-        return []
-    return data.split("\n")[:-1] if data.endswith("\n") else data.split("\n")
+Rec = collections.namedtuple("Rec", "result key at frm")
+NO_REC = Rec("", "", "", "")
+
+
+def records(path):
+    """기록 파일의 줄들. 키가 없는 줄은 건너뛴다"""
+    for line in h.awk_rows(path) or []:
+        f = line.split(None, 3)
+        if len(f) > 1:
+            yield Rec(*(f + ["", ""])[:4])
 
 
 def record_get(key):
-    """키 → 그 키의 마지막 줄 "결과 키 시각 [이어받은 키]"(없으면 빈 값)"""
-    line = ""
-    for x in lines_of(record):
-        f = x.split()
-        if len(f) > 1 and f[1] == key:
-            line = x
-    return line
+    """키 → 그 키의 마지막 기록(없으면 NO_REC)"""
+    last = NO_REC
+    for rec in records(record):
+        if rec.key == key:
+            last = rec
+    return last
 
 
 def record_get_any(key):
-    """키 → 이 역할 기록, 없으면 프로젝트의 모든 역할 기록 중 그 키의 가장 늦은 줄"""
-    line = record_get(key)
-    if line:
-        return line
+    """키 → 이 역할 기록, 없으면 프로젝트의 모든 역할 기록 중 그 키의 가장 늦은 기록"""
+    last = record_get(key)
+    if last is not NO_REC:
+        return last
     t = 0.0
     for path in sorted(glob.glob(os.path.join(glob.escape(dir_), ".*.check"))):
-        for x in lines_of(path):
-            f = x.split()
-            if len(f) > 1 and f[1] == key and h.awk_num(f[2] if len(f) > 2 else "") >= t:
-                t, line = h.awk_num(f[2] if len(f) > 2 else ""), x
-    return line
-
-
-def fields(line):
-    """read -r a b c rest <<<"$line"""
-    f = line.split(None, 3)
-    return f + [""] * (4 - len(f))
+        for rec in records(path):
+            if rec.key == key and h.awk_num(rec.at) >= t:
+                t, last = h.awk_num(rec.at), rec
+    return last
 
 
 def with_files(tmpl, files):
@@ -189,7 +185,7 @@ def inherit(key, target):
     if not (ENV["HERDR_CHECK_SKIP_PATHS"] and os.path.isfile(record) and not key.endswith("+dirty")):
         return False
     # 대상 커밋의 조상 중 가장 최근에 깨끗한 트리로 통과한 기록
-    keys = [f[1] for f in (x.split() for x in lines_of(record)) if len(f) > 1 and f[0] == "PASS" and not f[1].endswith("+dirty")]
+    keys = [rec.key for rec in records(record) if rec.result == "PASS" and not rec.key.endswith("+dirty")]
     rkey = next((k for k in reversed(keys) if k != key and subprocess.run(
         ["git", "merge-base", "--is-ancestor", k, target], stderr=subprocess.DEVNULL).returncode == 0), "")
     if not rkey:
@@ -217,7 +213,7 @@ def partial(kind, tmpl, base):
     if key.endswith("+dirty"):
         say("커밋 안 된 변경이 있다. 커밋한 뒤 돌린다")
         sys.exit(1)
-    st = fields(record_get(key))[0]
+    st = record_get(key).result
     if st in ("PASS", "AFFECTED", kind):
         say("%s 검사 생략: %s에 이미 %s 기록이 있다" % (name, key[:12], st))
         sys.exit(0)
@@ -286,14 +282,13 @@ def status(args):
     if not (os.path.isfile(record) or args[0] == "--status-of"):
         print("NONE")
         sys.exit(0)
-    line = record_get(key)
-    if not line:
+    rec = record_get(key)
+    if rec is NO_REC:
         inherit(key, target)
-        line = record_get(key)
-    if not line and args[0] == "--status-of":
-        line = record_get_any(key)
-    st, _, _, frm = fields(line)
-    print("%s %s%s" % (st, key, (" 이어받음 " + frm[:12]) if frm else "") if line else "NONE")
+        rec = record_get(key)
+    if rec is NO_REC and args[0] == "--status-of":
+        rec = record_get_any(key)
+    print("NONE" if rec is NO_REC else "%s %s%s" % (rec.result, key, (" 이어받음 " + rec.frm[:12]) if rec.frm else ""))
     sys.exit(0)
 
 
@@ -388,11 +383,11 @@ def main(args):
     chdir(top)
     key = tree_key() or ""
     os.makedirs(dir_, exist_ok=True)
-    st, _, _, frm = fields(record_get(key))
-    if st == "PASS" and not key.endswith("+dirty") and not frm:
+    rec = record_get(key)
+    if rec.result == "PASS" and not key.endswith("+dirty") and not rec.frm:
         say("검사 PASS %s (이 커밋은 이미 통과했다)" % key[:12])
         sys.exit(0)
-    if (st == "PASS" and frm) or inherit(key, target):
+    if (rec.result == "PASS" and rec.frm) or inherit(key, target):
         say("검사 PASS %s (바뀐 파일이 모두 HERDR_CHECK_SKIP_PATHS라 앞 PASS를 이어받음)" % key[:12])
         sys.exit(0)
     # 같은 역할·같은 SHA의 전체 검사가 이미 돌거나 대기열에서 기다리면 새로 넣지 않고 그 결과를 함께 쓴다.
@@ -405,11 +400,11 @@ def main(args):
             say("같은 SHA(%s)의 검사가 이미 돌고 있다. 끝나기를 기다려 그 결과를 쓴다" % key[:12])
             h.lock(dup_lock)
             held(dup_lock)
-            st, _, at, _ = fields(record_get(key))
-            if st == "PASS" and h.awk_num(at) >= entered:
+            rec = record_get(key)
+            if rec.result == "PASS" and h.awk_num(rec.at) >= entered:
                 say("검사 PASS %s (앞서 돈 같은 SHA의 검사 결과를 씀)" % key[:12])
                 sys.exit(0)
-            if st == "FAIL" and h.awk_num(at) >= entered:
+            if rec.result == "FAIL" and h.awk_num(rec.at) >= entered:
                 say("검사 FAIL (앞서 돈 같은 SHA의 검사 결과를 씀). 전체는 %s" % log)
                 sys.exit(1)
         held(dup_lock)
@@ -467,7 +462,7 @@ def main(args):
         sys.exit(0)
     if rc == 124:
         m = 0.0
-        for x in lines_of(os.path.join(dir_, "checks.tsv"))[1:]:
+        for x in (h.awk_rows(os.path.join(dir_, "checks.tsv")) or [])[1:]:
             f = x.split("\t")
             if len(f) > 6 and f[5] == "PASS" and h.awk_num(f[6]) > m:
                 m = h.awk_num(f[6])
