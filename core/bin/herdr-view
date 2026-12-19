@@ -20,6 +20,7 @@
 #   herdr-view <기준 패널 ID> <hc 주소> <role>   그 세션의 보기 패널을 연다(herdr-session이 띄울 때 부른다)
 #   herdr-view --all                            이 프로젝트의 살아 있는 세션(Commander 제외) 중 보기 패널이 없는 것을 모두 열고 다시 놓는다.
 #                                               기준 패널은 HERDR_VIEW_ANCHOR, 없으면 지금 패널(HERDR_PANE_ID)
+import collections
 import json
 import math
 import os
@@ -533,16 +534,16 @@ def close_view(pane):
     return rc, found
 
 
-VIEWS = DOUBT = PLAN = ""
+Plan = collections.namedtuple("Plan", "views doubt steps")
 
 
-def plan(extra, no_close):
-    """기준 탭의 배치에서 할 일을 정한다. VIEWS에 확인된 보기 패널, PLAN에 할 일을 둔다. 실패면 False"""
-    global VIEWS, DOUBT, PLAN, EXPECT
-    VIEWS = DOUBT = ""
+def make_plan(extra, no_close):
+    """기준 탭의 배치에서 할 일을 정한다: 확인된 보기 패널, 표지 없는 hc: 패널, 할 일(낱말로 나눈 grid의 줄들). 실패면 None"""
+    global EXPECT
+    views, doubt = [], []
     rc, panes = cmd(["herdr", "pane", "list"])
     if rc != 0:
-        return False
+        return None
     rows = pane_rows(panes)
     for p in labelled(panes):
         got = 0
@@ -550,27 +551,23 @@ def plan(extra, no_close):
             label = next((h.jq_alt(r.get("label")) for r in rows if isinstance(r, dict) and r.get("pane_id") == p), None)
             got = marked(p, label[len(PREFIX):] if isinstance(label, str) else "")
         if got == 0:
-            VIEWS += " " + p
+            views.append(p)
         elif got == 1:
-            DOUBT += " " + p
+            doubt.append(p)
         else:
-            return False
+            return None
     rc, layout = cmd(["herdr", "pane", "layout", "--pane", ANCHOR])
     if rc != 0:
-        return False
+        return None
     EXPECT = tab_panes(layout)
     try:
-        PLAN = grid(VIEWS.split(), extra, bool(DOUBT or no_close), DOUBT.split(), json.loads(layout))
+        todo = grid(views, extra, bool(doubt or no_close), doubt, json.loads(layout))
     except Exception:  # 배치를 읽지 못함(셸 판은 python3 오류를 내고 실패했다)
-        return False
-    return True
+        return None
+    return Plan(views, doubt, [x.split() for x in todo.split("\n")])
 
 
 QUEUE = []
-
-
-def plan_lines():
-    return [x.split() for x in PLAN.split("\n")]
 
 
 def arrange():
@@ -578,31 +575,33 @@ def arrange():
     global QUEUE, OPENED
     rc, fallback = 0, False
     OPENED = ""
-    if not plan(len(QUEUE), ""):
+    plan = make_plan(len(QUEUE), False)
+    if plan is None:
         say("배치를 읽지 못했다")
         return 1
     # 첫 보기만 기준 오른쪽에 연다. 표지 없는 hc: 패널이 있으면 그것도 보기 칸으로 세어 첫 보기로 보지 않는다
-    if not VIEWS and not DOUBT and QUEUE:
+    if not plan.views and not plan.doubt and QUEUE:
         r, _ = open_at(ANCHOR, "right", "", *QUEUE[0].split())
         if r != 0:
             if r != 2:
                 return 1
             rc = 1
         QUEUE = QUEUE[1:]
-        if not plan(len(QUEUE), ""):
+        plan = make_plan(len(QUEUE), False)
+        if plan is None:
             say("배치를 읽지 못했다")
             return 1
-    if "mixed" in PLAN.split("\n"):
-        if DOUBT:
+    if ["mixed"] in plan.steps:
+        if plan.doubt:
             # 표지 없는 hc: 패널이 있으면 닫기나 그 패널 나누기가 필요한 재배치를 하지 않는다. 그 자리의 패널이 바뀌지 않게 새 패널도 열지 않는다
             say("이 실행기가 열지 않은 hc: 패널(%s — 직접 붙인 hc attach, 표지 없는 옛 보기 패널, 이름만 남은 셸)이 있어 어느 패널도 닫거나 열지 않고 "
                 "다시 놓지 않는다%s. 그 패널들을 닫고 herdr-view --all로 다시 열면 바둑판으로 놓인다"
-                % (DOUBT, "(열지 못한 세션 %d개)" % len(QUEUE) if QUEUE and QUEUE[0] else ""))
+                % ("".join(" " + p for p in plan.doubt), "(열지 못한 세션 %d개)" % len(QUEUE) if QUEUE and QUEUE[0] else ""))
             return rc
         say("다른 패널의 자리를 지키면서는 바둑판이 되지 않아 다시 놓지 않는다")
     todo = []
-    for line in plan_lines():
-        if (line[0] if line else "") != "close":
+    for line in plan.steps:
+        if line[:1] != ["close"]:
             continue
         r, found = close_view(line[1])
         if r == 0:
@@ -617,8 +616,8 @@ def arrange():
         QUEUE = todo + QUEUE
     made, i = [], 0
     if not fallback:
-        for line in plan_lines():
-            if (line[0] if line else "") != "split":
+        for line in plan.steps:
+            if line[:1] != ["split"]:
                 continue
             item = line[1]
             if item.startswith("+"):
@@ -637,13 +636,14 @@ def arrange():
             i += 1
     # 중간에 멈췄으면 남은 세션은 바둑판이 아니어도 열어 둔다. 다음 호출이 다시 놓는다.
     while i < len(QUEUE):
-        if not plan(1, "1"):
+        plan = make_plan(1, True)
+        if plan is None:
             say("배치를 읽지 못했다")
             return 1
-        line = next((x.split() for x in PLAN.split("\n") if x.startswith("split")), [])
+        line = next((x for x in plan.steps if x[:1] == ["split"]), [])
         if len(line) < 2 or not line[1]:
             # 나눌 보기 칸이 없다: 보기도 표지 없는 hc: 패널도 없을 때만 기준 오른쪽에 연다
-            if VIEWS + DOUBT:
+            if plan.views or plan.doubt:
                 say("나눌 수 있는 보기 패널이 없어 남은 세션 %d개는 열지 않는다. herdr-view --all로 다시 연다" % (len(QUEUE) - i))
                 break
             line = ["split", ANCHOR, "right", ""]
