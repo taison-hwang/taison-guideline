@@ -33,7 +33,7 @@ HOME = os.path.expanduser("~")
 
 
 def handoff(project):
-    return os.path.join(HOME, ".claude", "herdr", "handoff", project)
+    return os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
 
 
 def cache_home():
@@ -94,13 +94,15 @@ def common_dir(where=None):
     return git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=where)
 
 
+def main_root(where=BIN):
+    """where가 든 저장소의 메인 체크아웃(worktree에서 불러도 같다). git 저장소가 아니면 None"""
+    c = common_dir(where)
+    return os.path.dirname(c) if c is not None else None
+
+
 def project_of_bin(bin_dir=BIN):
     """HERDR_PROJECT, 없으면 이 파일이 든 저장소 이름. 정하지 못하면 빈 값"""
-    p = os.environ.get("HERDR_PROJECT", "")
-    if p:
-        return p
-    c = common_dir(bin_dir)
-    return os.path.basename(os.path.dirname(c)) if c else ""
+    return os.environ.get("HERDR_PROJECT", "") or os.path.basename(main_root(bin_dir) or "")
 
 
 # --- 파일

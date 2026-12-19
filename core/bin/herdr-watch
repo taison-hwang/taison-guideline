@@ -37,8 +37,7 @@ h.raw_stdio()
 SELF0 = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__))
 BIN = h.logical_dir(SELF0)
 SELF = BIN + "/herdr-watch"
-_common = h.common_dir(BIN)
-ROOT = os.path.dirname(_common) if _common is not None else os.path.normpath(os.path.join(BIN, "..", ".."))
+ROOT = h.main_root(BIN) or os.path.normpath(os.path.join(BIN, "..", ".."))
 PROJECT = os.environ.get("HERDR_PROJECT") or os.path.basename(ROOT)
 DIR = h.handoff(PROJECT)
 STATE = DIR + "/watch"

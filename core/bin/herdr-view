@@ -727,13 +727,10 @@ def select_tab(panes_text):
 
 
 def project_name():
-    project = os.environ.get("HERDR_PROJECT", "")
+    project = h.project_of_bin(BIN)
     if not project:
-        common = h.common_dir(BIN)
-        if common is None:
-            sys.stderr.write("프로젝트를 정하지 못했다\n")
-            sys.exit(2)
-        project = os.path.basename(os.path.dirname(common))
+        sys.stderr.write("프로젝트를 정하지 못했다\n")
+        sys.exit(2)
     return project
 
 

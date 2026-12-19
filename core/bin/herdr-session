@@ -48,8 +48,7 @@ SELF = __file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.
 BIN = h.logical_dir(SELF)
 SELF_ROOT = os.path.normpath(os.path.join(BIN, "..", ".."))
 # worktree에서 실행해도 프로젝트 이름과 시작 위치는 메인 체크아웃으로 맞춘다.
-_common = h.out(["git", "-C", SELF_ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"])
-ROOT = os.path.dirname(_common) if _common is not None else SELF_ROOT
+ROOT = h.main_root(SELF_ROOT) or SELF_ROOT
 PROJECT = os.path.basename(ROOT)
 
 ROLE_VARS = ["HERDR_%s_%s" % (k, f) for k in ("COMMANDER", "ORCHESTRATOR", "WORKER") for f in ("TOOL", "MODEL", "EFFORT")]

@@ -137,8 +137,7 @@ def main(argv):
         dry = False
     else:  # 모르는 인자(오타·--help)로 실제 정리를 돌리지 않는다
         h.usage(__file__, 3, 4)
-    c = h.common_dir(h.BIN)
-    root = os.path.dirname(c) if c else os.path.abspath(os.path.join(h.BIN, "..", ".."))
+    root = h.main_root() or os.path.abspath(os.path.join(h.BIN, "..", ".."))
     project = os.environ.get("HERDR_PROJECT") or os.path.basename(root)
     cache = os.path.join(h.cache_home(), "herdr")
     hand = h.handoff(project)

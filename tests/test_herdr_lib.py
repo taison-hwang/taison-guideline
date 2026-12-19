@@ -1,11 +1,13 @@
-"""herdr_lib의 셸·jq 흉내 함수가 흉내 내는 도구(tail, [[ ]], jq)와 같은 값을 내는지."""
+"""herdr_lib의 셸·jq 흉내 함수가 흉내 내는 도구(tail, [[ ]], jq)와 같은 값을 내는지, 그리고 함께 쓰는 도구의 계약."""
 
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core/bin"))
@@ -76,6 +78,35 @@ class DieBySignalTest(unittest.TestCase):
         finally:
             os.close(w)
         self.assertEqual((done.returncode, done.stdout), (-signal.SIGPIPE, b"atexit\n"))
+
+
+class PathTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name)
+
+    def test_handoff_follows_the_home_of_the_moment(self):
+        with mock.patch.dict(os.environ, {"HOME": self.root}):
+            self.assertEqual(h.handoff("demo"), self.root + "/.claude/herdr/handoff/demo")
+
+    def test_main_root_is_the_main_checkout_even_from_a_worktree(self):
+        main, linked = self.root + "/main", self.root + "/linked"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", main]
+        subprocess.run(["git", "init", "-q", main], check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "c"], check=True)
+        subprocess.run(git + ["worktree", "add", "-q", linked], check=True, stderr=subprocess.DEVNULL)
+        os.mkdir(linked + "/sub")
+        self.assertEqual([h.main_root(d) for d in (main, linked, linked + "/sub")], [main] * 3)
+        with mock.patch.dict(os.environ, {"HERDR_PROJECT": ""}):
+            self.assertEqual(h.project_of_bin(linked), "main")
+        with mock.patch.dict(os.environ, {"HERDR_PROJECT": "named"}):
+            self.assertEqual(h.project_of_bin(linked), "named")
+
+    def test_outside_a_repository_there_is_no_main_root_and_no_project(self):
+        with mock.patch.dict(os.environ, {"HERDR_PROJECT": "", "GIT_CEILING_DIRECTORIES": os.path.dirname(self.root)}):
+            self.assertIsNone(h.main_root(self.root))
+            self.assertEqual(h.project_of_bin(self.root), "")
 
 
 if __name__ == "__main__":

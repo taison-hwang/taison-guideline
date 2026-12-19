@@ -33,12 +33,9 @@ def main(argv):
         argv = argv[2:]
     if len(argv) != 1 or not argv[0]:
         h.usage(__file__, 2, 4)
-    source_project = os.environ.get("HERDR_PROJECT", "")
+    source_project = h.project_of_bin()
     if not source_project:
-        c = h.common_dir(h.BIN)
-        if c is None:
-            fail("프로젝트를 정하지 못했다", 2)
-        source_project = os.path.basename(os.path.dirname(c))
+        fail("프로젝트를 정하지 못했다", 2)
     project = destination or source_project
     if project != source_project:
         if not re.fullmatch(r"[A-Za-z0-9._-]+", project):
