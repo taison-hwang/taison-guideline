@@ -334,9 +334,7 @@ def foreground(pane):
     d = parse(out)
     try:
         return True, d["result"]["process_info"]["foreground_processes"] if d is not None else None
-    except (KeyError, TypeError):
-        return True, None
-    except IndexError:
+    except (KeyError, TypeError, IndexError):
         return True, None
 
 
@@ -750,7 +748,7 @@ def main(argv):
             sys.exit(2)
         project = os.environ.get("HERDR_PROJECT", "")
         if not project:
-            common = h.out(["git", "-C", BIN, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+            common = h.common_dir(BIN)
             if common is None:
                 sys.stderr.write("프로젝트를 정하지 못했다\n")
                 sys.exit(2)
