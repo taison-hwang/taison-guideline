@@ -108,10 +108,7 @@ def clean_old_logs(hand, dry):
     for f in found([hand, "-maxdepth", "1", "-type", "f", "(", "-name", ".*.log", "-o", "-name", ".*.out", ")", "-mtime", "+14"]):
         sizes.append(size_kb(f))
         if not dry:
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+            h.rm(f)
     return sizes
 
 

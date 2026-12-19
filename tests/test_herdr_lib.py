@@ -109,5 +109,33 @@ class PathTest(unittest.TestCase):
             self.assertEqual(h.project_of_bin(self.root), "")
 
 
+class FileToolsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+
+    def test_write_and_append_keep_bytes_that_are_not_utf8(self):
+        path = os.path.join(self.dir, "f")
+        raw = b"\xed\x95\x9c \xff\n"
+        h.write(path, raw.decode("utf-8", "surrogateescape"))
+        h.append(path, raw.decode("utf-8", "surrogateescape"))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), raw * 2)
+
+    def test_rm_removes_what_is_there_and_ignores_the_rest(self):
+        there, folder = os.path.join(self.dir, "f"), os.path.join(self.dir, "d")
+        h.write(there, "x")
+        os.mkdir(folder)
+        h.rm(there, os.path.join(self.dir, "none"), folder)
+        self.assertEqual(os.listdir(self.dir), ["d"])
+
+    def test_nonempty_is_the_shells_dash_s(self):
+        empty, full = os.path.join(self.dir, "e"), os.path.join(self.dir, "f")
+        h.write(empty, "")
+        h.write(full, "x")
+        self.assertEqual([h.nonempty(p) for p in (empty, full, os.path.join(self.dir, "none"))], [False, True, False])
+
+
 if __name__ == "__main__":
     unittest.main()

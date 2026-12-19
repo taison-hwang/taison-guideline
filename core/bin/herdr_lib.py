@@ -117,13 +117,32 @@ def read(path, default=""):
 
 
 def append(path, text):
-    with open(path, "a", encoding="utf-8") as f:
+    """printf … >> path. 명령 출력에서 온 UTF-8이 아닌 바이트(surrogateescape로 읽은 것)도 그대로 쓴다"""
+    with open(path, "a", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
 
 
 def write(path, text):
-    with open(path, "w", encoding="utf-8") as f:
+    """printf … > path. append와 같은 바이트 규칙"""
+    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
+
+
+def rm(*paths):
+    """rm -f"""
+    for p in paths:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+
+def nonempty(path):
+    """[ -s path ]"""
+    try:
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
 
 
 def chomp(s):

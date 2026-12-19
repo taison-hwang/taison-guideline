@@ -86,7 +86,7 @@ def record_order(full, prompt, role, hd):
         h.write(os.path.join(adir, h.safe(task) + ".merge.txt"), full + "\n")
         return
     assignment = os.path.join(adir, h.safe(task) + ".txt")
-    if os.path.isfile(assignment) and os.path.getsize(assignment) > 0:
+    if h.nonempty(assignment):
         h.append(assignment, "\n\n--- 보완 배정 (%s) ---\n%s\n" % (h.now_iso(), full))
     else:
         h.write(assignment, full + "\n")

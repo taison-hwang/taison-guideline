@@ -53,10 +53,7 @@ def context_tokens(transcript):
 def due(state, tokens, threshold, step):
     """이번에 알릴 차례인가. 알린 크기를 state에 남겨 그보다 step만큼 더 찼을 때 다시 알린다"""
     if tokens < threshold:
-        try:
-            os.remove(state)  # compact·clear로 내려가면 다음에 다시 알린다
-        except OSError:
-            pass
+        h.rm(state)  # compact·clear로 내려가면 다음에 다시 알린다
         return False
     try:
         last = open(state).read().strip()
