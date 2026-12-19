@@ -330,18 +330,14 @@ def after_merge(job):
          quiet_out=True, env=dict(os.environ, HERDR_BG_AFTER_MERGE="1"))
 
 
-def col(f, i):
-    return f[i - 1] if len(f) >= i else ""
-
-
 def received_last(task, n):
     """이 역할이 받은 그 작업의 마지막 [배정]의 n번째 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
     v = ""
     r_, t = h.awk_v(ROLE), h.awk_v(task)
     for r in h.awk_rows(dir_ + "/received.tsv") or []:
         f = r.split("\t")
-        if h.awk_eq(col(f, 3), r_) and col(f, 5) == "배정" and h.awk_eq(col(f, 6), t):
-            v = col(f, n)
+        if h.awk_eq(h.col(f, 3), r_) and h.col(f, 5) == "배정" and h.awk_eq(h.col(f, 6), t):
+            v = h.col(f, n)
     return v
 
 
@@ -467,7 +463,7 @@ def predict_from(path, keep, value):
 
 def predict():
     """지난 실제 검사(PASS) 시간으로 예상을 만든다"""
-    p = predict_from(dir_ + "/checks.tsv", lambda f: col(f, 6) == "PASS" and h.awk_num(col(f, 7)) > 0, lambda f: h.awk_num(col(f, 7)))
+    p = predict_from(dir_ + "/checks.tsv", lambda f: h.col(f, 6) == "PASS" and h.awk_num(h.col(f, 7)) > 0, lambda f: h.awk_num(h.col(f, 7)))
     if p is None:
         return "미상(지난 검사 기록 없음)"
     return "최대 %dm(지난 PASS %d회 중)" % (int((p[0] + 59) / 60), p[1])
@@ -475,8 +471,8 @@ def predict():
 
 def predict_verify():
     """지난 독립 검증 판정(ERROR 빼고) 시간으로 예상을 만든다. 검사 예상과 섞지 않는다(검사는 몇십 초, 검증은 몇 분~몇십 분)"""
-    p = predict_from(dir_ + "/verdicts.tsv", lambda f: col(f, 8) != "ERROR" and re.fullmatch(r"[0-9]+", col(f, 13)),
-                     lambda f: h.awk_num(col(f, 13)))
+    p = predict_from(dir_ + "/verdicts.tsv", lambda f: h.col(f, 8) != "ERROR" and re.fullmatch(r"[0-9]+", h.col(f, 13)),
+                     lambda f: h.awk_num(h.col(f, 13)))
     if p is None:
         return "미상(지난 판정 기록 없음)"
     return "최대 %dm(지난 판정 %d회 중)" % (max(int((p[0] + 59) / 60), 1), p[1])
@@ -849,7 +845,7 @@ def wait_verdict_label(job, verify):
 def merged_since(job, since):
     """그 시각 뒤로 이 역할이 그 작업의 [병합완료]를 보냈으면 참"""
     t = h.awk_v(job.task)
-    return any(h.awk_eq(col(f, 3), ROLE) and h.awk_eq(col(f, 6), t) and col(f, 5) == "병합완료" and h.awk_num(col(f, 1)) >= since
+    return any(h.awk_eq(h.col(f, 3), ROLE) and h.awk_eq(h.col(f, 6), t) and h.col(f, 5) == "병합완료" and h.awk_num(h.col(f, 1)) >= since
                for f in (r.split("\t") for r in h.awk_rows(dir_ + "/reports.tsv") or []))
 
 
