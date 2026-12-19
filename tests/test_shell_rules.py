@@ -534,6 +534,20 @@ class RoleGuardTest(Repo):
                 self.assertTrue(hasattr(role_guard, name))
 
 
+class ImportCostTest(unittest.TestCase):
+    """herdr_lib는 가져오는 데 hook 시작 시간의 절반이 들고, UTF-8이 아닌 로캘에서는 가져올 때 프로세스를 다시 띄운다."""
+
+    def test_modules_read_on_every_tool_call_do_not_pull_herdr_lib(self):
+        code = ("import importlib.util, sys\n"
+                "sys.dont_write_bytecode = True\n"
+                "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
+                "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+                "sys.exit('herdr_lib' in sys.modules)\n")
+        for file in (HOOKS / "role-guard.py", HOOKS / "guard-kill.py", HOOKS.parent / "bin/herdr_shell.py"):
+            with self.subTest(file=file.name):
+                self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code, str(file)]).returncode, 0)
+
+
 class GuardKillTest(Repo):
     def test_kill_by_name_or_pattern_is_blocked_unless_narrowed_to_this_worktree(self):
         for where, cmd, want in KILLS + [("main", c, w) for c, w in KILL_GAPS]:
