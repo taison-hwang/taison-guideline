@@ -15,7 +15,11 @@ import shlex
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+
 BROAD_USER_OPTS = {"-u", "-U", "--euid", "--uid"}
+VALUE_OPTS = {"-P", "-s", "-g", "-G", "-t", "-n", "-o", "--signal", "--pgroup", "--session", "--terminal"}  # 다음 인자가 패턴이 아니라 값이다
 WRAPPERS = ("sudo", "env", "nohup", "time", "exec", "command", "nice", "setsid", "stdbuf", "busybox")
 
 
@@ -68,24 +72,14 @@ def pkill_verdict(words, text, cwd, root):
     args = words[1:]
     if name == "killall":
         return None if "-l" in args else "killall은 이름이 같은 모든 프로세스를 죽인다"
-    pattern_args, i, parent = [], 0, False
-    while i < len(args):
-        a = args[i]
+    pattern_args, rest = [], iter(args)
+    for a in rest:
         if a in BROAD_USER_OPTS:
             return "pkill -u/-U는 그 사용자의 모든 프로세스에 맞는다"
-        if a == "-P" and i + 1 < len(args):
-            parent, i = True, i + 2
-            continue
-        if a.startswith("-P") and len(a) > 2:
-            parent = True
-        elif a in ("-s", "-g", "-G", "-t", "-n", "-o", "--signal", "--pgroup", "--session", "--terminal"):
-            i += 2
-            continue
+        if a in VALUE_OPTS:
+            next(rest, None)
         elif not a.startswith("-"):
             pattern_args.append(a)
-        i += 1
-    if parent and not pattern_args:
-        return None
     if not pattern_args:
         return None
     if any(narrowed(p, cwd, root) for p in pattern_args) or narrowed(text, cwd, root):
@@ -108,7 +102,8 @@ def kill_pids(args):
 
 
 def verdict(command, cwd, depth=0):
-    root = linked_worktree_root(cwd)
+    # 아래 규칙은 모두 kill이 든 낱말에만 맞는다. 그 글자가 없는 명령(대부분의 호출)에는 git을 띄우지 않는다
+    root = linked_worktree_root(cwd) if "kill" in command else None
     plain = mask(command)
     for words in simple_commands(command):
         name = os.path.basename(words[0])
@@ -140,17 +135,6 @@ def verdict(command, cwd, depth=0):
     return None
 
 
-def report_broken(source, exc, raw):
-    """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
-    import traceback
-    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "herdr-harness-report")
-    detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
-    try:
-        subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
-    except Exception:
-        pass
-
-
 def main():
     if not os.environ.get("HERDR_ROLE"):
         return 0
@@ -167,7 +151,11 @@ def main():
         why = verdict(command, cwd) if command else None
     except Exception as e:
         # 고장 나면 지키던 동작(kill)만 막고 나머지는 통과시킨다. 고장은 보고함으로 하네스 원본에 알린다
-        report_broken("guard-kill", e, raw)
+        try:
+            from herdr_shell import report_broken  # 고장 났을 때만 가져온다. 평소의 kill 판정은 이 모듈 없이 한다
+            report_broken("guard-kill", e, raw)
+        except Exception:  # 남기지 못해도 아래 판단은 그대로 한다
+            pass
         if re.search(r"\b(kill|pkill|killall)\b", raw):
             sys.stderr.write("막음: guard-kill hook이 고장 나 이 kill 명령을 확인하지 못했다. 고장은 하네스 보고함에 남겼다. "
                              "하네스가 고쳐질 때까지 kill을 쓰지 말고, 꼭 필요하면 [차단]으로 올린다.\n")

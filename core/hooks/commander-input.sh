@@ -37,7 +37,7 @@ def main():
     project = os.environ.get("HERDR_PROJECT", "")
     if os.environ.get("HERDR_ROLE") != "commander" or not project or not is_user(read()):
         return
-    d = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
+    d = h.handoff(project)
     try:
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, ".commander.input"), "w") as f:
