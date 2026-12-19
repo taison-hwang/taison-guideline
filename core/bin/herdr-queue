@@ -56,6 +56,7 @@ POLL = float(os.environ.get("HERDR_HEAVY_POLL", "2"))
 NOTICE_EVERY = 300  # 순번이 그대로여도 이 간격(초)마다 다시 알린다
 DROPPED, SUPERSEDED = 75, 76  # drop 으로 빠진 줄, 뒤 커밋이 품어 거둔 줄의 끝 코드(실패가 아니다)
 GONE = {"drop": DROPPED, "superseded": SUPERSEDED}
+PRIO_URGENT, PRIO_NORMAL = 0, 5
 
 
 ENV_FILE = os.environ.get("HERDR_HEAVY_ENV_FILE") or os.path.join(
@@ -156,8 +157,12 @@ def alive(pid):
     return True
 
 
+def ticket_path(ticket):
+    return os.path.join(TICKETS, ticket["id"] + ".json")
+
+
 def write(ticket):
-    path = os.path.join(TICKETS, ticket["id"] + ".json")
+    path = ticket_path(ticket)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(ticket, f)
@@ -248,18 +253,18 @@ def cmd_run(a):
         sys.exit("돌릴 명령이 없다: herdr-queue run … -- <명령>")
     project = project_of(a)
     me = {"id": f"{time.time_ns()}-{uuid.uuid4().hex[:6]}", "project": project, "role": a.role, "sha": a.sha,
-          "pid": os.getpid(), "prio": 5, "created": time.time(), "state": "wait"}
+          "pid": os.getpid(), "prio": PRIO_NORMAL, "created": time.time(), "state": "wait"}
     child = None
 
     def cleanup():
         try:
-            os.remove(os.path.join(TICKETS, me["id"] + ".json"))
+            os.remove(ticket_path(me))
         except OSError:
             pass
 
     def own_state():
         try:
-            with open(os.path.join(TICKETS, me["id"] + ".json")) as f:
+            with open(ticket_path(me)) as f:
                 return json.load(f).get("state")
         except (OSError, ValueError):
             return None
@@ -273,7 +278,8 @@ def cmd_run(a):
                 pass
         cleanup()
         if gone:
-            say("뒤 커밋의 검사가 이 검사를 거뒀다(그 커밋이 이 커밋을 품는다)" if gone == 76 else "이 줄을 실행 중에 뺐다(herdr-queue drop --running, 실패 아님)")
+            say("뒤 커밋의 검사가 이 검사를 거뒀다(그 커밋이 이 커밋을 품는다)" if gone == SUPERSEDED
+                else "이 줄을 실행 중에 뺐다(herdr-queue drop --running, 실패 아님)")
         sys.exit(gone or 128 + signum)
 
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -282,7 +288,7 @@ def cmd_run(a):
     with Mutex():
         flag = urgent_flag(project, a.role)
         if os.path.exists(flag):
-            me["prio"] = 0
+            me["prio"] = PRIO_URGENT
             os.remove(flag)
         write(me)
         if a.supersede and a.sha:
@@ -320,7 +326,7 @@ def cmd_run(a):
                     write(me)
                     break
             ahead = ", ".join(f"{who(t)} 실행 {ago(t['started'])}" for t in running)
-            note = f"{pos + 1}번째로 기다린다" + (" (급함)" if me["prio"] == 0 else "") + (f" · 앞: {ahead}" if ahead else "")
+            note = f"{pos + 1}번째로 기다린다" + (" (급함)" if me["prio"] == PRIO_URGENT else "") + (f" · 앞: {ahead}" if ahead else "")
             state = (pos, me["prio"], [t["id"] for t in running])  # 경과 시간은 뺀다(넣으면 볼 때마다 달라져 매번 찍는다)
             if state != last_note or time.time() - last_said >= NOTICE_EVERY:
                 say(f"{note} · 대기 {ago(entered)}")
@@ -429,12 +435,12 @@ def cmd_mark(a, prio):
             t["prio"] = prio
             write(t)
         flag = urgent_flag(project, a.role)
-        if prio == 0 and not hit:
+        if prio == PRIO_URGENT and not hit:
             open(flag, "w").close()
-        if prio != 0 and os.path.exists(flag):
+        if prio != PRIO_URGENT and os.path.exists(flag):
             os.remove(flag)
     target = f"{project}/{a.role}"
-    if prio == 0:
+    if prio == PRIO_URGENT:
         print(f"급함: {target} 대기 중인 검사 {len(hit)}건을 맨 앞으로 옮겼다" if hit
               else f"급함: {target}의 다음 검사 한 번을 맨 앞에 세운다(지금 대기 중인 검사 없음)")
     else:
@@ -488,7 +494,7 @@ def cmd_list():
         print("대기열이 비었다")
     rows = [["순번", "상태", "프로젝트/역할", "SHA", "급함", "경과"]]
     rows += [["-", "실행", who(t), t["sha"][:12], "", ago(t["started"])] for t in running]
-    rows += [[str(i + 1), "대기", who(t), t["sha"][:12], "급함" if t["prio"] == 0 else "", ago(t["created"])]
+    rows += [[str(i + 1), "대기", who(t), t["sha"][:12], "급함" if t["prio"] == PRIO_URGENT else "", ago(t["created"])]
              for i, t in enumerate(waiting)]
     if len(rows) > 1:
         widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
@@ -534,7 +540,7 @@ def main():
     if a.cmd == "drop":
         cmd_drop(a)
     elif a.cmd in ("urgent", "normal"):
-        cmd_mark(a, 0 if a.cmd == "urgent" else 5)
+        cmd_mark(a, PRIO_URGENT if a.cmd == "urgent" else PRIO_NORMAL)
     elif a.cmd == "cancel":
         cmd_cancel(a)
     elif a.cmd == "ahead":
