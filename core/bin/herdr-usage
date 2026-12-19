@@ -16,6 +16,7 @@
 """
 import argparse
 import bisect
+import collections
 import datetime as dt
 import glob
 import json
@@ -77,9 +78,16 @@ def jsonl(path):
         return
 
 
+def with_subagents(path):
+    return [path] + sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl")))
+
+
+def since_note(since):
+    return f" ({since.isoformat(timespec='minutes')} 이후)" if since else ""
+
+
 def claude_records(path, seen):
-    files = [path] + sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl")))
-    for f in files:
+    for f in with_subagents(path):
         for d in jsonl(f):
             msg = d.get("message") if d.get("type") == "assistant" else None
             usage = msg.get("usage") if isinstance(msg, dict) else None
@@ -171,7 +179,7 @@ def text_of(content):
 
 def claude_errors(path):
     """오류로 표시된 도구 결과마다 (시각, 도구 이름, 본문)을 낸다. 서브에이전트 기록도 읽는다."""
-    for f in [path] + sorted(glob.glob(os.path.join(path[:-len(".jsonl")], "subagents", "*.jsonl"))):
+    for f in with_subagents(path):
         names = {}
         for d in jsonl(f):
             content = (d.get("message") or {}).get("content") if isinstance(d.get("message"), dict) else None
@@ -212,8 +220,7 @@ def errors_report(by_sid, codex_home, since, min_sessions, tsv):
         for k, g in rows:
             print(f"{len(g['sessions'])}\t{g['errors']}\t{','.join(sorted(g['roles']))}\t{k}")
         return
-    print(f"세션 {min_sessions}개 이상에서 되풀이된 도구 오류: {len(rows)}가지"
-          + (f" ({since.isoformat(timespec='minutes')} 이후)" if since else ""))
+    print(f"세션 {min_sessions}개 이상에서 되풀이된 도구 오류: {len(rows)}가지" + since_note(since))
     for k, g in rows:
         print(f"  세션 {len(g['sessions'])}개 · {g['errors']}번 · {','.join(sorted(g['roles']))}\n    {k}")
     if skipped["codex"] or skipped["missing"]:
@@ -223,6 +230,7 @@ def errors_report(by_sid, codex_home, since, min_sessions, tsv):
 
 
 AUDIT_KINDS = (("edit", "범위 밖 편집(코드·문서)"), ("check", "검사·테스트·빌드 실행"), ("git", "병합·이력 변경"))
+Event = collections.namedtuple("Event", "ts sid kind what")
 
 
 def load_role_rules():
@@ -302,20 +310,19 @@ def audit_report(by_sid, codex_home, since, role, tsv):
             found = rules.classify_edit(tool, ti, cwd)
             if not found and tool in ("Bash", "shell") and isinstance(ti.get("command"), str):
                 found = rules.classify_command(ti["command"], cwd)
-            for kind, what in found[:1]:
-                events.append((ts, sid, kind, what))
+            if found:
+                events.append(Event(ts, sid, *found[0]))
     if tsv:
         print("time\tsession\tkind\tdetail")
-        for ts, sid, kind, what in sorted(events, key=lambda e: e[0] or dt.datetime.min.replace(tzinfo=dt.timezone.utc)):
-            print(f"{ts.isoformat(timespec='seconds') if ts else ''}\t{sid}\t{kind}\t{what}")
+        for e in sorted(events, key=lambda e: e.ts or dt.datetime.min.replace(tzinfo=dt.timezone.utc)):
+            print(f"{e.ts.isoformat(timespec='seconds') if e.ts else ''}\t{e.sid}\t{e.kind}\t{e.what}")
         return
-    print(f"{role} 역할 경계 측정: 세션 {len(sessions)}개 · 도구 호출 {calls}번"
-          + (f" ({since.isoformat(timespec='minutes')} 이후)" if since else ""))
+    print(f"{role} 역할 경계 측정: 세션 {len(sessions)}개 · 도구 호출 {calls}번" + since_note(since))
     for kind, label in AUDIT_KINDS:
-        hit = [e for e in events if e[2] == kind]
-        print(f"  {label}: {len(hit)}번 · 세션 {len({e[1] for e in hit})}개")
-        for ts, sid, _, what in hit[-3:]:
-            print(f"    {ts.strftime('%m-%d %H:%M') if ts else '?'} {sid[:8]} {what[:120]}")
+        hit = [e for e in events if e.kind == kind]
+        print(f"  {label}: {len(hit)}번 · 세션 {len({e.sid for e in hit})}개")
+        for e in hit[-3:]:
+            print(f"    {e.ts.strftime('%m-%d %H:%M') if e.ts else '?'} {e.sid[:8]} {e.what[:120]}")
     print(f"  (참고) 코드 파일 직접 읽기: {sum(reads.values())}번 · 세션 {len(reads)}개 — 막지 않는다. 판단에 코드 확인이 필요하면 검색 서브에이전트를 쓴다")
     if events:
         print("위반은 role-guard hook이 막는다(HERDR_ROLE_GUARD=0이면 끔). hook 설치 전 기록이면 설치 뒤 기간(--since)으로 다시 잰다.")
@@ -331,6 +338,10 @@ def load_prices(path):
         except (KeyError, ValueError):
             continue
     return prices
+
+
+def new_group():
+    return {"responses": 0, "cost": 0.0, "priced": True, **dict.fromkeys(FIELDS, 0)}
 
 
 def price_for(model, prices):
@@ -409,7 +420,7 @@ def main():
                 "task": marks[i][1] if i < len(marks) else NO_REPORT,
                 "day": ts.astimezone().strftime("%Y-%m-%d"), "session": sid,
             }
-            g = groups.setdefault(tuple(values[k] for k in by), {"responses": 0, "cost": 0.0, "priced": True, **dict.fromkeys(FIELDS, 0)})
+            g = groups.setdefault(tuple(values[k] for k in by), new_group())
             g["responses"] += 1
             for k in FIELDS:
                 g[k] += usage[k]
@@ -438,9 +449,9 @@ def main():
           + (f" · 기록 없음 {len(missing)}개: {', '.join(missing)}" if missing else ""))
     if since:
         print(f"기간: {since.isoformat(timespec='minutes')} 이후")
-    head = [k for k in by] + ["응답", "입력", "캐시 쓰기", "캐시 읽기", "출력", "합계", "비용(USD)"]
+    head = by + ["응답", "입력", "캐시 쓰기", "캐시 읽기", "출력", "합계", "비용(USD)"]
     table = []
-    sums = {"responses": 0, "cost": 0.0, "priced": True, **dict.fromkeys(FIELDS, 0)}
+    sums = new_group()
     for key, g in rows:
         for k in list(FIELDS) + ["responses", "cost"]:
             sums[k] += g[k]
