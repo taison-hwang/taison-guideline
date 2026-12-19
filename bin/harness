@@ -487,7 +487,7 @@ def sync_managed():
     say("동기화: 스킬 %d개, 실행기, hook, AGENTS.md 표시 블록" % len(MANAGED_SKILLS))
 
 
-# --- merge_note: 셸 판의 jq 합치기와 같은 결과(오류 조건 포함)를 낸다
+# --- hook 설정 합치기: 셸 판의 jq 합치기와 같은 결과(오류 조건 포함)를 낸다
 
 
 def merge_hooks(doc, src):
@@ -525,7 +525,7 @@ def merge_hooks(doc, src):
     return doc
 
 
-def merge_note(src, target):
+def merge_hook_config(src, target):
     """대상이 이미 있으면 하네스 hook 가운데 대상에 없는 것만 덧붙인다"""
     if not os.path.exists(target):
         mkdirs(os.path.dirname(target))
@@ -553,6 +553,11 @@ def merge_note(src, target):
         return
     write_over(target, "".join(jq_dump(d) + "\n" for d in merged).encode("utf-8", "surrogateescape"))
     say("합침: %s에 빠진 하네스 hook을 덧붙였다" % rel(target))
+
+
+def merge_hook_configs():
+    merge_hook_config(HARNESS + "/core/config/claude-settings.json", TARGET + "/.claude/settings.json")
+    merge_hook_config(HARNESS + "/core/config/codex-hooks.json", TARGET + "/.codex/hooks.json")
 
 
 # --- init
@@ -644,8 +649,7 @@ def init():
     for f in ("service-plan/index.md", "design/index.md", "status/index.md", "status/work-plan.md", "status/status-board.md",
               "status/decisions.tsv", "progress/.gitkeep"):
         copy_if_absent(HARNESS + "/templates/docs/" + f, TARGET + "/docs/" + f)
-    merge_note(HARNESS + "/core/config/claude-settings.json", TARGET + "/.claude/settings.json")
-    merge_note(HARNESS + "/core/config/codex-hooks.json", TARGET + "/.codex/hooks.json")
+    merge_hook_configs()
 
     ignore = TARGET + "/.gitignore"
     with open(ignore, "ab"):
@@ -708,8 +712,7 @@ def main(argv):
             say("하네스가 설치된 프로젝트가 아니다: %s (먼저 init)" % TARGET, err=True)
             raise Stop(1)
         sync_managed()
-        merge_note(HARNESS + "/core/config/claude-settings.json", TARGET + "/.claude/settings.json")
-        merge_note(HARNESS + "/core/config/codex-hooks.json", TARGET + "/.codex/hooks.json")
+        merge_hook_configs()
         if adopt:
             args = ["propose", TARGET, HARNESS] if adopt == "adopt" else ["apply", TARGET]
             h.flush()
