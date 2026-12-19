@@ -6,6 +6,7 @@
   여럿이 같은 버려진 잠금을 보고 차례로 걷으면 앞 프로세스가 걷고 새로 쥔 잠금을 뒤 프로세스가 치워 둘이 함께 쥔다.
 - hook 입력: 셸 판이 jq -r 로 읽어 $()로 받은 값과 같게 푼다
 """
+import atexit
 import io
 import json
 import locale
@@ -470,7 +471,6 @@ def broken_pipe():
         return
     _pipe_broken = True
     if os.getpid() == _MAIN_PID:
-        import atexit
         atexit._run_exitfuncs()
     _die_by(signal.SIGPIPE)
     os._exit(141)
@@ -625,7 +625,6 @@ class Children:
                 if sig == signal.SIGINT:
                     return
             cls.die(sig)
-        import atexit
         atexit.register(again)
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, on_signal)
@@ -1181,8 +1180,6 @@ class ExitTrap:
 
     @classmethod
     def install(cls):
-        import atexit
-
         def run():
             f, cls.func = cls.func, None
             if f:
