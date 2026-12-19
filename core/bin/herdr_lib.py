@@ -799,9 +799,6 @@ class Num:
     def __repr__(self):
         return self.text
 
-    def out(self):
-        return self.text
-
     @staticmethod
     def _canonical(sign, whole, frac, exp):
         digits = (whole + frac).lstrip("0") or "0"
@@ -968,7 +965,7 @@ def jq_dump(v, ind="", sort=False):
     if v is False:
         return "false"
     if isinstance(v, Num):
-        return v.out()
+        return v.text
     if isinstance(v, str):
         return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
     inner = ind + "  "
