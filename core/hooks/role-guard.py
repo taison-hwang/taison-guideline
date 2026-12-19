@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "bin"))
 # verify-agent.py와 herdr-usage가 이 파일을 모듈로 읽어 여기서 보이는 이름(쪼개기 함수와 상수 포함)을 쓴다
-from herdr_shell import EDIT_TOOLS, REDIRECTS, SEPARATORS, WRAPPERS, segments, strip_heredocs, tokens_of  # noqa: E402,F401
+from herdr_shell import EDIT_TOOLS, REDIRECTS, SEPARATORS, WRAPPERS, report_broken, segments, strip_heredocs, tokens_of  # noqa: E402,F401
 
 CODE_EXT = re.compile(r"\.(go|ts|tsx|js|jsx|mjs|cjs|py|rs|java|kt|kts|swift|dart|rb|php|c|cc|cpp|h|hpp|cs|sql|css|scss|vue|svelte)$")
 
@@ -339,17 +339,6 @@ def merge_rule(cmd):
     if mode == "approve" and unreadable:
         return "병합 방식이 approve라 hc send의 메시지를 변수·명령 치환 없이 글로 적는다([병합]에 승인 줄이 있는지 봐야 한다)."
     return None
-
-
-def report_broken(source, exc, raw):
-    """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
-    import traceback
-    tool = os.path.join(HERE, "..", "bin", "herdr-harness-report")
-    detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
-    try:
-        subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
-    except Exception:
-        pass
 
 
 def main():

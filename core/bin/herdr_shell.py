@@ -3,8 +3,10 @@
 herdr_lib를 가져오지 않는다. hook은 도구 호출마다 뜨므로 가져오는 값이 작아야 하고, herdr_lib는 UTF-8이 아닌 로캘에서
 가져올 때 프로세스를 다시 띄워 hook이 표준 입력을 읽은 뒤에는 가져올 수 없다. 이 모듈은 언제 가져와도 된다.
 """
+import os
 import re
 import shlex
+import subprocess
 
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", "{", "}", "!"}
 REDIRECTS = {">", ">>", "&>", ">|", "&>>", ">&"}
@@ -51,3 +53,15 @@ def segments(tokens):
             seg.append(t)
     if seg:
         yield seg
+
+
+def report_broken(source, exc, raw):
+    """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다.
+    고장을 잡은 except 안에서 부른다(오류 추적을 함께 남긴다)."""
+    import traceback
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "herdr-harness-report")
+    detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
+    try:
+        subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
+    except Exception:
+        pass
