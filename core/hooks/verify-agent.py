@@ -623,29 +623,34 @@ def check(record, result, task, patch):
 def pending(folder, role, task, patch, spec="", model="", effort=""):
     """표 S-E·S-F·S-M: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치·같은 [배정] 원문(spec 해시)이면 OPEN <ID>,
     다른 패치나 바뀐 원문의 요청이 실행 중이면 BUSY <ID>. Agent 호출이 오류로 끝난 실행 중 요청은 닫고 둘 다 내지 않는다."""
-    out = ""
+    open_id = busy_id = None
     with locked(folder):
         for p in sorted(glob.glob(os.path.join(folder, "*.json")), key=os.path.getmtime):
             r = load(p)
             if not r or r.get("role") != role or r.get("task") != task or r.get("status") not in OPEN:
                 continue
-            err = call_error(r) if r.get("status") == "running" and alive(r) else ""
+            running = r.get("status") == "running"
+            same = r.get("patch") == patch and (not spec or r.get("spec_sha256") == spec)
+            err = call_error(r) if running and alive(r) else ""
             if not alive(r):
                 close(p, r, "검증 요청 수명(실행·대기 상한)이 지났다")
             elif err:  # 표 S-M
                 close_failed(p, r, f"주 세션 기록에 남은 Agent 호출 결과가 오류다(실패 이벤트는 오지 않았다): {err}")
                 print(f"앞 검증 요청 {r['id']}은 Agent 호출이 오류로 끝나 ERROR로 닫았다(기록 {r['record']}).", file=sys.stderr)
-            elif r.get("patch") == patch and (not spec or r.get("spec_sha256") == spec) and not out.startswith("OPEN"):
-                if model and r.get("status") == "pending" and (r.get("model"), r.get("effort")) != (model, effort):
+            elif same and open_id is None:
+                if model and not running and (r.get("model"), r.get("effort")) != (model, effort):
                     r.update(model=model, effort=effort)
                     save(p, r)
-                out = f"OPEN {r['id']}"
-            elif r.get("status") == "running":  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)
-                out = out if out.startswith("OPEN") else f"BUSY {r['id']}"
+                open_id = r["id"]
+            elif running:  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)
+                if open_id is None:
+                    busy_id = r["id"]
             else:
                 settle(p, r, status="superseded", finished=time.time())
-    if out:
-        print(out)
+    if open_id is not None:
+        print(f"OPEN {open_id}")
+    elif busy_id is not None:
+        print(f"BUSY {busy_id}")
 
 
 def reclaim(path, dry=""):
