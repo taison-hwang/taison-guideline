@@ -323,8 +323,21 @@ def link_skills():
         say("확인 필요: .claude/skills의 %s는 프로젝트 것이라 하네스 스킬로 바꾸지 않았다. Claude Code가 하네스 스킬 대신 그것을 쓴다" % " ".join(kept))
 
 
+def was_harness_version(rel, path):
+    """path의 내용이 하네스 원본 파일 rel의 옛 판과 같은가. 원본의 git 이력을 읽지 못하면 아니라고 본다(사용자 수정으로 다룬다)"""
+    def git(*args):
+        try:
+            p = subprocess.run(["git", "-C", HARNESS] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
+        except OSError:
+            return ""
+        return p.stdout if p.returncode == 0 else ""
+    blob = git("hash-object", "--no-filters", path).strip()
+    return bool(blob) and blob in git("log", "--format=", "--raw", "--no-abbrev", "--", rel).split()
+
+
 def place_agents():
-    """Claude Code 서브에이전트 정의(내장 Agent 독립 검증). 없으면 놓고, 같으면 두고, 사용자가 고쳤으면 덮어쓰지 않고 알린다"""
+    """Claude Code 서브에이전트 정의(내장 Agent 독립 검증). 없으면 놓고, 같으면 두고, 옛 하네스 판 그대로면 새 판으로 바꾸고,
+    사용자가 고쳤으면 덮어쓰지 않고 알린다"""
     mkdirs(TARGET + "/.claude/agents")
     src_dir = HARNESS + "/core/agents"
     for name in sorted(x for x in os.listdir(src_dir) if x.endswith(".md") and not x.startswith(".")):
@@ -332,7 +345,12 @@ def place_agents():
         if not os.path.exists(t):
             cp(f, t)
             say("생성: .claude/agents/%s" % name)
-        elif read_bytes(f) != read_bytes(t):
+        elif read_bytes(f) == read_bytes(t):
+            continue
+        elif was_harness_version("core/agents/" + name, t):
+            cp(f, t)
+            say("갱신: .claude/agents/%s (옛 하네스 판이라 새 판으로 바꿨다)" % name)
+        else:
             say("유지: .claude/agents/%s (내용이 하네스 판과 다르다. 하네스 판: %s)" % (name, f))
 
 

@@ -164,6 +164,12 @@ check "hook 합침: 다시 sync해도 그대로" "cmp -s '$WORK/settings.before'
 check "hook 합침: 이미 있는 설정에도 내장 Agent 검증 hook을 덧붙이고 에이전트 정의를 놓음" "cmds '$R/.claude/settings.json' | grep -q 'verify-agent.py pre' && cmds '$R/.claude/settings.json' | grep -q 'verify-agent.py stop' && [ -f '$R/.claude/agents/herdr-verifier.md' ]"
 printf 'mine\n' >"$R/.claude/agents/herdr-verifier.md"; out2="$("$ROOT/bin/harness" sync "$R")"
 check "sync는 사용자가 고친 에이전트 정의를 덮어쓰지 않고 알림" "grep -qx mine '$R/.claude/agents/herdr-verifier.md' && printf '%s' \"\$out2\" | grep -q 'herdr-verifier.md'"
+# 하네스 원본의 이력이 없는 사본(얕은 복제, 내보낸 폴더)에서는 옛 판을 꺼낼 수 없어 건너뛴다
+old_agent="$(git -C "$ROOT" log --format=%H -- core/agents/herdr-verifier.md 2>/dev/null | sed -n 2p)"
+if [ -n "$old_agent" ]; then
+  git -C "$ROOT" show "${old_agent}:core/agents/herdr-verifier.md" >"$R/.claude/agents/herdr-verifier.md"; out2="$("$ROOT/bin/harness" sync "$R")"
+  check "sync는 옛 하네스 판 그대로인 에이전트 정의를 새 판으로 바꿈" "cmp -s '$R/.claude/agents/herdr-verifier.md' '$ROOT/core/agents/herdr-verifier.md' && printf '%s' \"\$out2\" | grep -q '갱신: .claude/agents/herdr-verifier.md'"
+fi
 check "hook 합침: JSON이 아니면 건드리지 않고 알림" "grep -qx '{bad' '$R/.codex/hooks.json' && printf '%s' \"\$out\" | grep -q 'codex/hooks.json를 JSON으로 읽지 못해'"
 
 echo "== 잠금(flock 없이 mkdir)"
