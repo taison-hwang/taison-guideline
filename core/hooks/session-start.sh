@@ -56,12 +56,9 @@ def log_session(dirp, role, source, data):
         tool = os.environ.get("HERDR_TOOL", "")
         if not tool:
             tool = "codex" if "/.codex/" in transcript else ("claude" if transcript else "")
-        row = "\t".join([str(int(time.time())), time.strftime("%Y-%m-%dT%H:%M:%S%z"), role, tool, model, sid, source,
-                         transcript, os.environ.get("HC_TERMINAL_ID", "")]).replace("\r", "") + "\n"
-        with open(os.path.join(dirp, "sessions.tsv"), "a", encoding="utf-8") as f:
-            if f.tell() == 0:
-                f.write("epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n")
-            f.write(row)
+        row = [str(int(time.time())), time.strftime("%Y-%m-%dT%H:%M:%S%z"), role, tool, model, sid, source,
+               transcript, os.environ.get("HC_TERMINAL_ID", "")]
+        h.ledger_append(dirp, "sessions", [cell.replace("\r", "") for cell in row])
         with open(os.path.join(dirp, ".%s.session" % role), "w") as f:
             f.write(sid + "\n")
     except OSError:

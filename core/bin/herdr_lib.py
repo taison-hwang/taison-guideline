@@ -1259,6 +1259,28 @@ def awk_v(s):
     return "".join(out)
 
 
+def col(fields, i):
+    """awk의 $i: 없는 칸은 빈 값"""
+    return fields[i - 1] if len(fields) >= i else ""
+
+
+LEDGERS = {  # handoff 폴더의 장부(<이름>.tsv)와 그 머리 줄. 읽는 쪽이 칸 순서로 읽으므로 새 칸은 끝에 더한다
+    "sessions": ("epoch", "time", "role", "tool", "model", "session_id", "source", "transcript", "terminal"),
+    "received": ("epoch", "time", "role", "session_id", "tag", "task", "grade", "verify"),
+    "reports": ("epoch", "time", "role", "session_id", "tag", "task", "sha", "result", "message"),
+    "checks": ("epoch", "time", "role", "session_id", "sha", "result", "seconds", "queue_s"),
+    "verdicts": ("epoch", "time", "role", "task", "base", "sha", "patch", "result", "record", "tool", "model", "effort", "seconds"),
+}
+
+
+def ledger_append(folder, name, cells):
+    """장부에 한 줄을 더한다. 빈 장부면 머리 줄을 먼저 쓴다"""
+    with open(os.path.join(folder, name + ".tsv"), "a", encoding="utf-8", errors="surrogateescape") as f:
+        if f.tell() == 0:
+            f.write("\t".join(LEDGERS[name]) + "\n")
+        f.write("\t".join(cells) + "\n")
+
+
 def awk_rows(path):
     """awk가 읽는 줄(레코드)들. 열지 못하면 None(awk는 오류로 끝나 END도 돌지 않는다)"""
     try:

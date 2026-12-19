@@ -1,5 +1,6 @@
 """herdr_lib의 셸·jq 흉내 함수가 흉내 내는 도구(tail, [[ ]], jq)와 같은 값을 내는지, 그리고 함께 쓰는 도구의 계약."""
 
+import importlib.machinery
 import os
 import signal
 import subprocess
@@ -135,6 +136,27 @@ class FileToolsTest(unittest.TestCase):
         h.write(empty, "")
         h.write(full, "x")
         self.assertEqual([h.nonempty(p) for p in (empty, full, os.path.join(self.dir, "none"))], [False, True, False])
+
+
+class LedgerTest(unittest.TestCase):
+    def test_first_row_of_an_empty_ledger_comes_after_the_head_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "received.tsv"), "w").close()
+            for folder, name in ((d, "received"), (d, "received"), (d, "sessions")):
+                h.ledger_append(folder, name, ["1", "t", "worker-1\udcff"])
+            with open(os.path.join(d, "received.tsv"), "rb") as f:
+                self.assertEqual(f.read(), b"epoch\ttime\trole\tsession_id\ttag\ttask\tgrade\tverify\n" + b"1\tt\tworker-1\xff\n" * 2)
+            with open(os.path.join(d, "sessions.tsv"), "rb") as f:
+                self.assertEqual(f.read(), b"epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n1\tt\tworker-1\xff\n")
+
+    def test_herdr_flow_reads_the_columns_the_ledgers_are_written_with(self):
+        # herdr-flow는 herdr_lib를 가져오지 않아 칸 이름을 따로 갖는다
+        flow = importlib.machinery.SourceFileLoader("herdr_flow", str(Path(h.__file__).with_name("herdr-flow"))).load_module()
+        for name, columns in flow.SCHEMAS.items():
+            self.assertEqual(columns, h.LEDGERS[name][:len(columns)], name)
+
+    def test_col_is_awks_field(self):
+        self.assertEqual([h.col(["a", "b"], i) for i in (1, 2, 3)], ["a", "b", ""])
 
 
 class EnvFileZeroTest(unittest.TestCase):

@@ -448,10 +448,6 @@ def tsv_rows(path):
     return [x.split("\t") for x in h.awk_rows(path) or []]
 
 
-def col(row, i):
-    return row[i - 1] if len(row) >= i else ""
-
-
 def check_clear():
     req = DIR + "/.orchestrator.clear-request"
     if not os.path.isfile(req):
@@ -466,7 +462,7 @@ def check_clear():
     # 요청 뒤에 Orchestrator가 /clear(또는 새로 시작)된 기록이 있으면 이미 처리된 요청이다. Commander가 herdr-clear 대신
     # 직접 /clear를 쳤으면 표시가 남는다. /clear는 터미널을 새로 만들지 않아 아래 "더 나중에 뜬" 판단으로는 걸러지지 않는다
     for r in tsv_rows(DIR + "/sessions.tsv"):
-        if col(r, 3) == "orchestrator" and col(r, 7) in ("clear", "startup") and h.awk_num(col(r, 1)) >= since:
+        if h.col(r, 3) == "orchestrator" and h.col(r, 7) in ("clear", "startup") and h.awk_num(h.col(r, 1)) >= since:
             h.rm(req)
             log("[CLEAR 요청]은 요청 뒤 Orchestrator가 이미 정리돼 지움")
             return
@@ -560,7 +556,7 @@ def poll_changes(old, new):
     n0, n1 = reports(olines), reports(nlines)
     if n1 > n0:
         rows = [r for r in tsv_rows(DIR + "/reports.tsv") if not r[0].startswith("epoch")][n0:]
-        line = ", ".join("%s [%s] %s" % (col(r, 3), col(r, 5), col(r, 6)) for r in rows) + (" 외" if len(rows) > 4 else "")
+        line = ", ".join("%s [%s] %s" % (h.col(r, 3), h.col(r, 5), h.col(r, 6)) for r in rows) + (" 외" if len(rows) > 4 else "")
         out.append("보고 %d건(%s)" % (n1 - n0, line[:300]))
 
     def sessions(ls):
@@ -607,8 +603,8 @@ def transcript_input():
     """Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다"""
     f = ""
     for r in tsv_rows(DIR + "/sessions.tsv"):
-        if col(r, 3) == "commander" and col(r, 8) != "":
-            f = col(r, 8)
+        if h.col(r, 3) == "commander" and h.col(r, 8) != "":
+            f = h.col(r, 8)
     if not os.path.isfile(f):
         return 0
     with open(f, "rb") as fh:
