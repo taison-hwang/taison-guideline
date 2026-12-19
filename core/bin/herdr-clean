@@ -13,7 +13,6 @@
 import glob
 import os
 import shutil
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -74,17 +73,15 @@ def kept_by(req, dry):
 
 
 def reclaim(wt, rel, hand, root, dry):
-    """잠금을 쥔 채 부른다. 지웠으면(dry면 지울 것이면) 그 크기(KB), 두었으면 None"""
-    req = agent_request(wt, hand)
+    """잠금을 쥔 채 부른다. (두는 이유, 크기 KB)를 낸다. 둘 이유가 없으면(None) 지운다(dry면 지울 것만 알린다)"""
     kb = size_kb(wt)  # 크기는 먼저 잰다(수명이 지난 요청이면 hook이 닫으며 지운다)
+    req = agent_request(wt, hand)
     why = kept_by(req, dry) if req else None
-    if why:
-        print("%s: %s" % (why, rel))
-        return None
-    print("지움: %s (%dMB)" % (rel, kb // 1024))
-    if not dry and h.run(["git", "-C", root, "worktree", "remove", "--force", wt], stdout=None)[0] != 0:
-        shutil.rmtree(wt, ignore_errors=True)
-    return kb
+    if not why:
+        print("지움: %s (%dMB)" % (rel, kb // 1024))
+        if not dry and h.run(["git", "-C", root, "worktree", "remove", "--force", wt], stdout=None)[0] != 0:
+            shutil.rmtree(wt, ignore_errors=True)
+    return why, kb
 
 
 def clean_worktrees(cache, project, hand, root, dry):
@@ -95,9 +92,11 @@ def clean_worktrees(cache, project, hand, root, dry):
         if not h.lock(wt, try_=True):
             print("쓰는 중이라 둔다: " + rel)
             continue
-        kb = reclaim(wt, rel, hand, root, dry)
+        why, kb = reclaim(wt, rel, hand, root, dry)
         h.unlock(wt)
-        if kb is not None:
+        if why:
+            print("%s: %s" % (why, rel))  # 푼 뒤에 알린다. 닫힌 파이프에 쓰다 죽어도 쓰는 중인 폴더에 잠금이 남지 않는다
+        else:
             sizes.append(kb)
     if not dry:
         h.run(["git", "-C", root, "worktree", "prune"], stdout=None)

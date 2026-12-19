@@ -110,6 +110,16 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(self.locks(), [])
         self.assertEqual(self.hook_log.read_text(), "reclaim %s\n" % (self.handoff / "agent-verify/req1.json"))
 
+    def test_lock_is_released_before_the_kept_line_is_written(self):
+        self.agent_worktree("verify/demo/worker-1-A", "req1")
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            subprocess.run([self.clean], env=dict(self.env, STUB_VERDICT="KEEP\n"), stdout=write_end, stderr=subprocess.DEVNULL)
+        finally:
+            os.close(write_end)
+        self.assertEqual(self.locks(), [])
+
     def test_closed_agent_request_frees_its_worktree(self):
         wt = self.agent_worktree("verify/demo/worker-1-A", "req1")
         done = self.run_clean(STUB_VERDICT="FREE\n")
