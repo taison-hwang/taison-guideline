@@ -3403,9 +3403,14 @@ check "측정: 다른 역할도 잴 수 있음" "aud --audit worker-1 --tsv | gr
 check "Orchestrator는 완료 선언 때 역할 경계를 잰다" "grep -q 'herdr-usage --audit --since' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md'"
 rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
 
-check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 '$ROOT/tests/test_verify_agent_lifecycle.py'"
-check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "python3 '$ROOT/tests/test_end_report.py' >/dev/null 2>&1"
-check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
+check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 -B '$ROOT/tests/test_verify_agent_lifecycle.py'"
+check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "python3 -B '$ROOT/tests/test_end_report.py' >/dev/null 2>&1"
+check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
+# 위에서 이름을 붙여 부른 셋과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
+for t in "$ROOT"/tests/test_*.py; do
+  case "${t##*/}" in test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
+done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
 check "설치된 docs 색인" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$P/docs' >/dev/null"
 
