@@ -9,6 +9,7 @@
 import io
 import json
 import locale
+import operator
 import os
 import re
 import shutil
@@ -92,7 +93,7 @@ def write(path, text):
 
 
 def safe(s):
-    """tr -c 'A-Za-z0-9._-' '_'. 아직 셸인 명령이 같은 이름의 파일을 찾으므로 tr을 그대로 부른다:
+    """tr -c 'A-Za-z0-9._-' '_'. 셸 판이 이 이름으로 남긴 파일(배정 원문, 검증 폴더·잠금)을 다시 찾아야 하므로 tr을 그대로 부른다:
     macOS tr은 UTF-8 로캘에서 글자마다, GNU tr은 바이트마다 바꾼다"""
     if not s:
         return s
@@ -538,11 +539,8 @@ def tail_bytes(data, n):
     """tail -n n: 마지막 n줄(끝 줄바꿈이 없으면 그 조각도 한 줄)"""
     if not data:
         return b""
-    lines = data.split(b"\n")
-    if data.endswith(b"\n"):
-        lines = [x + b"\n" for x in lines[:-1]]
-    else:
-        lines = [x + b"\n" for x in lines[:-1]] + [lines[-1]]
+    *whole, rest = data.split(b"\n")
+    lines = [x + b"\n" for x in whole] + ([rest] if rest else [])
     return b"".join(lines[-n:]) if n > 0 else b""
 
 
@@ -1230,12 +1228,13 @@ def jq_raw(v):
     return "null" if v is None else "true" if v is True else "false" if v is False else jq_dump(v)
 
 
+_CMP = {"lt": operator.lt, "le": operator.le, "gt": operator.gt, "ge": operator.ge, "eq": operator.eq, "ne": operator.ne}
+_DECIMAL = re.compile(r"[ \t\n]*[-+]?(0|[1-9][0-9]{0,17})[ \t\n]*")
+
+
 def bash_cmp(a, op, b):
     """[[ a -op b ]] (op: lt le gt ge eq ne). 10진 정수가 아니면 bash가 판단한다(틀린 식은 bash 문구를 내고 거짓)"""
-    ops = {"lt": lambda x, y: x < y, "le": lambda x, y: x <= y, "gt": lambda x, y: x > y, "ge": lambda x, y: x >= y,
-           "eq": lambda x, y: x == y, "ne": lambda x, y: x != y}
-    dec = re.compile(r"[ \t\n]*[-+]?(0|[1-9][0-9]{0,17})[ \t\n]*")
-    if dec.fullmatch(str(a)) and dec.fullmatch(str(b)):
-        return ops[op](int(a), int(b))
+    if _DECIMAL.fullmatch(str(a)) and _DECIMAL.fullmatch(str(b)):
+        return _CMP[op](int(a), int(b))
     flush()
     return subprocess.run(["bash", "-c", '[[ "$1" -%s "$2" ]]' % op, sys.argv[0], str(a), str(b)]).returncode == 0
