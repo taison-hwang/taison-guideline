@@ -59,7 +59,8 @@ class UsageTest(unittest.TestCase):
 
 
 class VerdictLedgerTest(unittest.TestCase):
-    """verify-agent.py는 herdr_lib를 가져오지 않으므로(UTF-8이 아닌 로캘에서 표준 입력을 읽은 뒤 다시 뜨게 된다) 장부 모양을 따로 갖는다"""
+    """verify-agent.py는 herdr_lib를 가져오지 않으므로(UTF-8이 아닌 로캘에서 표준 입력을 읽은 뒤 다시 뜨게 된다) 장부 모양을 따로 갖는다.
+    바뀌면 이 시험이 어긋남을 잡는다"""
 
     def setUp(self):
         spec = importlib.util.spec_from_file_location("verify_agent_gate", ROOT / "core/hooks/verify-agent.py")
@@ -75,6 +76,11 @@ class VerdictLedgerTest(unittest.TestCase):
                 head, row = f.read().split("\n")[:2]
         self.assertEqual(head.split("\t"), list(h.LEDGERS["verdicts"]))
         self.assertEqual(row.split("\t")[2:], ["worker-1", "T-1", "b", "s", "p", "PASS", d + "/verify/T-1-abc-1.md", "claude-agent", "m", "e", "3"])
+
+    def test_hook_guards_the_same_edit_tools_as_herdr_shell(self):
+        # herdr_shell을 가져오면 도구 호출마다 그 소스를 다시 컴파일한다(.agents/bin에 바이트코드를 두지 않음). 목록만 맞춘다
+        import herdr_shell
+        self.assertEqual(self.agent.EDIT_TOOLS, herdr_shell.EDIT_TOOLS)
 
     def test_hook_looks_for_requests_in_the_libs_handoff_folder(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HERDR_PROJECT": "demo", "HOME": home}):
