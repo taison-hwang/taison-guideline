@@ -182,16 +182,24 @@ except OSError as e:
 check = BIN + "/herdr-check"
 ENV = h.load_env({"HERDR_LIGHT_MAX_LINES": "150", "HERDR_LIGHT_DENY_PATHS": "", "HERDR_NOTIFY_TAGS": "승인요청 차단 완료",
                   "HERDR_VERIFY_CODE": "1"}, flags="-uo pipefail")
-sent_to = ""
 
 
 def tag_of(m):
     return m[1:].split("]", 1)[0] if m.startswith("[") and "]" in m[1:] else ""
 
 
-def send(message):
-    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못했거나 셸 판처럼 마지막 "보냄:" 줄을 쓰지 못하면(echo의 끝 코드) 거짓"""
-    global sent_to
+def task_of(m):
+    t = m.split("] ", 1)[1] if "] " in m else m
+    return t.split(" ", 1)[0]
+
+
+def trunc_div(a, b):
+    """bash $((a / b)): 0 쪽으로 버린다"""
+    return abs(a) // b * (1 if a >= 0 else -1)
+
+
+def report_target(message):
+    """보고 대상의 터미널과 보낼 글. 대상 역할이 없으면 이 터미널의 부모에게, 워커는 그것도 없으면 Commander에게 [차단]으로 보낸다"""
     target = find_role(want)
     if not target:
         o = piped(["hc", "get", HC], quiet_err=True)
@@ -202,10 +210,11 @@ def send(message):
         target = find_role("commander")
         if target:
             message = "[차단] Orchestrator 없음. 원래 보고: " + message
-    if not target and want != "commander":
-        err("보고 대상(%s)을 찾지 못했다." % want)
-        return False
+    return target, message
 
+
+def session_meta():
+    """보고 끝에 붙이는 이 세션의 역할·터미널·맥락 크기·compact 횟수·시각"""
     tokens = h.cat("%s/.%s.ctx" % (dir_, ROLE))
     try:
         with open("%s/.%s.compacts" % (dir_, ROLE), "rb") as f:
@@ -214,30 +223,24 @@ def send(message):
         compacts = "0"
     meta = "%s %s" % (ROLE, HC)
     if tokens:
-        t = h.bash_int(tokens)
-        meta += " · ctx %dk" % (abs(t) // 1000 * (1 if t >= 0 else -1))
-    meta += " · compact %s · %s" % (compacts, time.strftime("%m-%d %H:%M"))
+        meta += " · ctx %dk" % trunc_div(h.bash_int(tokens), 1000)
+    return meta + " · compact %s · %s" % (compacts, time.strftime("%m-%d %H:%M"))
 
-    tag = tag_of(message)
-    if target and hc_send(target, "%s (%s)" % (message, meta)):
-        sent_to = "%s(%s)" % (want, target)
-        if want == "commander" and tag and (tag in ("승인요청", "병합대기") or " %s " % tag in " %s " % ENV["HERDR_NOTIFY_TAGS"]):
-            call([BIN + "/herdr-notify", "[%s]" % tag, message[:300]], quiet_err=True, quiet_out=True)
-    elif want == "commander":
-        # Commander가 없다. 결정 요청이 화면 안에서 사라지지 않게 파일에 남기고 사용자에게 알린다(ohmystock 2026-11-11, 27시간 정지)
-        try:
-            append_text(dir_ + "/pending-decisions.md", "- %s %s (%s)\n" % (time.strftime("%Y-%m-%d %H:%M"), message.replace("\n", " "), meta))
-        except OSError as e:
-            err("%s: %s" % (dir_ + "/pending-decisions.md", e.strerror))
-        call([BIN + "/herdr-notify", "Commander 없음: [%s]" % (tag or "보고"),
-              message[:300] + " — herdr 패널에서 .agents/bin/herdr-session --here commander 로 Commander를 띄우면 전달된다"],
-             quiet_err=True, quiet_out=True)
-        call([BIN + "/herdr-watch", "--ensure"], quiet_err=True, quiet_out=True)
-        sent_to = "pending-decisions.md(Commander 없음, 사용자에게 알림)"
-        err("Commander가 없어 %s/pending-decisions.md에 남기고 사용자에게 알렸다. 답을 기다리는 동안 그 결정과 무관한 일을 계속한다." % dir_)
-    else:
-        err("%s 에 보내지 못했다." % target)
-        return False
+
+def leave_for_commander(message, meta, tag):
+    # Commander가 없다. 결정 요청이 화면 안에서 사라지지 않게 파일에 남기고 사용자에게 알린다(ohmystock 2026-11-11, 27시간 정지)
+    try:
+        append_text(dir_ + "/pending-decisions.md", "- %s %s (%s)\n" % (time.strftime("%Y-%m-%d %H:%M"), message.replace("\n", " "), meta))
+    except OSError as e:
+        err("%s: %s" % (dir_ + "/pending-decisions.md", e.strerror))
+    call([BIN + "/herdr-notify", "Commander 없음: [%s]" % (tag or "보고"),
+          message[:300] + " — herdr 패널에서 .agents/bin/herdr-session --here commander 로 Commander를 띄우면 전달된다"],
+         quiet_err=True, quiet_out=True)
+    call([BIN + "/herdr-watch", "--ensure"], quiet_err=True, quiet_out=True)
+    err("Commander가 없어 %s/pending-decisions.md에 남기고 사용자에게 알렸다. 답을 기다리는 동안 그 결정과 무관한 일을 계속한다." % dir_)
+
+
+def mark_reported(tag):
     try:
         if ROLE == "orchestrator" and tag == "CLEAR 요청":
             write_text(dir_ + "/.orchestrator.clear-request", epoch() + "\n")
@@ -246,10 +249,12 @@ def send(message):
             write_text("%s/.%s.reported" % (dir_, ROLE), epoch() + "\n")
     except OSError as e:
         err(str(e.strerror))
-    # 사용량 집계(herdr-usage)가 사용량을 작업에 붙이도록 보낸 보고의 경계를 남긴다. 실패해도 보고는 이미 갔다.
+
+
+def log_report(message, tag):
+    """사용량 집계(herdr-usage)가 사용량을 작업에 붙이도록 보낸 보고의 경계를 남긴다. 실패해도 보고는 이미 갔다"""
     try:
-        task = message.split("] ", 1)[1] if "] " in message else message
-        task = task.split(" ", 1)[0]
+        task = task_of(message)
         if not (message.startswith("[") and "] " in message[1:]):
             tag, task = "", ""
         tag, task = tag.replace("\t", " "), task.replace("\t", " ").split("\n", 1)[0]
@@ -271,12 +276,28 @@ def send(message):
                                     summary[:300], ""]) + "\n")
     except OSError:
         pass
+
+
+def send(message):
+    """보고 대상에게 보내고 보고 기록을 남긴다. 보내지 못했거나 셸 판처럼 마지막 "보냄:" 줄을 쓰지 못하면(echo의 끝 코드) 거짓"""
+    target, message = report_target(message)
+    if not target and want != "commander":
+        err("보고 대상(%s)을 찾지 못했다." % want)
+        return False
+    meta, tag = session_meta(), tag_of(message)
+    if target and hc_send(target, "%s (%s)" % (message, meta)):
+        sent_to = "%s(%s)" % (want, target)
+        if want == "commander" and tag and (tag in ("승인요청", "병합대기") or " %s " % tag in " %s " % ENV["HERDR_NOTIFY_TAGS"]):
+            call([BIN + "/herdr-notify", "[%s]" % tag, message[:300]], quiet_err=True, quiet_out=True)
+    elif want == "commander":
+        leave_for_commander(message, meta, tag)
+        sent_to = "pending-decisions.md(Commander 없음, 사용자에게 알림)"
+    else:
+        err("%s 에 보내지 못했다." % target)
+        return False
+    mark_reported(tag)
+    log_report(message, tag)
     return say("보냄: %s" % sent_to)
-
-
-def task_of(m):
-    t = m.split("] ", 1)[1] if "] " in m else m
-    return t.split(" ", 1)[0]
 
 
 def state_label(s):
@@ -538,9 +559,7 @@ def running_note(m, task, sha):
     elif vpid:
         vst = " · 독립 검증 끝(%s)" % first_fields(verify_status(sha, task))
         vst += ", 검사 기다림" if st == "검사 끝나지 않음" else ", 결과를 보내는 중"
-    d = now - h.bash_int(started)
-    mins = abs(d) // 60 * (1 if d >= 0 else -1)
-    state = "%s 시작, %d분째 · %s%s" % (hhmm(started), mins, st, vst)
+    state = "%s 시작, %d분째 · %s%s" % (hhmm(started), trunc_div(now - h.bash_int(started), 60), st, vst)
     say("같은 보고(%s %s)가 이미 뒤에서 돌고 있어 새로 띄우지 않았다: %s. 결과는 앞 실행이 한 번 보낸다." % (task, sha[:12], state))
     return send("[진행] %s 커밋 %s 같은 보고가 이미 뒤에서 돌고 있어 새로 띄우지 않았다(%s). 결과는 앞 실행이 한 번 보낸다" % (task, sha[:12], state))
 
