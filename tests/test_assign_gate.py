@@ -154,17 +154,25 @@ class AssignGateTest(GateCase):
         self.assertBlocks("[배정] B-2 시작한다")
         self.wait_for(lambda: self.calls("clear"))
 
-    def test_unrelated_assignment_bundled_with_another_order_is_returned_whole(self):
-        self.assertPasses("[배정] A-1 시작한다")
-        self.finish("A-1")
-        for i, text in enumerate(('<hc from="t1">[배정] B-2 한다</hc>\n<hc from="t1">[병합] A-1 판정 SHA abc</hc>',
-                                  '<hc from="t1">[병합] A-1 판정 SHA abc</hc>\n<hc from="t1">[배정] B-2 한다</hc>')):
-            with self.subTest(text=text):
-                self.assertBlocks(text)
-                note = self.wait_for(lambda: self.sent()[i:])[0]
-                self.assertIn("[반려] worker-1 B-2", note)
-                self.assertIn("[병합] A-1", note)
+    def test_messages_bundled_with_an_unrelated_assignment_are_sent_again(self):
+        for i, other in enumerate(("[병합] A-1 판정 SHA abc", "[판정] A-1 ISSUES 기록 x.md")):
+            for j, order in enumerate(((other, "[배정] B-2 한다"), ("[배정] B-2 한다", other))):
+                with self.subTest(order=order):
+                    self.assertPasses("[배정] A-1 시작한다", session="s%d%d" % (i, j))
+                    self.assertBlocks("\n".join('<hc from="t1">%s</hc>' % m for m in order), session="s%d%d" % (i, j))
+                    n = 2 * i + j
+                    self.assertEqual(self.wait_for(lambda: self.sent("t2")[n:]), [other])
+                    self.assertIn("[반려] worker-1 B-2", self.wait_for(lambda: self.sent()[n:])[0])
         self.assertEqual(self.calls("clear"), [])
+
+    def test_line_of_the_body_that_looks_like_an_order_is_not_an_order(self):
+        self.assertPasses("[배정] A-1 시작한다")
+        self.assertPasses("[배정] A-1 보완한다\n[배정] C-3 은 다른 워커가 한다")
+        self.finish("A-1")
+        time.sleep(1.1)
+        self.finish("A-1")
+        self.assertBlocks("[배정] B-2 한다\n[병합] 지시는 판정 뒤에 온다")
+        self.wait_for(lambda: self.calls("clear"))
 
     def test_message_glued_to_the_blocked_text_is_cut_off_and_sent_again(self):
         self.assertPasses("[배정] A-1 시작한다")
@@ -177,9 +185,10 @@ class AssignGateTest(GateCase):
         self.assertEqual(len(self.sent()), 1)
         self.assertIn("[반려] worker-1 B-2", self.sent()[0])
 
-    def test_clear_typed_after_the_blocked_text_is_not_sent_as_a_message(self):
+    def test_clear_or_a_copy_after_the_blocked_text_is_not_sent_as_a_message(self):
         self.assertPasses("[배정] A-1 시작한다")
         self.assertBlocks("[배정] B-2 한다", HERDR_REQUEUE_SETTLE="1")
+        self.assertBlocks("[배정] B-2 한다[배정] B-2 한다", HERDR_REQUEUE_SETTLE="1")
         self.assertBlocks("[배정] B-2 한다/clear", HERDR_REQUEUE_SETTLE="1")
         self.wait_for(self.sent)
         time.sleep(0.3)

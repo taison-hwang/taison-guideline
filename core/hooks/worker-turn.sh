@@ -29,6 +29,7 @@ ORDER = re.compile(r"(?:^|\n|>)\s*\[(배정|병합)\]")
 ASSIGN = re.compile(ORDER.pattern + r"\s+(\S+)")
 CONTINUES = re.compile(r"이어서\s*:\s*(\S+)")
 WRAPPED = re.compile(r"\s*<hc\b[^>]*>((?:(?!<hc\b).)*)</hc>\s*\Z", re.S)
+MESSAGE_BREAK = re.compile(r"(?<=</hc>)\s*(?=<hc\b)")
 PASTED = re.compile(r"\n*</?pasted_content\b[^>]*>\n?")  # Claude Code가 긴 붙여넣기를 감싼다. id는 낼 때마다 바뀐다
 BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin")
 
@@ -70,10 +71,11 @@ def late_notice(full, prompt, role, hd):
         return False
 
 
-def orders_in(prompt):
-    """[(말머리, 작업 ID)]. 쉬는 사이 쌓인 메시지는 한 입력으로 묶여 온다"""
-    found = [(m.group(1), TASK_END.split(m.group(2))[0]) for m in ASSIGN.finditer(prompt)]
-    return [(tag, task) for tag, task in found if task]
+def order_of(message):
+    """(말머리, 작업 ID). 지시가 아니면 None. 앞 2000바이트에서 찾는다"""
+    m = ASSIGN.search(h.cut_bytes(message, 2000))
+    task = TASK_END.split(m.group(2))[0] if m else ""
+    return (m.group(1), task) if task else None
 
 
 def session_tasks(hd, role, sid):
@@ -115,26 +117,30 @@ def unwrap(text):
     return wrapped.group(1) if wrapped else text
 
 
+def unrelated(message, earlier):
+    order = order_of(message)
+    return (bool(order) and order[0] == "배정" and order[1] not in earlier
+            and not any(TASK_END.split(x)[0] in earlier for x in CONTINUES.findall(message)))
+
+
 def assign_gate(full, role, hd, sid):
     """무관한 [배정]을 하던 작업의 맥락 위에서 시작하지 않게 막는다(사용자 결정 2026-12-20). 막으면 이유, 아니면 None.
     관련이 있는지는 보내는 쪽만 안다: `이어서: <이 세션이 받은 작업 ID>` 줄이 있어야 이어 받고, 없으면 무관한 것으로 본다"""
-    orders = orders_in(full)
-    if not orders or not sid:
-        return None
-    earlier = session_tasks(hd, role, sid)
-    task = next((t for tag, t in orders if tag == "배정" and t not in earlier), None)
-    if not earlier or not task or any(TASK_END.split(x)[0] in earlier for x in CONTINUES.findall(full)):
+    earlier = session_tasks(hd, role, sid) if sid else {}
+    messages = MESSAGE_BREAK.split(full)  # 쉬는 사이 쌓인 메시지는 한 입력으로 묶여 온다
+    at = next((i for i, message in enumerate(messages) if unrelated(message, earlier)), None)
+    if not earlier or at is None:
         return None
     if h.source_env(os.path.join(BIN, "..", "harness.env"), {"HERDR_ASSIGN_GATE": "1"}, quiet=True)["HERDR_ASSIGN_GATE"] == "0":
         return None
-    args = ["--turn", str(h.mtime_ns(turn_files(hd, role)[0])), "--", task, unwrap(full)]
-    still_open = [t for t, at in earlier.items() if not finished(hd, role, t, at)]
-    bundled = [o for o in orders if o != ("배정", task)]
+    args = ["--turn", str(h.mtime_ns(turn_files(hd, role)[0])), "--", order_of(messages[at])[1], unwrap(messages.pop(at))]
+    still_open = [t for t, when in earlier.items() if not finished(hd, role, t, when)]
     why = []
     if still_open:
         why.append("이 세션이 받은 %s의 [병합완료]·[병합대기]가 없어 정리하지 않았다" % ", ".join(still_open))
-    if bundled:
-        why.append("한 입력으로 함께 온 %s도 시작하지 않았으니 따로 다시 보낸다" % ", ".join("[%s] %s" % o for o in bundled))
+    if messages:
+        why.append("한 입력으로 함께 온 다른 메시지를 이 세션에 먼저 다시 넣었다")
+        hand_over(full, hd, role, "--resend=" + unwrap("\n".join(messages)))
     if why:
         args = ["--reject", ". ".join(why)] + args
     hand_over(full, hd, role, *args)
@@ -143,10 +149,10 @@ def assign_gate(full, role, hd, sid):
 
 
 def record_order(full, prompt, role, hd):
-    orders = orders_in(prompt)
-    if not orders:
+    order = order_of(prompt)
+    if not order:
         return
-    tag, task = orders[0]
+    tag, task = order
     grade = "경량" if re.search(r"등급:\s*경량", prompt) else "일반"
     verify = ""
     if tag == "배정" and re.search(r"독립\s*검증\s*:", full):
@@ -176,9 +182,10 @@ def start(full, role, hd, sid):
     # 뒤쪽 독립 검증 항목이 잘려 검증이 그 항목을 놓친다(ohmystock AU-14, 22161바이트)
     prompt = h.cut_bytes(full, 2000)
     text = PASTED.sub("", full).strip()
-    late = typed_after(text, h.read(h.blocked_input(hd, role)))
+    left = h.read(h.blocked_input(hd, role))
+    late = typed_after(text, left)
     if late:
-        if late != "/clear":
+        if late != "/clear" and unwrap(late) not in left:  # 남은 글의 사본은 그 글의 뒷일이 이미 돈다
             hand_over(text, hd, role, "--resend=" + unwrap(late))
         block("앞서 막은 배정이 입력창에 남아 있는 사이에 온 메시지라 떼어 다시 넣는다")
         return
