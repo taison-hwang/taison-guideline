@@ -90,6 +90,40 @@ def git(*args, cwd=None):
     return out(["git"] + list(args), cwd=cwd)
 
 
+def capture(args, quiet_err=False, **kw):
+    """$(명령): (끝 코드, 끝 줄바꿈을 뗀 표준 출력). run과 달리 명령의 stderr를 가리지 않고(quiet_err면 2>/dev/null),
+    실행하지 못하면 셸처럼 "<명령>: <이유>"를 알리고 127. 이 프로세스가 버퍼에 둔 글을 먼저 낸다"""
+    flush()
+    kw.setdefault("stdout", subprocess.PIPE)
+    try:
+        p = subprocess.run(args, stderr=subprocess.DEVNULL if quiet_err else None, **kw)
+    except OSError as e:
+        if not quiet_err:
+            say("%s: %s" % (args[0], e.strerror), err=True)
+        return 127, ""
+    o = p.stdout.decode("utf-8", "surrogateescape") if p.stdout is not None else ""
+    return rc_of(p.returncode), chomp(o)
+
+
+def call(args, quiet_err=False, quiet_out=False, **kw):
+    """명령을 앞에서 돌린 끝 코드. 출력은 그대로(quiet_out면 >/dev/null, quiet_err면 2>/dev/null). 실행하지 못하면 capture와 같다"""
+    flush()
+    kw.setdefault("stdout", subprocess.DEVNULL if quiet_out else None)
+    try:
+        p = subprocess.run(args, stderr=subprocess.DEVNULL if quiet_err else None, **kw)
+    except OSError as e:
+        if not quiet_err:
+            say("%s: %s" % (args[0], e.strerror), err=True)
+        return 127
+    return rc_of(p.returncode)
+
+
+def capture_git(*args, quiet_err=False):
+    """$(git …) || …: 실패하면 None. git과 달리 git의 오류를 가리지 않는다(quiet_err면 가린다)"""
+    rc, o = capture(["git"] + list(args), quiet_err=quiet_err)
+    return o if rc == 0 else None
+
+
 def main_root(where=BIN):
     """where가 든 저장소의 메인 체크아웃(worktree에서 불러도 같다). git 저장소가 아니면 None"""
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=where)
@@ -658,13 +692,6 @@ def show_usage(text, code=2, errexit=False):
     with external() as sed:
         sys.stderr.write(text)
     sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
-
-
-def usage(path, first, last, code=2, errexit=False):
-    """show_usage에 파일 머리 주석의 first~last 줄을 넘긴다. 줄 번호에 기대므로 새로 쓰지 않는다(herdr-check·herdr-verify가 쓴다)"""
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().split("\n")[first - 1:last]
-    show_usage("".join(re.sub(r"^# *", "", x) + "\n" for x in lines), code, errexit)
 
 
 def say(msg, err=False):
