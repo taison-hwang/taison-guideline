@@ -153,21 +153,16 @@ HC = os.environ.get("HC_TERMINAL_ID", "")
 raw = h.jq_raw
 
 
-def jq_r_lines(text, fn):
-    """$(… | jq -r '<식>'): 값마다 식을 돌린 출력 줄. jq의 오류 문구는 stderr로 간다"""
-    return h.jq_lines(text, fn)
-
-
 def find_role(role):
     """같은 역할이 둘 이상이면(교체 중) 가장 최근에 띄운 세션"""
     text = piped(["hc", "ls", "--json", "--label", "project=" + PROJECT, "--label", "role=" + role])
-    every = "\n".join(jq_r_lines(text, lambda v: (raw(h.jq_index(t, "address")) for t in h.jq_iter(h.jq_index(v, "terminals")))))
+    every = "\n".join(h.jq_lines(text, lambda v: (raw(h.jq_index(t, "address")) for t in h.jq_iter(h.jq_index(v, "terminals")))))
     if sum(1 for x in every.split("\n") if x) <= 1:
         return every
     best, bestms = "", -1
     for t in every.split():
         o = piped(["hc", "get", t, "--json"], quiet_err=True)
-        ms = "\n".join(jq_r_lines(o, lambda v: [raw(h.jq_alt(h.jq_index(v, "created_ms"), h.Num("0")))])) or "0"
+        ms = "\n".join(h.jq_lines(o, lambda v: [raw(h.jq_alt(h.jq_index(v, "created_ms"), h.Num("0")))])) or "0"
         if h.bash_cmp(ms, "gt", bestms):
             best, bestms = t, ms
     return best
@@ -200,7 +195,7 @@ def send(message):
     target = find_role(want)
     if not target:
         o = piped(["hc", "get", HC], quiet_err=True)
-        parent = "\n".join(jq_r_lines(o, lambda v: [] if h.jq_alt(h.jq_index(v, "parent")) is None else [raw(h.jq_index(v, "parent"))]))
+        parent = "\n".join(h.jq_lines(o, lambda v: [] if h.jq_alt(h.jq_index(v, "parent")) is None else [raw(h.jq_index(v, "parent"))]))
         if parent:
             target = parent
     if not target and want == "orchestrator":
@@ -299,19 +294,19 @@ def after_merge(sha):
          quiet_out=True, env=dict(os.environ, HERDR_BG_AFTER_MERGE="1"))
 
 
-def received_last(task, col):
-    """이 역할이 받은 그 작업의 마지막 [배정]의 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
+def col(f, i):
+    return f[i - 1] if len(f) >= i else ""
+
+
+def received_last(task, n):
+    """이 역할이 받은 그 작업의 마지막 [배정]의 n번째 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
     v = ""
     r_, t = h.awk_v(ROLE), h.awk_v(task)
     for r in h.awk_rows(dir_ + "/received.tsv") or []:
         f = r.split("\t")
-        if h.awk_eq(col_of(f, 3), r_) and col_of(f, 5) == "배정" and h.awk_eq(col_of(f, 6), t):
-            v = col_of(f, col)
+        if h.awk_eq(col(f, 3), r_) and col(f, 5) == "배정" and h.awk_eq(col(f, 6), t):
+            v = col(f, n)
     return v
-
-
-def col_of(f, i):
-    return f[i - 1] if len(f) >= i else ""
 
 
 def verify_of(task):
@@ -413,7 +408,7 @@ def code_verify(task, base):
     return not (grade_of(task) == "경량" and not light_over(base))
 
 
-def predict_from(path, keep, value, unit):
+def predict_from(path, keep, value):
     rows = h.awk_rows(path)
     if rows is None:
         return None
@@ -424,13 +419,9 @@ def predict_from(path, keep, value, unit):
     return max(0.0, max(win)), len(win)
 
 
-def col(f, i):
-    return f[i - 1] if len(f) >= i else ""
-
-
 def predict():
     """지난 실제 검사(PASS) 시간으로 예상을 만든다"""
-    p = predict_from(dir_ + "/checks.tsv", lambda f: col(f, 6) == "PASS" and h.awk_num(col(f, 7)) > 0, lambda f: h.awk_num(col(f, 7)), 0)
+    p = predict_from(dir_ + "/checks.tsv", lambda f: col(f, 6) == "PASS" and h.awk_num(col(f, 7)) > 0, lambda f: h.awk_num(col(f, 7)))
     if p is None:
         return "미상(지난 검사 기록 없음)"
     return "최대 %dm(지난 PASS %d회 중)" % (int((p[0] + 59) / 60), p[1])
@@ -439,7 +430,7 @@ def predict():
 def predict_verify():
     """지난 독립 검증 판정(ERROR 빼고) 시간으로 예상을 만든다. 검사 예상과 섞지 않는다(검사는 몇십 초, 검증은 몇 분~몇십 분)"""
     p = predict_from(dir_ + "/verdicts.tsv", lambda f: col(f, 8) != "ERROR" and re.fullmatch(r"[0-9]+", col(f, 13)),
-                     lambda f: h.awk_num(col(f, 13)), 0)
+                     lambda f: h.awk_num(col(f, 13)))
     if p is None:
         return "미상(지난 판정 기록 없음)"
     return "최대 %dm(지난 판정 %d회 중)" % (max(int((p[0] + 59) / 60), 1), p[1])
@@ -545,7 +536,7 @@ def running_note(m, task, sha):
     elif not vpid and "독립" in h.cat(m + "/what"):
         vst = " · 독립 검증 시작 전"
     elif vpid:
-        vst = " · 독립 검증 끝(%s)" % first_fields(run([BIN + "/herdr-verify", "--status", "--sha", sha, task], quiet_err=True)[1])
+        vst = " · 독립 검증 끝(%s)" % first_fields(verify_status(sha, task))
         vst += ", 검사 기다림" if st == "검사 끝나지 않음" else ", 결과를 보내는 중"
     d = now - h.bash_int(started)
     mins = abs(d) // 60 * (1 if d >= 0 else -1)
@@ -829,7 +820,7 @@ def bg_run():
                 send("[진행] %s 커밋 %s 독립 검증 실패(판정 없음), 작성 세션이 확인 중" % (task, short))
                 sys.exit(0)
         if message.startswith("[완료]"):
-            s = h.awk_num(h.cat(mark + "/started") if os.path.isfile(mark + "/started") else "0")
+            s = h.awk_num(h.cat(mark + "/started"))
             t = h.awk_v(task)
             for r in h.awk_rows(dir_ + "/reports.tsv") or []:
                 f = r.split("\t")
