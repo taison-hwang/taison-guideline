@@ -15,8 +15,17 @@ import herdr_lib as h  # noqa: E402
 
 h.shell_stdio()
 
+TODO = {
+    "commander": "사용자에게 보고할 내용을 마무리하고 컨텍스트 정리를 사용자에게 요청한다.",
+    "orchestrator": ("처리 중인 보고까지 마치고, 상태판과 세션 장부를 고친 뒤 herdr-report \"[CLEAR 요청] <이유>\"를 보낸다. "
+                     "정리를 기다리는 동안에도 이미 계획한 같은 묶음의 배정과 [병합] 지시는 계속한다. 새 묶음의 계획만 정리 뒤로 미룬다. "
+                     "Commander가 없거나 처리하지 않으면 감시자가 쉴 때 대신 정리한다."),
+}
+WORKER_TODO = ("지금 작업은 수용 기준까지 계속한다. 맥락이 차면 자동 compact가 처리하므로 이 신호 때문에 서두르거나 "
+               "미완성 작업을 [완료]로 보고하지 않는다. 신호만으로 /clear를 요청하지 않는다.")
 
-def tokens_of(transcript):
+
+def context_tokens(transcript):
     for size in (1048576, 8388608):
         try:
             with open(transcript, "rb") as f:
@@ -41,6 +50,25 @@ def tokens_of(transcript):
     return None
 
 
+def due(state, tokens, threshold, step):
+    """이번에 알릴 차례인가. 알린 크기를 state에 남겨 그보다 step만큼 더 찼을 때 다시 알린다"""
+    if tokens < threshold:
+        try:
+            os.remove(state)  # compact·clear로 내려가면 다음에 다시 알린다
+        except OSError:
+            pass
+        return False
+    try:
+        last = open(state).read().strip()
+    except OSError:
+        last = ""
+    if re.fullmatch(r"[0-9]+", last) and tokens < int(last) + step:
+        return False
+    with open(state, "w") as f:
+        f.write("%d\n" % tokens)
+    return True
+
+
 def main():
     role = os.environ.get("HERDR_ROLE", "")
     if not role:
@@ -56,7 +84,7 @@ def main():
         return
     if not re.fullmatch(r"[A-Za-z0-9_-]+", sid) or not os.path.isfile(transcript):
         return
-    tokens = tokens_of(transcript)
+    tokens = context_tokens(transcript)
     if tokens is None:
         return
 
@@ -69,33 +97,10 @@ def main():
             f.write("%d\n" % tokens)
 
     state_dir = os.path.join(h.HOME, ".claude", "herdr", "ctx-signal")
-    state = os.path.join(state_dir, sid)
     os.makedirs(state_dir, exist_ok=True)
-    if tokens < int(threshold):
-        try:
-            os.remove(state)  # compact·clear로 내려가면 다음에 다시 알린다
-        except OSError:
-            pass
+    if not due(os.path.join(state_dir, sid), tokens, int(threshold), int(step)):
         return
-    try:
-        last = open(state).read().strip()
-    except OSError:
-        last = ""
-    if re.fullmatch(r"[0-9]+", last) and tokens < int(last) + int(step):
-        return
-    with open(state, "w") as f:
-        f.write("%d\n" % tokens)
-
-    if role == "commander":
-        todo = "사용자에게 보고할 내용을 마무리하고 컨텍스트 정리를 사용자에게 요청한다."
-    elif role == "orchestrator":
-        todo = ("처리 중인 보고까지 마치고, 상태판과 세션 장부를 고친 뒤 herdr-report \"[CLEAR 요청] <이유>\"를 보낸다. "
-                "정리를 기다리는 동안에도 이미 계획한 같은 묶음의 배정과 [병합] 지시는 계속한다. 새 묶음의 계획만 정리 뒤로 미룬다. "
-                "Commander가 없거나 처리하지 않으면 감시자가 쉴 때 대신 정리한다.")
-    else:
-        todo = ("지금 작업은 수용 기준까지 계속한다. 맥락이 차면 자동 compact가 처리하므로 이 신호 때문에 서두르거나 "
-                "미완성 작업을 [완료]로 보고하지 않는다. 신호만으로 /clear를 요청하지 않는다.")
-    message = "[컨텍스트 소프트 신호 %dk] %s 규칙: managing-session-context 스킬." % (tokens // 1000, todo)
+    message = "[컨텍스트 소프트 신호 %dk] %s 규칙: managing-session-context 스킬." % (tokens // 1000, TODO.get(role, WORKER_TODO))
     with h.external():
         print(h.jq_json({"hookSpecificOutput": {"hookEventName": event, "additionalContext": message}}, compact=True))
 
