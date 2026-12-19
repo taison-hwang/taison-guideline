@@ -70,7 +70,8 @@ class SessionCase(unittest.TestCase):
         return f.read_text(encoding="utf-8").splitlines() if f.exists() else []
 
     def run_session(self, *args, env=None, cwd=None):
-        base = {"PATH": self.path, "HOME": str(self.home), "TZ": "UTC", "HC_DIR": str(self.hc_dir), "LANG": "C.UTF-8"}
+        base = {"PATH": self.path, "HOME": str(self.home), "TZ": "UTC", "HC_DIR": str(self.hc_dir), "LANG": "C.UTF-8",
+                "TERM": "xterm-256color", "COLORTERM": "truecolor"}
         base.update(env or {})
         return subprocess.run([self.session, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=base,
                               cwd=cwd or str(self.root))
@@ -80,18 +81,18 @@ class SessionCase(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         return p
 
-    def scoped(self, role, tool, envs=(), agent=(), requested=("", "")):
+    def scoped(self, role, tool, envs=(), agent=(), requested=("", ""), unsets=UNSETS, color=()):
         words = [str(self.bin / "herdr-scope"), "demo-" + role, "30%", "--", "env"]
-        for v in UNSETS:
+        for v in unsets:
             words += ["-u", v]
-        words += ["HERDR_ROLE=" + role, "HERDR_TOOL=" + tool, "HERDR_PROJECT=demo", "HERDR_HOME=%s" % self.root,
+        words += [*color, "HERDR_ROLE=" + role, "HERDR_TOOL=" + tool, "HERDR_PROJECT=demo", "HERDR_HOME=%s" % self.root,
                   "HERDR_REQUESTED_MODEL=" + requested[0], "HERDR_REQUESTED_EFFORT=" + requested[1],
                   "PATH=%s/.agents/bin:%s" % (self.root, self.path), "HERDR_SOFT_SIGNAL_TOKENS=300000", "HERDR_CTX_GUARD_OFF=1"]
         return " ".join(words + list(envs) + list(agent))
 
     def bg(self, role, kind, tool, **kw):
         return ("hc run --bg --json --outlive-parent --label role=%s --label project=demo --label kind=%s --cwd %s -- %s\n"
-                % (role, kind, self.root, self.scoped(role, tool, **kw)))
+                % (role, kind, self.root, self.scoped(role, tool, unsets=UNSETS + ["NO_COLOR"], **kw)))
 
     def codex(self, model, effort, *tail, perm=("--yolo", "--dangerously-bypass-hook-trust")):
         return ["codex", "--no-daemon", *perm, "-m", model, "-c", 'model_reasoning_effort="%s"' % effort,
@@ -128,6 +129,19 @@ class DryRunTest(SessionCase):
                                            agent=self.claude("sonnet", "high", "[배정] A-01", slim=False)))
         p = self.dry("--task", "t", "--model", "gpt-x", "worker-2", "codex", "low")
         self.assertEqual(p.stdout, self.bg("worker-2", "worker", "codex", requested=("gpt-x", "low"), agent=self.codex("gpt-x", "low", "t")))
+
+    def test_뒤에서_띄우는_세션은_색을_끈_호출자의_환경을_물려받지_않는다(self):
+        # Codex는 명령을 NO_COLOR=1, TERM=dumb, 빈 COLORTERM으로 실행한다. 그 안에서 띄운 워커의 화면에서 색이 빠졌다
+        worker = dict(envs=[self.COMPACT, self.SLIM], agent=self.claude("opus", "medium"))
+        for term in ("dumb", ""):
+            with self.subTest(term=term):
+                out = self.dry("worker-1", "claude", env={"NO_COLOR": "1", "TERM": term, "COLORTERM": ""}).stdout
+                self.assertEqual(out, self.bg("worker-1", "worker", "claude", color=["TERM=xterm-256color", "COLORTERM=truecolor"], **worker))
+
+    def test_사용자_터미널에서_그_자리에_여는_세션은_사용자의_색_설정을_따른다(self):
+        out = self.dry("--here", "commander", "claude", env={"NO_COLOR": "1", "TERM": "dumb", "COLORTERM": ""}).stdout
+        for word in ("NO_COLOR", "TERM="):
+            self.assertNotIn(word, out)
 
     def test_자율_모드를_끄면_권한_우회_없이_띄운다(self):
         self.set_env(HERDR_AUTONOMOUS=0)
