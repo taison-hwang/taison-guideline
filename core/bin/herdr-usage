@@ -144,6 +144,10 @@ def find_transcript(sess, codex_home):
     return None
 
 
+def is_codex(sess, path):
+    return sess.get("tool") == "codex" or "/.codex/" in path
+
+
 ERROR_HINT = re.compile(r"rror|FAIL|fatal|denied|not found|No such|cannot|refus|거부|실패|없|막")
 
 
@@ -188,7 +192,7 @@ def errors_report(by_sid, codex_home, since, min_sessions, tsv):
             skipped["missing"] += 1
             continue
         # shortcut: Codex 기록은 도구 결과 형식이 버전마다 달라 세지 않는다. Codex 워커가 늘면 rollout 읽기를 더한다.
-        if sess.get("tool") == "codex" or "/.codex/" in path:
+        if is_codex(sess, path):
             skipped["codex"] += 1
             continue
         if path in paths:
@@ -289,8 +293,7 @@ def audit_report(by_sid, codex_home, since, role, tsv):
             continue
         seen.add(path)
         sessions.add(sid)
-        codex = sess.get("tool") == "codex" or "/.codex/" in path
-        for ts, tool, ti, cwd in (codex_tool_calls(path) if codex else claude_tool_calls(path)):
+        for ts, tool, ti, cwd in (codex_tool_calls(path) if is_codex(sess, path) else claude_tool_calls(path)):
             if since and (ts is None or ts < since):
                 continue
             calls += 1
@@ -393,7 +396,7 @@ def main():
         if not path:
             missing.append(f"{sess.get('role', '?')}({sid[:8]})")
             continue
-        records = codex_records(path, seen) if sess.get("tool") == "codex" or "/.codex/" in path else claude_records(path, seen)
+        records = codex_records(path, seen) if is_codex(sess, path) else claude_records(path, seen)
         marks = reports.get(sid, [])
         epochs = [e for e, _ in marks]
         for ts, model, usage in records:
