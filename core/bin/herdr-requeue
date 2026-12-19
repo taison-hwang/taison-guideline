@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""막은 [배정]의 뒷일(worker-turn.sh start가 herdr-detach로 띄운다). 사람이 부르지 않는다.
+
+  herdr-requeue <작업 ID> <원문>                    이 세션을 정리(/clear)하고 원문을 다시 보낸 뒤 Orchestrator에 [정리]로 알린다
+  herdr-requeue --reject <이유> <작업 ID> <원문>    정리하지 않고 Orchestrator에 [반려]로 돌려준다
+
+정리는 세션이 지금 쉬고 있을 때만 한다. 기다렸다 정리하면 그사이 시작한 다른 작업의 맥락을 지울 수 있다. 정리하지 못하면 [반려]로 돌려준다.
+한 역할에 하나만 돈다: 둘이 겹치면 앞의 정리를 뒤의 것이 제 정리로 보고 같은 배정을 두 번 보낸다(2026-12-20 실제 세션에서 겪음).
+"""
+import os
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+import herdr_lib as h  # noqa: E402
+
+BIN = os.path.dirname(os.path.abspath(__file__))
+
+
+def empty_input(terminal):
+    """막힌 입력을 Claude Code는 입력창에 되돌려 놓는다. 그대로 두면 다음에 치는 /clear나 메시지가 그 글 뒤에 붙는다.
+    Codex는 되돌려 놓지 않고, 빈 입력창의 ctrl+c는 Codex를 끝낸다"""
+    status = (h.hc_json("get", terminal, "--json") or {}).get("status")
+    if isinstance(status, dict) and status.get("app") == "claude-code":
+        h.run(["hc", "keys", terminal, "ctrl+c"], stdout=subprocess.DEVNULL)
+        time.sleep(1)
+
+
+def tell(project, message):
+    """Orchestrator에, 없으면 Commander에 알린다. 둘 다 없으면 로그(표준 출력)에만 남는다"""
+    print(message)
+    for role in ("orchestrator", "commander"):
+        target = h.latest_role(project, role)
+        if target and h.hc_send(target, message):
+            return
+
+
+def clear_and_resend(role, text):
+    """정리하고 다시 보냈으면 None, 아니면 이유"""
+    done = subprocess.run([BIN + "/herdr-clear", "--if-idle", "--send", text, role], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    return None if done.returncode == 0 else "자동 정리를 하지 못했다: " + done.stdout.strip()[-300:]
+
+
+def main(argv):
+    args, why = argv[1:], None
+    if args[:1] == ["--reject"] and len(args) == 4:
+        why, args = args[1], args[2:]
+    if len(args) != 2:
+        sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+        return 2
+    task, text = args
+    role, project, terminal = (os.environ.get(k, "") for k in ("HERDR_ROLE", "HERDR_PROJECT", "HC_TERMINAL_ID"))
+    # hook이 끝나고 입력창에 글이 되돌아온 뒤라야 지울 수 있다(hook이 도는 중에 누른 ctrl+c는 듣지 않았다)
+    time.sleep(float(os.environ.get("HERDR_REQUEUE_SETTLE", "2")))
+    lock = os.path.join(h.handoff(project), ".%s.requeue" % role)
+    if not h.lock(lock, try_=True):
+        why = "앞서 막은 배정을 정리·재전달하는 중이다"
+    else:
+        try:
+            empty_input(terminal)
+            why = why or clear_and_resend(role, text)
+        finally:
+            h.unlock(lock)
+    if why:
+        tell(project, "[반려] %s %s: 배정을 시작하지 않았다. %s. 이 세션의 맥락이 필요한 작업이면 `이어서: <앞 작업 ID>` 줄을 넣어 다시 "
+                      "보내고, 무관한 작업이면 앞 작업이 끝난 뒤 herdr-clear --send \"[배정] …\" %s 로 보내거나 다른 세션에 배정한다."
+             % (role, task, why, role))
+        return 1
+    tell(project, "[정리] %s %s: 하던 작업과 무관한 배정이라 /clear 뒤에 같은 배정을 다시 넣었다. 세션 장부의 맥락 칸을 비운다. 답은 필요 없다."
+         % (role, task))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

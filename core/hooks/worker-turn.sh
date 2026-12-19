@@ -5,12 +5,14 @@
 #                          있으면 필요)을 received.tsv에 남긴다. [배정]은 원문도 assign/<역할>/<작업>.txt에 남긴다.
 #                          herdr-flow가 흐름을 재고, herdr-report가 등급·독립 검증으로 관문을 고르고,
 #                          herdr-verify가 원문을 검증 서브에이전트에 넘긴다(작성자의 설명 대신 Orchestrator가 쓴 기준)
+#                          이 세션이 하던 작업과 무관한 [배정]은 막고 herdr-requeue가 /clear 뒤에 다시 넣는다(assign_gate).
 #                          [병합완료]를 보낸 작업의 하네스 알림 턴은 보고한 턴으로 친다.
 #   worker-turn.sh stop    Stop: 이 턴에 herdr-report를 보내지 않았으면 한 번 막는다.
 #                          그래도 보내지 않으면 Orchestrator에 [미보고]를 직접 보내고 끝낸다.
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -25,6 +27,9 @@ NOTE = re.compile(r"(<hc[^>]*>)?\s*\[(판정|검사[^\]]*|검증 취소)\]\s+(\S
 # 지시는 메시지나 줄의 맨 앞(hc 꼬리표 바로 뒤 포함)에 온 말머리만이다. 본문에서 [병합]·[배정]을 언급한 글은 지시가 아니다
 ORDER = re.compile(r"(?:^|\n|>)\s*\[(배정|병합)\]")
 ASSIGN = re.compile(ORDER.pattern + r"\s+(\S+)")
+CONTINUES = re.compile(r"이어서\s*:\s*(\S+)")
+WRAPPED = re.compile(r"\s*<hc\b[^>]*>((?:(?!<hc\b).)*)</hc>\s*\Z", re.S)
+BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin")
 
 
 def turn_files(hd, role):
@@ -64,13 +69,60 @@ def late_notice(full, prompt, role, hd):
         return False
 
 
-def record_order(full, prompt, role, hd):
+def order_of(prompt):
+    """(말머리, 작업 ID). 지시가 아니면 None"""
     m = ASSIGN.search(prompt)
-    if not m:
+    task = TASK_END.split(m.group(2))[0] if m else ""
+    return (m.group(1), task) if task else None
+
+
+def session_tasks(hd, role, sid):
+    """이 세션(정리하면 ID가 바뀐다)이 [배정]받은 작업 ID → 마지막으로 받은 시각. 받은 순서대로"""
+    got = {}
+    try:
+        with open(os.path.join(hd, "received.tsv"), encoding="utf-8", errors="replace", newline="\n") as f:
+            for line in f:
+                c = line.rstrip("\n").split("\t")
+                if len(c) > 5 and c[2] == role and c[3] == sid and c[4] == "배정" and c[0].isdigit():
+                    got[c[5]] = int(c[0])
+    except OSError:
+        pass
+    return got
+
+
+def finished(hd, role, task, assigned):
+    """마지막 배정 뒤에 병합까지 보고했는가. [완료]는 병합과 ISSUES 수정이 남아 있을 수 있어 끝난 것으로 보지 않는다"""
+    rep = last_row(os.path.join(hd, "reports.tsv"), lambda c: len(c) > 5 and c[2] == role and c[5] == task)
+    return bool(rep) and rep[4] in ("병합완료", "병합대기") and rep[0].isdigit() and int(rep[0]) >= assigned
+
+
+def assign_gate(full, prompt, role, hd, sid):
+    """무관한 [배정]을 하던 작업의 맥락 위에서 시작하지 않게 막는다(사용자 결정 2026-12-20). 막으면 이유, 아니면 None.
+    관련이 있는지는 보내는 쪽만 안다: `이어서: <이 세션이 받은 작업 ID>` 줄이 있어야 이어 받고, 없으면 무관한 것으로 본다"""
+    order = order_of(prompt)
+    if not order or order[0] != "배정" or not sid:
+        return None
+    task, earlier = order[1], session_tasks(hd, role, sid)
+    if not earlier or task in earlier or any(TASK_END.split(x)[0] in earlier for x in CONTINUES.findall(full)):
+        return None
+    if h.source_env(os.path.join(BIN, "..", "harness.env"), {"HERDR_ASSIGN_GATE": "1"}, quiet=True)["HERDR_ASSIGN_GATE"] == "0":
+        return None
+    wrapped = WRAPPED.match(full)
+    args = [task, wrapped.group(1) if wrapped else full]
+    still_open = [t for t, at in earlier.items() if not finished(hd, role, t, at)]
+    if still_open:
+        args = ["--reject", "이 세션이 받은 %s의 [병합완료]·[병합대기]가 없어 정리하지 않았다" % ", ".join(still_open)] + args
+    subprocess.run([BIN + "/herdr-detach", "--append", os.path.join(hd, "requeue.log"), BIN + "/herdr-requeue"] + args,
+                   stdout=subprocess.DEVNULL, check=True)
+    return ("이 세션이 하던 작업과 무관한 배정이라 Orchestrator에 돌려준다" if still_open
+            else "이 세션이 하던 작업과 무관한 배정이라 정리(/clear)한 뒤 다시 넣는다")
+
+
+def record_order(full, prompt, role, hd):
+    order = order_of(prompt)
+    if not order:
         return
-    tag, task = m.group(1), TASK_END.split(m.group(2))[0]
-    if not task:
-        return
+    tag, task = order
     grade = "경량" if re.search(r"등급:\s*경량", prompt) else "일반"
     verify = ""
     if tag == "배정" and re.search(r"독립\s*검증\s*:", full):
@@ -89,13 +141,22 @@ def record_order(full, prompt, role, hd):
         h.write(assignment, full + "\n")
 
 
-def start(full, role, hd):
+def block(reason):
+    with h.external():
+        print(h.jq_json({"decision": "block", "reason": reason}, compact=True))
+
+
+def start(full, role, hd, sid):
     os.makedirs(hd, exist_ok=True)
-    start_file, reported_file = turn_files(hd, role)
-    h.write(start_file, "%d\n" % time.time())
     # 말머리·작업 ID·등급은 앞 2000바이트에서 찾고, 독립 검증 항목과 남기는 원문은 자르지 않은 full을 쓴다. 원문에 길이 상한을 두면
     # 뒤쪽 독립 검증 항목이 잘려 검증이 그 항목을 놓친다(ohmystock AU-14, 22161바이트)
     prompt = h.cut_bytes(full, 2000)
+    refused = assign_gate(full, prompt, role, hd, sid)
+    if refused:
+        block(refused)
+        return
+    start_file, reported_file = turn_files(hd, role)
+    h.write(start_file, "%d\n" % time.time())
     if late_notice(full, prompt, role, hd):
         h.write(reported_file, "%d\n" % time.time())
     record_order(full, prompt, role, hd)
@@ -123,8 +184,7 @@ def stop(role, project, hd, active):
               '<작업 ID> <PR 또는 브랜치>"), 질문에 답하는 턴이면 "[답변] <내용>"을 보낸다. 끝나지 않았으면 [진행](기다릴 대상과 다시 움직일 '
               '조건), [승인요청](사용자 승인 대기), [차단](실제 진행 불가 원인) 중 상태에 맞게 보낸다. 다른 말머리로 대신하거나 hc send로 '
               '직접 보내지 않는다.')
-    with h.external():
-        print(h.jq_json({"decision": "block", "reason": reason}, compact=True))
+    block(reason)
 
 
 def main():
@@ -136,7 +196,7 @@ def main():
     hd = h.handoff(project)
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "start":
-        start(h.jq_text(data.get("prompt")), role, hd)
+        start(h.jq_text(data.get("prompt")), role, hd, h.jq_text(data.get("session_id")))
     elif cmd == "stop":
         stop(role, project, hd, h.jq_text(h.jq_alt(data.get("stop_hook_active"), False)) == "true")
 
