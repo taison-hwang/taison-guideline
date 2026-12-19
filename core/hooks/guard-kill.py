@@ -8,6 +8,7 @@
           (메인 체크아웃 경로는 세션의 명령줄에도 들어 있어 통과시키지 않는다)
 역할이 없는 세션(HERDR_ROLE 없음)은 넘어간다. hook이 고장 나면(입력을 읽지 못함 포함) 하네스 보고함에 남기고 kill이 든 명령만 막는다.
 """
+import functools
 import json
 import os
 import re
@@ -23,8 +24,10 @@ VALUE_OPTS = {"-P", "-s", "-g", "-G", "-t", "-n", "-o", "--signal", "--pgroup", 
 WRAPPERS = ("sudo", "env", "nohup", "time", "exec", "command", "nice", "setsid", "stdbuf", "busybox")
 
 
+@functools.lru_cache(maxsize=None)
 def linked_worktree_root(cwd):
-    """cwd가 딸린(linked) worktree이면 그 최상위 경로, 메인 체크아웃이거나 git 밖이면 None."""
+    """cwd가 딸린(linked) worktree이면 그 최상위 경로, 메인 체크아웃이거나 git 밖이면 None.
+    git을 세 번 띄우므로 좁혔는지 물을 때(kill 명령을 찾았을 때)만 부른다. 대부분의 호출은 여기까지 오지 않는다"""
     def git(*args):
         r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=5)
         return r.stdout.strip() if r.returncode == 0 else ""
@@ -36,8 +39,9 @@ def linked_worktree_root(cwd):
     return os.path.realpath(top)
 
 
-def narrowed(text, cwd, root):
+def narrowed(text, cwd):
     """패턴·파이프라인이 이 linked worktree 안의 경로(최상위 경로 자체는 제외)로 좁혀졌는가."""
+    root = linked_worktree_root(cwd)
     if root is None:
         return False
     if re.search(r"\$\{?PWD\}?/\S|\$\(pwd\)/\S", text):
@@ -67,7 +71,7 @@ def simple_commands(command):
             yield words
 
 
-def pkill_verdict(words, text, cwd, root):
+def pkill_verdict(words, text, cwd):
     name = os.path.basename(words[0])
     args = words[1:]
     if name == "killall":
@@ -82,7 +86,7 @@ def pkill_verdict(words, text, cwd, root):
             pattern_args.append(a)
     if not pattern_args:
         return None
-    if any(narrowed(p, cwd, root) for p in pattern_args) or narrowed(text, cwd, root):
+    if any(narrowed(p, cwd) for p in pattern_args) or narrowed(text, cwd):
         return None
     return "패턴이 다른 세션의 프로세스나 세션 자체의 명령줄(첫 임무 원문 포함)에도 맞을 수 있다"
 
@@ -102,8 +106,6 @@ def kill_pids(args):
 
 
 def verdict(command, cwd, depth=0):
-    # 아래 규칙은 모두 kill이 든 낱말에만 맞는다. 그 글자가 없는 명령(대부분의 호출)에는 git을 띄우지 않는다
-    root = linked_worktree_root(cwd) if "kill" in command else None
     plain = mask(command)
     for words in simple_commands(command):
         name = os.path.basename(words[0])
@@ -116,7 +118,7 @@ def verdict(command, cwd, depth=0):
         if name in ("pkill", "killall", "killall5"):
             # 가린 글자 때문에 패턴이 비므로 원문에서 같은 명령을 찾아 판정한다
             orig = next((w for w in simple_commands(command) if os.path.basename(w[0]) == name), words)
-            why = pkill_verdict(orig, " ".join(orig), cwd, root) if name != "killall5" else "killall5는 모든 프로세스를 죽인다"
+            why = pkill_verdict(orig, " ".join(orig), cwd) if name != "killall5" else "killall5는 모든 프로세스를 죽인다"
             if why:
                 return f"{name}: {why}"
         if name == "kill" and "-1" in kill_pids(words[1:]):
@@ -130,7 +132,7 @@ def verdict(command, cwd, depth=0):
         re.search(r"\bfor\b[^\n;]*\$\([^)]*" + lookup + r"[^)]*\)[^\n]*\bkill\b", plain),
     ]
     for m in fed:
-        if m and not narrowed(command[m.start():m.end() + 200], cwd, root):
+        if m and not narrowed(command[m.start():m.end() + 200], cwd):
             return "pgrep·pidof·ps로 고른 프로세스를 kill에 넘기는 명령은 패턴에 맞는 모든 프로세스를 죽인다"
     return None
 

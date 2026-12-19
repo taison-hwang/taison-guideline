@@ -364,6 +364,8 @@ KILLS = [  # (작업 위치, 명령, guard-kill verdict). {main}·{wt}는 메인
     ("main", "kill -HUP 12345", None),
     ("wt", "pkill -f \"{wt}/node_modules/.bin/vite\"", None),
     ("wt", "pkill -f \"$PWD/app/build\"", None),
+    ("wt", "pk\\ill -f {wt}/server", None),  # 원문에 kill 글자가 없어도 이 worktree로 좁힌 것은 알아본다
+    ("wt", "pk''ill -f \"$PWD/app/build\"", None),
     ("wt", "kill $(pgrep -f \"{wt}/server\")", None),
     ("main", "pkill -f \"$PWD/app/build\"", "pkill: 패턴이 다른 세션의 프로세스나 세션 자체의 명령줄(첫 임무 원문 포함)에도 맞을 수 있다"),
     ("main", "pkill -P 4242", None),
