@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "bin"))
 # verify-agent.py와 herdr-usage가 이 파일을 모듈로 읽어 여기서 보이는 이름(쪼개기 함수와 상수 포함)을 쓴다
 from herdr_shell import EDIT_TOOLS, REDIRECTS, SEPARATORS, WRAPPERS, report_broken, segments, strip_heredocs, tokens_of  # noqa: E402,F401
 
+EDITING = EDIT_TOOLS | {"apply_patch"}
 CODE_EXT = re.compile(r"\.(go|ts|tsx|js|jsx|mjs|cjs|py|rs|java|kt|kts|swift|dart|rb|php|c|cc|cpp|h|hpp|cs|sql|css|scss|vue|svelte)$")
 
 # 검사·테스트·빌드: (명령 이름, 그 뒤 첫 인자가 이 중 하나일 때만. None이면 언제나)
@@ -353,7 +354,7 @@ def main():
     except Exception as e:
         # 고장 나면 지키던 동작(편집, 커밋·병합·이력 변경)만 막고 나머지는 통과시킨다. 고장은 보고함으로 하네스 원본에 알린다
         report_broken("role-guard", e, raw)
-        if re.search(r'"tool_name"\s*:\s*"(Edit|Write|MultiEdit|NotebookEdit|apply_patch)"', raw) or \
+        if re.search(r'"tool_name"\s*:\s*"(%s)"' % "|".join(EDITING), raw) or \
                 re.search(r"\bgit\b.*\b(commit|merge|rebase|push|reset|worktree)\b", raw):
             print("role-guard: hook이 고장 나 이 편집·git 변경을 확인하지 못했다. 고장은 하네스 보고함에 남겼다. "
                   "하네스가 고쳐질 때까지 워커에게 맡기고, 꼭 필요하면 [차단]으로 Commander에 올린다.", file=sys.stderr)
@@ -368,7 +369,7 @@ def judge(data):
     ti = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
     found = classify_edit(tool, ti, cwd)
-    if not found and tool not in EDIT_TOOLS and tool != "apply_patch":
+    if not found and tool not in EDITING:
         cmd = ti.get("command")
         if isinstance(cmd, list):
             cmd = " ".join(cmd)
