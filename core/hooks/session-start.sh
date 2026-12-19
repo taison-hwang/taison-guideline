@@ -33,7 +33,7 @@ def main():
         return
     d = h.hook_input()
     source = h.jq_text(d.get("source"))
-    dirp = os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
+    dirp = h.handoff(project)
     try:
         os.makedirs(dirp, exist_ok=True)
     except OSError:

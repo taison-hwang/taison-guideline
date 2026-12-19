@@ -15,8 +15,6 @@ import herdr_lib as h  # noqa: E402
 
 h.shell_stdio()
 
-HOME = os.path.expanduser("~")
-
 
 def tokens_of(transcript):
     for size in (1048576, 8388608):
@@ -65,12 +63,12 @@ def main():
     # herdr-report가 보고에 붙이도록 현재 크기를 남긴다.
     project = os.environ.get("HERDR_PROJECT", "")
     if project:
-        p = os.path.join(HOME, ".claude", "herdr", "handoff", project)
+        p = h.handoff(project)
         os.makedirs(p, exist_ok=True)
         with open(os.path.join(p, ".%s.ctx" % role), "w") as f:
             f.write("%d\n" % tokens)
 
-    state_dir = os.path.join(HOME, ".claude", "herdr", "ctx-signal")
+    state_dir = os.path.join(h.HOME, ".claude", "herdr", "ctx-signal")
     state = os.path.join(state_dir, sid)
     os.makedirs(state_dir, exist_ok=True)
     if tokens < int(threshold):
