@@ -74,6 +74,12 @@ E = h.source_env(os.path.join(SELF_ROOT, ".agents", "harness.env"), DEFAULTS,
 if env_watch:
     os.environ["HERDR_WATCH"] = env_watch
 HAS_HC = shutil.which("hc", path=E["PATH"]) is not None
+# hc 세션은 hc 서버의 환경을 물려받는다. 서버를 Claude Code 안에서 띄웠으면 그 세션의 표지가 따라와
+# claude가 자신을 하위 세션으로 알고 대화 기록을 저장하지 않는다("Transcript saving is off"). 다른 세션의
+# 메시지 소켓과 낡은 HERDR_PANE_ID도 함께 오므로 띄우기 전에 지운다.
+INHERITED = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED",
+             "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+             "CLAUDE_CODE_SSE_PORT", "CLAUDE_PID", "CLAUDE_EFFORT", "HERDR_PANE_ID")
 
 
 def die(msg, code):
@@ -174,6 +180,11 @@ def commander_missing():
     except ValueError as e:
         sys.stderr.write("%s: [[: %s\n" % (sys.argv[0], e))
         return False
+
+
+def locked(role, name, value, arg, var):
+    die("거부: .agents/harness.env가 %s의 %s을 %s로 정했다(사용자 설정). 인자 %s을 받지 않는다.\n"
+        "인자 없이 다시 띄운다. 이 값을 바꾸는 것은 사용자다: harness.env의 %s를 고치거나 비운다." % (role, name, value, arg, var), 2)
 
 
 def bash_arith(expr):
@@ -290,13 +301,10 @@ def main(argv):
         env_effort = E[effort_var]
 
     # harness.env에 적힌 모델·effort는 사용자가 정한 값이다. 띄우는 세션이 인자로 바꾸지 못한다.
-    def locked(name, value, arg, var):
-        die("거부: .agents/harness.env가 %s의 %s을 %s로 정했다(사용자 설정). 인자 %s을 받지 않는다.\n"
-            "인자 없이 다시 띄운다. 이 값을 바꾸는 것은 사용자다: harness.env의 %s를 고치거나 비운다." % (role, name, value, arg, var), 2)
     if model_override and env_model and model_override != env_model:
-        locked("모델", env_model, "--model " + model_override, model_var)
+        locked(role, "모델", env_model, "--model " + model_override, model_var)
     if effort_override and env_effort and effort_override != env_effort:
-        locked("effort", env_effort, effort_override, effort_var)
+        locked(role, "effort", env_effort, effort_override, effort_var)
     table = {"codex:commander": ("gpt-6.1-sol", "high"), "codex:orchestrator": ("gpt-6.2-astra", "medium"),
              "codex:worker": ("gpt-6.1-sol", "high"), "claude:commander": ("sonnet", "medium"),
              "claude:orchestrator": ("fable", "medium"), "claude:worker": ("opus", "medium")}
@@ -371,14 +379,7 @@ def main(argv):
             agent += ["--no-chrome", "--settings", SELF_ROOT + "/.agents/config/claude-slim-settings.json"]
     if task:
         agent.append(task)
-    # hc 세션은 hc 서버의 환경을 물려받는다. 서버를 Claude Code 안에서 띄웠으면 그 세션의 표지가 따라와
-    # claude가 자신을 하위 세션으로 알고 대화 기록을 저장하지 않는다("Transcript saving is off"). 다른 세션의
-    # 메시지 소켓과 낡은 HERDR_PANE_ID도 함께 오므로 띄우기 전에 지운다.
-    unsets = []
-    for v in ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED",
-              "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-              "CLAUDE_CODE_SSE_PORT", "CLAUDE_PID", "CLAUDE_EFFORT", "HERDR_PANE_ID"):
-        unsets += ["-u", v]
+    unsets = [x for v in INHERITED for x in ("-u", v)]
     # 세션마다 자기 cgroup(systemd 사용자 scope)에서 돌게 한다. hc holder 유닛 하나에 모두 있으면 OOM 때 통째로 죽는다
     # hc run --cwd는 상대 경로의 프로그램을 그 폴더 기준으로 찾으므로 절대 경로로 넘긴다
     cmd = [BIN + "/herdr-scope", PROJECT + "-" + role, E["HERDR_SESSION_MEM_MAX"], "--", "env"] + unsets + envs + agent
