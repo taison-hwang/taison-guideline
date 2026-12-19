@@ -2229,6 +2229,10 @@ check "배정을 받은 시각 기록" "awk -F'\t' '\$3==\"worker-7\" && \$5==\"
 check "병합 지시도 기록(작업 ID 뒤 문장부호 제거)" "awk -F'\t' '\$5==\"병합\" && \$6==\"B-01\"' '$D/received.tsv' | grep -q ."
 check "말머리 없는 입력은 기록하지 않음" "[ \"\$(wc -l <'$D/received.tsv' | tr -d ' ')\" = 3 ]"
 check "[검증]은 더 기록하지 않음" "printf '{\"prompt\":\"[검증] X-01 묶음\"}' | HERDR_ROLE=worker-7 HERDR_PROJECT=demo '$TURN' start; ! grep -q 'X-01' '$D/received.tsv'"
+printf '{"prompt":"<hc from=\\"t1j\\">[진행] 참고: [병합] 전이면 다시 본다"}' | HERDR_ROLE=worker-7 HERDR_PROJECT=demo "$TURN" start
+printf '{"prompt":"[답변] 지난 [배정] 때 받은 기준대로 한다"}' | HERDR_ROLE=worker-7 HERDR_PROJECT=demo "$TURN" start
+printf '{"prompt":"[병합] , 작업 이름 없음"}' | HERDR_ROLE=worker-7 HERDR_PROJECT=demo "$TURN" start
+check "본문에서 [병합]·[배정]을 언급만 한 글과 작업 이름이 없는 지시는 기록하지 않음" "[ \"\$(wc -l <'$D/received.tsv' | tr -d ' ')\" = 3 ]"
 printf '{"prompt":"[배정] B-02 — 저장\\n수용 기준: 다시 읽힌다\\n독립 검증: 다시 읽기"}' | HERDR_ROLE=worker-7 HERDR_PROJECT=demo "$TURN" start
 printf '{"prompt":"[배정] B-03 — 저장\\n독립 검증: 없음"}' | HERDR_ROLE=worker-7 HERDR_PROJECT=demo "$TURN" start
 check "[배정]의 독립 검증 요구를 기록(없음이면 기록 안 함)" "awk -F'\t' '\$6==\"B-02\" && \$8==\"필요\"' '$D/received.tsv' | grep -q . && awk -F'\t' '\$6==\"B-03\" && \$8==\"\"' '$D/received.tsv' | grep -q . && awk -F'\t' '\$6==\"B-01\" && \$5==\"배정\" && \$8==\"\"' '$D/received.tsv' | grep -q ."

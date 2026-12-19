@@ -22,8 +22,9 @@ h.shell_stdio()
 
 TASK_END = re.compile(r"[,.:;—)(]")  # herdr-report가 [병합] 원문 파일을 찾을 때 같은 규칙으로 자른다
 NOTE = re.compile(r"(<hc[^>]*>)?\s*\[(판정|검사[^\]]*|검증 취소)\]\s+(\S+)")
-ORDER = re.compile(r"(^|\n|>)\s*\[(배정|병합)\]")
-ASSIGN = re.compile(r"\[(배정|병합)\]\s+(\S+)")
+# 지시는 메시지나 줄의 맨 앞(hc 꼬리표 바로 뒤 포함)에 온 말머리만이다. 본문에서 [병합]·[배정]을 언급한 글은 지시가 아니다
+ORDER = re.compile(r"(?:^|\n|>)\s*\[(배정|병합)\]")
+ASSIGN = re.compile(ORDER.pattern + r"\s+(\S+)")
 
 
 def last_row(path, match):
@@ -65,6 +66,8 @@ def start(full, role, d, start_file, reported_file):
     if not m:
         return
     tag, task = m.group(1), TASK_END.split(m.group(2))[0]
+    if not task:
+        return
     grade = "경량" if re.search(r"등급:\s*경량", prompt) else "일반"
     verify = ""
     if tag == "배정" and re.search(r"독립\s*검증\s*:", full):
