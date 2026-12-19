@@ -218,6 +218,21 @@ TOOLS = {
 }
 
 
+def worker_count():
+    """워커 = 전체 - Commander - Orchestrator. 예전 실행기로 띄운 검증 세션(kind=verifier)이 남아 있으면 세지 않는다.
+    셸 판은 산술 오류가 나면 정원 확인만 버리고 다음 명령(hc run)으로 갔고(None), 산술이 되면 set -e라 마지막 $()의 끝 코드로 끝났다"""
+    counts = [count_terminals(*x) for x in ((), ("--label", "role=commander"), ("--label", "role=orchestrator"),
+                                              ("--label", "kind=verifier"))]
+    try:
+        count = bash_arith(" - ".join(c[0] for c in counts))
+    except ValueError as e:
+        sys.stderr.write("%s: %s\n" % (sys.argv[0], e))
+        return None
+    if counts[-1][1]:
+        sys.exit(counts[-1][1])
+    return count
+
+
 def locked(role, name, value, arg, var):
     die("거부: .agents/harness.env가 %s의 %s을 %s로 정했다(사용자 설정). 인자 %s을 받지 않는다.\n"
         "인자 없이 다시 띄운다. 이 값을 바꾸는 것은 사용자다: harness.env의 %s를 고치거나 비운다." % (role, name, value, arg, var), 2)
@@ -455,18 +470,7 @@ def main(argv):
         sys.exit(0 if h.say("%s -- %s" % (" ".join(run), " ".join(cmd))) else 1)
 
     if kind == "worker":
-        # 워커 = 전체 - Commander - Orchestrator. 예전 실행기로 띄운 검증 세션(kind=verifier)이 남아 있으면 세지 않는다.
-        counts = [count_terminals(*x) for x in ((), ("--label", "role=commander"), ("--label", "role=orchestrator"),
-                                                  ("--label", "kind=verifier"))]
-        try:
-            count = bash_arith(" - ".join(c[0] for c in counts))
-        except ValueError as e:
-            # 셸 판은 산술 오류가 나면 이 if 블록만 버리고 다음 명령(hc run)으로 간다.
-            sys.stderr.write("%s: %s\n" % (sys.argv[0], e))
-            count = None
-        # 셸 판(set -e)은 산술이 되면 마지막 $()의 끝 코드로 끝난다.
-        if count is not None and counts[-1][1]:
-            sys.exit(counts[-1][1])
+        count = worker_count()
         if count is not None and count >= int(h.awk_num(E["HERDR_MAX_WORKERS"])):
             die("워커가 이미 %d개다(HERDR_MAX_WORKERS=%s). 쉬는 세션을 정리해 재사용한다." % (count, E["HERDR_MAX_WORKERS"]), 1)
     addr = jq_address(run + ["--"] + cmd)
