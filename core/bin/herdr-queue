@@ -87,32 +87,31 @@ def read_env_file(path):
     return out
 
 
-def setting(name):
-    """우선순위: HERDR_HEAVY_FORCE_* > 설정 파일 > 환경 변수 > 빈 값(머리 주석)."""
-    forced = os.environ.get(name.replace("HERDR_HEAVY_", "HERDR_HEAVY_FORCE_", 1))
-    if forced:
-        return forced.strip()
-    return (read_env_file(ENV_FILE).get(name) or os.environ.get(name) or "").strip()
+def settings():
+    """SETTINGS의 지금 값. 우선순위: HERDR_HEAVY_FORCE_* > 설정 파일 > 환경 변수 > 빈 값(머리 주석)."""
+    in_file = read_env_file(ENV_FILE)
+    return {name: (os.environ.get(name.replace("HERDR_HEAVY_", "HERDR_HEAVY_FORCE_", 1)) or in_file.get(name)
+                   or os.environ.get(name) or "").strip() for name in SETTINGS}
 
 
-def mem_max():
+def mem_max(cfg):
     """herdr-scope에 넘길 메모리 상한. 설정 파일은 실행하지 않고 읽으므로 셸 문법이 든 값은 그대로 쓰지 못한다.
     그때와 값이 없을 때는 환경 변수(herdr-check가 설정 파일을 셸로 풀어 넘긴 값. 빈 값이면 상한 없음)를 쓴다."""
-    value = setting("HERDR_HEAVY_MEM_MAX")
+    value = cfg["HERDR_HEAVY_MEM_MAX"]
     if re.fullmatch(r"[0-9.]+[KMGT%]?|infinity", value):
         return value
     return os.environ.get("HERDR_HEAVY_MEM_MAX", "50%")
 
 
-def env_num(name, default):
+def num(cfg, name, default):
     try:
-        return float(setting(name) or default)
+        return float(cfg[name] or default)
     except ValueError:
         return float(default)
 
 
-def slots_now():
-    return max(int(env_num("HERDR_HEAVY_SLOTS", 1)), 1)
+def slots(cfg):
+    return max(int(num(cfg, "HERDR_HEAVY_SLOTS", 1)), 1)
 
 
 def available_gb():
@@ -221,15 +220,14 @@ def matches(t, project, role, sha=""):
     return t["project"] == project and t["role"] == role and (not sha or t["sha"].startswith(sha))
 
 
-def max_load_limit():
-    raw = setting("HERDR_HEAVY_MAX_LOAD") or "0"
-    if raw == "auto":
+def max_load_limit(cfg):
+    if cfg["HERDR_HEAVY_MAX_LOAD"] == "auto":
         return (os.cpu_count() or 4) * 0.75
-    return env_num("HERDR_HEAVY_MAX_LOAD", 0)
+    return num(cfg, "HERDR_HEAVY_MAX_LOAD", 0)
 
 
-def guard_reason():
-    min_gb, max_load = env_num("HERDR_HEAVY_MIN_MEM_GB", 0), max_load_limit()
+def guard_reason(cfg):
+    min_gb, max_load = num(cfg, "HERDR_HEAVY_MIN_MEM_GB", 0), max_load_limit(cfg)
     if min_gb > 0:
         gb = available_gb()
         if gb is not None and gb < min_gb:
@@ -319,9 +317,9 @@ def cmd_run(a):
                 mine = next((t for t in waiting if t["id"] == me["id"]), None)
                 me["prio"] = mine["prio"] if mine else me["prio"]
                 pos = waiting.index(mine) if mine else 0
-                slots = slots_now()  # 기다리는 동안 설정이 바뀌면 다음 차례부터 새 자리 수를 따른다
-                if len(running) < slots and pos < slots - len(running):
-                    reason = guard_reason()
+                cfg = settings()  # 기다리는 동안 설정이 바뀌면 다음 차례부터 새 자리 수를 따른다
+                if pos < slots(cfg) - len(running):
+                    reason = guard_reason(cfg)
                     me["state"], me["started"] = "run", time.time()
                     write(me)
                     break
@@ -338,7 +336,7 @@ def cmd_run(a):
                 say(f"자리를 얻었지만 {reason}라 시작을 미룬다 · 대기 {ago(entered)}")
                 last_note, last_said = kind, time.time()
             time.sleep(POLL)
-            reason = guard_reason()
+            reason = guard_reason(settings())
         waited = int(time.time() - entered)
         mark_wait(time.time())
         wait_open = False
@@ -352,7 +350,7 @@ def cmd_run(a):
         command = a.command
         if os.access(scope, os.X_OK):
             # 자기 cgroup에서 메모리 상한을 두고 돈다. herdr-scope는 exec로 바뀌므로 PID·프로세스 묶음이 그대로다
-            command = [scope, f"{project}-{a.role}-heavy", mem_max(), "--"] + a.command
+            command = [scope, f"{project}-{a.role}-heavy", mem_max(settings()), "--"] + a.command
         child = subprocess.Popen(command, start_new_session=True, stdout=out, stderr=subprocess.STDOUT if out else None)
         try:
             return child.wait(timeout=a.timeout if a.timeout and a.timeout > 0 else None)
