@@ -83,6 +83,7 @@ SubagentHandback 호출도, 글도 없는 멈춤은 S-L로 가므로 돌려보�
 없으면 기록된 판정이 --status에서 NONE이 된다. SubagentStart·StopFailure에는 tool_use_id가 없어
 다른 요청의 실패로 추측해 닫지 않는다. 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 구분할 수 없다.
 """
+import collections
 import contextlib
 import fcntl
 import glob
@@ -295,8 +296,11 @@ def pre(d):
             deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다(읽기만 한다). 판정은 herdr-verify로 받는다.")
 
 
+Transcript = collections.namedtuple("Transcript", "first last model reported")
+
+
 def transcript_messages(path):
-    """서브에이전트 기록 → (첫 사용자 메시지, 마지막 메시지, 마지막 assistant 모델, 최종 보고로 끝났는가).
+    """서브에이전트 기록의 첫 사용자 메시지(first), 마지막 메시지(last), 마지막 assistant 모델(model), 최종 보고로 끝났는가(reported).
     마지막 assistant 행동이 SubagentHandback 호출이면 그 message(최종 보고)가 마지막 메시지고, 아니면 마지막 assistant 글이다."""
     first, last, model, report = None, "", "", None
     try:
@@ -322,8 +326,8 @@ def transcript_messages(path):
                     if msg.get("model") and not str(msg.get("model")).startswith("<"):
                         model = msg["model"]
     except OSError:
-        return None, "", "", False
-    return first, last if report is None else report, model, report is not None
+        return Transcript(None, "", "", False)
+    return Transcript(first, last if report is None else report, model, report is not None)
 
 
 def verdict_in(text):
@@ -476,23 +480,23 @@ def send_back(path, req, last):
 
 
 def finish_stop(d, atp, meta, tuid, path, req):
-    first, t_last, model, reported = transcript_messages(atp)
-    last = d.get("last_assistant_message") or t_last
+    t = transcript_messages(atp)
+    last = d.get("last_assistant_message") or t.last
     result, why = verdict_in(last), ""
-    if first is None or sha256(first) != req["prompt_sha256"]:
+    if t.first is None or sha256(t.first) != req["prompt_sha256"]:
         result, why = None, "검증 에이전트가 받은 프롬프트가 준비된 것과 다르다(서브에이전트 기록의 첫 메시지)."
     elif meta.get("agentType") != AGENT_TYPE:
         result, why = None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
     elif not result:
         # 최종 보고를 넘긴 실행은 끝났다: 돌려보내도 이어 가지 않는다(Claude Code 2.1.339에서 관찰)
-        if not reported and alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
+        if not t.reported and alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
             send_back(path, req, last)
             return
         why = "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
     elif not alive(req):
         result, why = None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX)을 "
                              "넘겨 끝나 판정을 채택하지 않았다.")
-    model = model or meta.get("model") or req["model"]
+    model = t.model or meta.get("model") or req["model"]
     effort = meta.get("effort") or req["effort"]
     secs = time.time() - req.get("started", time.time())
     body = ""
@@ -561,8 +565,8 @@ def check(record, result, task, patch):
     meta = load(re.sub(r"\.jsonl$", "", atp) + ".meta.json") or {}
     if atp != ev.get("transcript") or meta.get("agentType") != AGENT_TYPE or meta.get("toolUseId") != req.get("tool_use_id"):
         return 1
-    first, last, _, _ = transcript_messages(atp)
-    if first is None or sha256(first) != req["prompt_sha256"] or verdict_in(last) != result:
+    t = transcript_messages(atp)
+    if t.first is None or sha256(t.first) != req["prompt_sha256"] or verdict_in(t.last) != result:
         return 1
     return 0
 
