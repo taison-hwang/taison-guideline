@@ -646,24 +646,24 @@ if mode == "probe":
     sys.exit(0)
 
 record = wt = out_file = last_msg = waitdir = prompt = own = ""
-n, result, rc, secs, wait_s, why = 0, "", 0, "0", "0", ""
+Outcome = collections.namedtuple("Outcome", "result record round rc secs wait_s why")
 
 
-def finish():
+def finish(o):
     """판정 결과 알림과 끝 코드"""
-    if result == "PASS":
-        notify("[판정] %s PASS %s %s — herdr-report \"[완료] %s …\"로 보낸다(판정이 자동으로 붙는다)." % (task, sha[:12], record, task))
+    if o.result == "PASS":
+        notify("[판정] %s PASS %s %s — herdr-report \"[완료] %s …\"로 보낸다(판정이 자동으로 붙는다)." % (task, sha[:12], o.record, task))
         sys.exit(0)
-    if result == "ISSUES":
+    if o.result == "ISSUES":
         notify("[판정] %s ISSUES %s %s — 기록의 차단 지적을 고쳐 커밋하고 다시 보낸다(지적 항목만 다시 본다). 지적이 틀렸다고 보면 근거 명령과 출력을 herdr-verify --focus로 넘긴다. 남은 횟수 %d번."
-               % (task, sha[:12], record, h.bash_int(E["HERDR_VERIFY_MAX_ROUNDS"]) - h.bash_int(n)))
+               % (task, sha[:12], o.record, h.bash_int(E["HERDR_VERIFY_MAX_ROUNDS"]) - h.bash_int(o.round)))
         sys.exit(1)
-    if result == "ERROR":
+    if o.result == "ERROR":
         notify("[판정] %s ERROR %s %s — 검증 도구가 판정 없이 끝났다(끝 코드 %s, %s초 중 대기 %s초%s). 하네스·도구 원인이라 횟수에 세지 않는다. 기록의 stderr로 원인을 보고, 풀었으면 다시 보낸다(오류 %d/%s)."
-               % (task, sha[:12], record, rc, secs, wait_s, ", " + why if why else "", h.bash_int(errors or "0") + 1, E["HERDR_VERIFY_MAX_ERRORS"]))
+               % (task, sha[:12], o.record, o.rc, o.secs, o.wait_s, ", " + o.why if o.why else "", h.bash_int(errors or "0") + 1, E["HERDR_VERIFY_MAX_ERRORS"]))
         sys.exit(6)
     notify("[판정] %s BLOCKED %s %s — 검증을 실행하지 못했다. 기록의 이유를 풀 수 있으면 풀고 다시, 아니면 herdr-report \"[차단] %s …\"로 올린다."
-           % (task, sha[:12], record, task))
+           % (task, sha[:12], o.record, task))
     sys.exit(4)
 
 
@@ -748,16 +748,14 @@ def agent_stage(rid):
 
 def agent_result(rid, st):
     """요청 ID, 끝 상태 → 그 결과를 알리고 끝낸다"""
-    global result, record, n, secs, rc, wait_s, why
     f = "%s/%s.json" % (areq, rid)
-    result, record, n, secs = jq_r(f, "result", ""), jq_r(f, "record"), jq_r(f, "round"), jq_r(f, "seconds", h.Num("0"))
-    rc, wait_s, why = 0, 0, ""
+    o = Outcome(result=jq_r(f, "result", ""), record=jq_r(f, "record"), round=jq_r(f, "round"), secs=jq_r(f, "seconds", h.Num("0")),
+                rc=0, wait_s=0, why="")
     if st == "done":
-        finish()
+        finish(o)
     if st == "expired":
-        if result == "ERROR":
-            why = "검증 에이전트를 띄웠지만 판정이 기록되지 않았다"
-            finish()
+        if o.result == "ERROR":
+            finish(o._replace(why="검증 에이전트를 띄웠지만 판정이 기록되지 않았다"))
         hold("요청 %s 이 시작 전에 닫혔다: %s(횟수·오류에 세지 않음). herdr-verify %s 를 다시 부른다."
              % (rid, jq_r(f, "why", "요청 수명이 지났다"), task))
     hold("요청 %s 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)." % rid)
@@ -902,7 +900,6 @@ UNSETS = ["HERDR_ROLE", "HC_TERMINAL_ID", "HERDR_VERIFY_NOTIFY", "HERDR_VERIFY_D
           "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SSE_PORT", "CLAUDE_PID", "CLAUDE_EFFORT"]
 # 바깥 timeout은 마지막 안전판이다(실행 제한 + 대기 상한). 실행 시간은 아래 감시 프로세스가 잰다
 TIMEOUT = ["timeout", "-k", "30", str(max_age())] if which("timeout") else []
-start = ""
 
 
 def mtime_of(f):
@@ -986,8 +983,8 @@ def wait_sh(pid):
     return h.rc_of(wait_rc(pid))
 
 
-def watchdog(apid):
-    """검증 세션 실행기 PID. 실행 시간(경과 - 대기)이나 대기가 상한을 넘으면 끊고 이유를 남긴다"""
+def watchdog(apid, start):
+    """검증 세션 실행기 PID, 세션을 띄운 때. 실행 시간(경과 - 대기)이나 대기가 상한을 넘으면 끊고 이유를 남긴다"""
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     waited, used = "0", "0"
     while h.alive(apid) and not os.path.exists(waitdir + "/.end"):  # 세션이 끝났으면(정리·회수 중) 더 재지 않는다
@@ -1096,20 +1093,19 @@ def wrap_record(before=b"", after=b""):
     os.rename(record + ".tmp", record)
 
 
-def run_agent():
-    """지금 tool·model·effort로 검증 세션을 돌리고 rc, secs, result를 남긴다"""
-    global start, rc, secs, wait_s, why, result
+def session_argv():
+    """지금 tool·model·effort로 검증 세션을 띄우는 명령"""
     if tool == "codex":
         perm = ["--dangerously-bypass-approvals-and-sandbox"] if E["HERDR_AUTONOMOUS"] == "1" else ["--sandbox", "workspace-write"]
-        agent_argv = ["codex", "exec"] + perm + ["--skip-git-repo-check", "-m", model, "-c", "model_reasoning_effort=\"%s\"" % effort,
-                                                 "-C", wt, "-o", last_msg, "-"]
-    else:
-        perm = ["--dangerously-skip-permissions"] if E["HERDR_AUTONOMOUS"] == "1" else ["--permission-mode", "acceptEdits"]
-        agent_argv = ["claude", "-p"] + perm + ["--model", model, "--effort", effort, "--no-chrome",
-                                                "--settings", BIN + "/../config/claude-slim-settings.json"]
-    say("독립 검증: %s %s · %s %s/%s · 범위 %s..%s · %d회째" % (task, sha[:12], tool, model, effort, base[:12], sha[:12], n))
-    start = now_f()
-    write_text(wt + "/.herdr-prompt.md", prompt + "\n")
+        return ["codex", "exec"] + perm + ["--skip-git-repo-check", "-m", model, "-c", "model_reasoning_effort=\"%s\"" % effort,
+                                           "-C", wt, "-o", last_msg, "-"]
+    perm = ["--dangerously-skip-permissions"] if E["HERDR_AUTONOMOUS"] == "1" else ["--permission-mode", "acceptEdits"]
+    return ["claude", "-p"] + perm + ["--model", model, "--effort", effort, "--no-chrome",
+                                      "--settings", BIN + "/../config/claude-slim-settings.json"]
+
+
+def launch(agent_argv, start):
+    """검증 세션 실행기와 감시 프로세스를 띄우고 세션이 끝나기를 기다린다 → (세션의 끝 코드, 끝난 때)"""
     # 검증 세션을 띄우고 끝난 때를 그 자리에서 적는다(실행기가 늦게 깨어나도 그 지연을 실행 시간에 세지 않게).
     # 이 명령이 TERM을 받으면(검사 FAIL로 취소) 실행기에 넘겨 그 세션도 끝낸다
     pids = {"a": 0, "w": 0}
@@ -1136,7 +1132,7 @@ def run_agent():
         if old[s] is not signal.SIG_IGN:
             signal.signal(s, cancel)
     pids["a"] = fork(lambda: session(agent_argv))
-    pids["w"] = fork(lambda: watchdog(pids["a"]))
+    pids["w"] = fork(lambda: watchdog(pids["a"], start))
     rc = wait_sh(pids["a"])
     end = h.cat(waitdir + "/.end")
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", end):
@@ -1149,33 +1145,25 @@ def run_agent():
     for s in old:
         if old[s] is not signal.SIG_IGN:
             signal.signal(s, old[s])
-    # 끝난 때로 다시 잰다. 감시 프로세스가 자는 사이에 상한을 넘기고 끝났어도 시간 초과다
-    waited = queue_waited(end)
-    used = "%.3f" % (float(end) - float(start) - float(waited))
-    secs = "%d" % (float(end) - float(start) + 0.5)
-    wait_s, run_s = "%d" % (float(waited) + 0.5), "%d" % (float(used) + 0.5)
-    # 시간 초과: 감시 프로세스가 세션이 끝나기 전에 상한을 넘었다고 잰 사유, 아니면 끝난 때 잰 실행·대기.
+    return rc, end
+
+
+def stopped_by(end, used, waited):
+    """끝난 때, 실행 초, 대기 초 → 시간 초과로 끝났으면 넘긴 상한(run|wait), 아니면 빈 값"""
+    # 감시 프로세스가 세션이 끝나기 전에 상한을 넘었다고 잰 사유, 아니면 끝난 때 잰 실행·대기.
     # (감시 프로세스의 사유는 대기열 프로세스가 끝 시각을 남기지 못하고 죽어 끝난 때 대기를 덜 세는 경우를 막는다)
-    stop_why = ""
     reason = h.cat(waitdir + "/.reason").split("\n")[0] if os.path.isfile(waitdir + "/.reason") else ""
     if reason:
         f = re.split(r"[ \t]+", reason.strip(" \t"), 3)
         r_why, r_at = (f[0] if f else ""), (f[3].rstrip(" \t") if len(f) > 3 else "")
         if r_why and re.fullmatch(r"[0-9]+(\.[0-9]+)?", r_at) and float(r_at) <= float(end):
-            stop_why = r_why
-    stop_why = stop_why or over(used, waited)
-    if stop_why or rc == 124:  # 실행·대기 상한을 넘긴 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
-        rc = 124
-    if stop_why == "run":
-        why = "실행 시간 제한 HERDR_VERIFY_TIMEOUT=%s초를 넘었다(실행 %s초, 대기열 대기 %s초는 세지 않음)" % (E["HERDR_VERIFY_TIMEOUT"], used, waited)
-    elif stop_why == "wait":
-        why = "대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=%s초를 넘었다(대기 %s초, 실행 %s초)" % (E["HERDR_VERIFY_WAIT_MAX"], waited, used)
-    elif rc == 124:
-        why = "끝 코드 124: 바깥 시간 제한(실행 %s초 + 대기 %s초)이 끝났거나 도구가 124로 끝났다" % (E["HERDR_VERIFY_TIMEOUT"], E["HERDR_VERIFY_WAIT_MAX"])
-    else:
-        why = ""
+            return r_why
+    return over(used, waited)
 
-    # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지. 판정 줄이 없으면 ERROR(아래)
+
+def keep_record(timed_out, spent):
+    """검증자가 남긴 것을 기록 파일로 옮기고 그 판정을 낸다. 채택할 판정이 없으면 기록 앞에 ERROR 머리(spent: 끝 코드와 걸린 시간)를 붙이고 ERROR"""
+    # 기록: 검증자가 쓴 파일, 없으면 마지막 메시지
     src = out_file if is_s(out_file) else last_msg if is_s(last_msg) else wt + "/.herdr-stdout"
     try:
         shutil.copyfile(src, record)
@@ -1185,20 +1173,46 @@ def run_agent():
     # 시간 초과(실행·대기 상한, 바깥 timeout)로 끝났으면 기록에 판정 줄이 있어도 채택하지 않는다.
     # 상한 뒤에 쓴 판정이거나, 먼저 써 두고 확인을 끝내지 못한 판정이다
     late = ""
-    if rc == 124 and result:
+    if timed_out and result:
         late, result = result, ""
-    if not result:
-        # 판정 줄 없이 끝났다: 도구 거절, 즉시 종료, 시간 초과. 검증자의 판단이 아니므로 ERROR로 적고 횟수에 세지 않는다
-        result = "ERROR"
-        what = "검증 세션이 시간 상한을 넘겨 끝나 기록의 판정(%s)을 채택하지 않았다" % late if late else "검증 세션이 판정 줄을 남기지 않았다"
-        head = "판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n%s(끝 코드 %s, %s초 중 대기열 대기 %s초·실행 %s초%s).\n--- stderr 끝부분\n" \
-            % (what, rc, secs, wait_s, run_s, ". " + why if why else "")
-        try:
-            with open(wt + "/.herdr-stderr", "rb") as fh:
-                tail = h.tail_bytes(fh.read(), 30)
-        except OSError:
-            tail = b""
-        wrap_record(before=head.encode("utf-8", "surrogateescape") + tail + "--- 남긴 내용\n".encode())
+    if result:
+        return result
+    # 판정 줄 없이 끝났다: 도구 거절, 즉시 종료, 시간 초과. 검증자의 판단이 아니므로 ERROR로 적고 횟수에 세지 않는다
+    what = "검증 세션이 시간 상한을 넘겨 끝나 기록의 판정(%s)을 채택하지 않았다" % late if late else "검증 세션이 판정 줄을 남기지 않았다"
+    head = "판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n%s(%s).\n--- stderr 끝부분\n" % (what, spent)
+    try:
+        with open(wt + "/.herdr-stderr", "rb") as fh:
+            tail = h.tail_bytes(fh.read(), 30)
+    except OSError:
+        tail = b""
+    wrap_record(before=head.encode("utf-8", "surrogateescape") + tail + "--- 남긴 내용\n".encode())
+    return "ERROR"
+
+
+def run_agent():
+    """지금 tool·model·effort로 검증 세션을 돌리고 기록을 남긴다 → Outcome"""
+    say("독립 검증: %s %s · %s %s/%s · 범위 %s..%s · %d회째" % (task, sha[:12], tool, model, effort, base[:12], sha[:12], n))
+    start = now_f()
+    write_text(wt + "/.herdr-prompt.md", prompt + "\n")
+    rc, end = launch(session_argv(), start)
+    # 끝난 때로 다시 잰다. 감시 프로세스가 자는 사이에 상한을 넘기고 끝났어도 시간 초과다
+    waited = queue_waited(end)
+    used = "%.3f" % (float(end) - float(start) - float(waited))
+    secs = "%d" % (float(end) - float(start) + 0.5)
+    wait_s, run_s = "%d" % (float(waited) + 0.5), "%d" % (float(used) + 0.5)
+    stopped = stopped_by(end, used, waited)
+    if stopped:  # 실행·대기 상한을 넘긴 것은 시간 초과다(대체 도구로 다시 돌리지 않는다)
+        rc = 124
+    if stopped == "run":
+        why = "실행 시간 제한 HERDR_VERIFY_TIMEOUT=%s초를 넘었다(실행 %s초, 대기열 대기 %s초는 세지 않음)" % (E["HERDR_VERIFY_TIMEOUT"], used, waited)
+    elif stopped == "wait":
+        why = "대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=%s초를 넘었다(대기 %s초, 실행 %s초)" % (E["HERDR_VERIFY_WAIT_MAX"], waited, used)
+    elif rc == 124:
+        why = "끝 코드 124: 바깥 시간 제한(실행 %s초 + 대기 %s초)이 끝났거나 도구가 124로 끝났다" % (E["HERDR_VERIFY_TIMEOUT"], E["HERDR_VERIFY_WAIT_MAX"])
+    else:
+        why = ""
+    result = keep_record(rc == 124, "끝 코드 %s, %s초 중 대기열 대기 %s초·실행 %s초%s" % (rc, secs, wait_s, run_s, ". " + why if why else ""))
+    return Outcome(result, record, n, rc, secs, wait_s, why)
 
 
 _VERDICT_LINE = re.compile(rb"\xed\x8c\x90\xec\xa0\x95:[ \t\n\v\f\r]*(PASS|ISSUES|BLOCKED)")
@@ -1221,11 +1235,11 @@ def verdict_in(path):
 if agent:  # 내장 Agent: claude -p를 띄우지 않는다(agent_create는 늘 끝낸다)
     agent_create()
     sys.exit(2)
-run_agent()
+outcome = run_agent()
 # codex가 판정 없이 곧바로 끝났으면(로그인·모델 거절 등) 쓰지 못한 것으로 보고 대체 도구로 한 번 더 돌린다.
 # 시간 초과(124)는 도구를 못 쓴 것이 아니므로 바꾸지 않는다. codex 실패는 기록에 남기되 verdicts.tsv의 ERROR로 세지 않는다
-if result == "ERROR" and tool == "codex" and rc != 124:
-    if use_fallback("codex가 판정 없이 끝났다(끝 코드 %s)" % rc):
+if outcome.result == "ERROR" and tool == "codex" and outcome.rc != 124:
+    if use_fallback("codex가 판정 없이 끝났다(끝 코드 %s)" % outcome.rc):
         failed = h.cat(record)
         call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
         call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
@@ -1237,17 +1251,17 @@ if result == "ERROR" and tool == "codex" and rc != 124:
             write_text(record[:-3] + "-codex.md", failed + "\n")
             agent_create(record[:-3] + "-codex.md")
             sys.exit(2)
-        run_agent()
+        outcome = run_agent()
         wrap_record(after=("\n--- 앞서 codex가 판정 없이 끝나 %s로 다시 돌렸다. codex 기록:\n%s\n" % (tool, failed)).encode("utf-8", "surrogateescape"))
     elif fallback_unusable:
         # 대체 도구를 정했는데 쓸 수 없다: 도구를 띄우기 전 보류와 같이 ERROR·오류 횟수에 세지 않는다(codex 기록은 남긴다)
         hold("codex가 판정 없이 끝났다(끝 코드 %s, 기록 %s). %s. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
-             % (rc, record, fallback_why, task))
+             % (outcome.rc, record, fallback_why, task))
 if not is_s(tsv):
     with open(tsv, "w", encoding="utf-8") as fh:
         fh.write(TSV_HEAD + "\n")
 with open(tsv, "ab") as fh:
     fh.write(("\t".join(Row(epoch=str(int(time.time())), time=h.now_iso(), role=ROLE, task=task, base=base, sha=sha, patch=patch,
-                            result=result, record=record, tool=tool, model=model, effort=effort, seconds=secs)) + "\n")
-             .encode("utf-8", "surrogateescape"))
-finish()
+                            result=outcome.result, record=record, tool=tool, model=model, effort=effort, seconds=outcome.secs))
+              + "\n").encode("utf-8", "surrogateescape"))
+finish(outcome)
