@@ -59,8 +59,8 @@ GONE = {"drop": DROPPED, "superseded": SUPERSEDED}
 PRIO_URGENT, PRIO_NORMAL = 0, 5
 
 
-ENV_FILE = os.environ.get("HERDR_HEAVY_ENV_FILE") or os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "harness.env")
+BIN = os.path.dirname(os.path.abspath(__file__))
+ENV_FILE = os.environ.get("HERDR_HEAVY_ENV_FILE") or os.path.join(os.path.dirname(BIN), "harness.env")
 SETTINGS = ("HERDR_HEAVY_SLOTS", "HERDR_HEAVY_MIN_MEM_GB", "HERDR_HEAVY_MAX_LOAD", "HERDR_HEAVY_MEM_MAX")
 
 
@@ -246,6 +246,121 @@ def say(msg):
     print(f"[대기열] {msg}", file=sys.stderr, flush=True)
 
 
+def remove_ticket(ticket):
+    try:
+        os.remove(ticket_path(ticket))
+    except OSError:
+        pass
+
+
+def ticket_state(ticket):
+    """파일에 적힌 그 표의 지금 상태(다른 프로세스가 drop·superseded로 바꿨을 수 있다). 읽지 못하면 None"""
+    try:
+        with open(ticket_path(ticket)) as f:
+            return json.load(f).get("state")
+    except (OSError, ValueError):
+        return None
+
+
+def enqueue(me, supersede_older):
+    with Mutex():
+        flag = urgent_flag(me["project"], me["role"])
+        if os.path.exists(flag):
+            me["prio"] = PRIO_URGENT
+            os.remove(flag)
+        write(me)
+        if supersede_older and me["sha"]:
+            supersede(me["project"], me["role"], me["sha"], me["id"])
+
+
+def note_wait(me, entered, end=None):
+    """HERDR_QUEUE_WAIT_DIR이 있으면 이 줄이 기다린 구간을 적는다. end가 없으면 기다리는 중이다"""
+    wait_dir = os.environ.get("HERDR_QUEUE_WAIT_DIR")
+    if not wait_dir:
+        return
+    try:
+        os.makedirs(wait_dir, exist_ok=True)
+        with open(os.path.join(wait_dir, f"{os.getpid()}-{me['id']}"), "w") as f:
+            f.write(f"{entered:.3f}" + (f" {end:.3f}" if end else "") + "\n")
+    except OSError:
+        pass
+
+
+def notifier():
+    """key가 그대로인 안내는 되풀이하지 않고 NOTICE_EVERY초마다만 다시 낸다"""
+    last_key, last_said = None, 0
+
+    def notice(key, text):
+        nonlocal last_key, last_said
+        if key != last_key or time.time() - last_said >= NOTICE_EVERY:
+            say(text)
+            last_key, last_said = key, time.time()
+    return notice
+
+
+def wait_for_slot(me, entered, notice):
+    """자리를 얻을 때까지 기다려 표를 실행 중으로 바꾼다. 그사이 줄이 빠지거나 거둬졌으면 그 끝 코드를 낸다"""
+    while True:
+        with Mutex():
+            tickets = load()
+            own = next((t for t in tickets if t["id"] == me["id"]), None)
+            if own and own["state"] in GONE:
+                say("뒤 커밋의 검사가 이 검사를 거뒀다" if own["state"] == "superseded" else "대기열에서 이 줄을 뺐다(herdr-queue drop)")
+                return GONE[own["state"]]
+            running, waiting = ordered(tickets)
+            mine = next((t for t in waiting if t["id"] == me["id"]), None)
+            me["prio"] = mine["prio"] if mine else me["prio"]
+            pos = waiting.index(mine) if mine else 0
+            # 기다리는 동안 설정이 바뀌면 다음 차례부터 새 자리 수를 따른다
+            if pos < slots(settings()) - len(running):
+                me["state"], me["started"] = "run", time.time()
+                write(me)
+                return None
+        ahead = ", ".join(f"{who(t)} 실행 {ago(t['started'])}" for t in running)
+        note = f"{pos + 1}번째로 기다린다" + (" (급함)" if me["prio"] == PRIO_URGENT else "") + (f" · 앞: {ahead}" if ahead else "")
+        # 경과 시간은 key에 넣지 않는다(넣으면 볼 때마다 달라져 매번 찍는다)
+        notice((pos, me["prio"], [t["id"] for t in running]), f"{note} · 대기 {ago(entered)}")
+        time.sleep(POLL)
+
+
+def wait_for_guard(entered, notice):
+    """시작 가드를 넘을 때까지 자리를 쥔 채 기다린다"""
+    reason = guard_reason(settings())
+    while reason:
+        # 잰 값은 key에 넣지 않는다(볼 때마다 달라져 매번 찍는다)
+        notice(reason.split()[:2], f"자리를 얻었지만 {reason}라 시작을 미룬다 · 대기 {ago(entered)}")
+        time.sleep(POLL)
+        reason = guard_reason(settings())
+
+
+def start_command(a, project):
+    out = open(a.log, "a") if a.log else None
+    scope = os.path.join(BIN, "herdr-scope")
+    command = a.command
+    if os.access(scope, os.X_OK):
+        # 자기 cgroup에서 메모리 상한을 두고 돈다. herdr-scope는 exec로 바뀌므로 PID·프로세스 묶음이 그대로다
+        command = [scope, f"{project}-{a.role}-heavy", mem_max(settings()), "--"] + a.command
+    return subprocess.Popen(command, start_new_session=True, stdout=out, stderr=subprocess.STDOUT if out else None)
+
+
+def wait_limited(child, timeout):
+    """명령의 끝 코드를 낸다. 실행 시간이 timeout초(0이면 제한 없음)를 넘으면 프로세스 묶음째 끝내고 124"""
+    try:
+        return child.wait(timeout=timeout if timeout and timeout > 0 else None)
+    except subprocess.TimeoutExpired:
+        say(f"실행 시간이 {timeout}초를 넘어 끊는다(대기 시간은 세지 않았다)")
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+            child.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            child.wait()
+        return 124
+
+
 def cmd_run(a):
     if not a.command:
         sys.exit("돌릴 명령이 없다: herdr-queue run … -- <명령>")
@@ -254,27 +369,14 @@ def cmd_run(a):
           "pid": os.getpid(), "prio": PRIO_NORMAL, "created": time.time(), "state": "wait"}
     child = None
 
-    def cleanup():
-        try:
-            os.remove(ticket_path(me))
-        except OSError:
-            pass
-
-    def own_state():
-        try:
-            with open(ticket_path(me)) as f:
-                return json.load(f).get("state")
-        except (OSError, ValueError):
-            return None
-
     def stop(signum, _frame):
-        gone = GONE.get(own_state())  # --supersede 가 거두며 보낸 신호면 실패가 아닌 끝 코드로 끝난다
+        gone = GONE.get(ticket_state(me))  # --supersede·drop --running 이 보낸 신호면 실패가 아닌 끝 코드로 끝난다
         if child is not None and child.poll() is None:
             try:
                 os.killpg(child.pid, signal.SIGTERM)
             except OSError:
                 pass
-        cleanup()
+        remove_ticket(me)
         if gone:
             say("뒤 커밋의 검사가 이 검사를 거뒀다(그 커밋이 이 커밋을 품는다)" if gone == SUPERSEDED
                 else "이 줄을 실행 중에 뺐다(herdr-queue drop --running, 실패 아님)")
@@ -283,93 +385,28 @@ def cmd_run(a):
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(s, stop)
 
-    with Mutex():
-        flag = urgent_flag(project, a.role)
-        if os.path.exists(flag):
-            me["prio"] = PRIO_URGENT
-            os.remove(flag)
-        write(me)
-        if a.supersede and a.sha:
-            supersede(project, a.role, a.sha, me["id"])
-    entered, last_note, last_said = time.time(), None, 0
-    wait_dir, wait_open = os.environ.get("HERDR_QUEUE_WAIT_DIR"), True
-
-    def mark_wait(end=None):
-        if not wait_dir:
-            return
-        try:
-            os.makedirs(wait_dir, exist_ok=True)
-            with open(os.path.join(wait_dir, f"{os.getpid()}-{me['id']}"), "w") as f:
-                f.write(f"{entered:.3f}" + (f" {end:.3f}" if end else "") + "\n")
-        except OSError:
-            pass
-
-    mark_wait()
+    enqueue(me, a.supersede)
+    entered, notice, wait_open = time.time(), notifier(), True
+    note_wait(me, entered)
     try:
-        while True:
-            with Mutex():
-                tickets = load()
-                own = next((t for t in tickets if t["id"] == me["id"]), None)
-                if own and own["state"] in GONE:
-                    say("뒤 커밋의 검사가 이 검사를 거뒀다" if own["state"] == "superseded" else "대기열에서 이 줄을 뺐다(herdr-queue drop)")
-                    return GONE[own["state"]]
-                running, waiting = ordered(tickets)
-                mine = next((t for t in waiting if t["id"] == me["id"]), None)
-                me["prio"] = mine["prio"] if mine else me["prio"]
-                pos = waiting.index(mine) if mine else 0
-                cfg = settings()  # 기다리는 동안 설정이 바뀌면 다음 차례부터 새 자리 수를 따른다
-                if pos < slots(cfg) - len(running):
-                    reason = guard_reason(cfg)
-                    me["state"], me["started"] = "run", time.time()
-                    write(me)
-                    break
-            ahead = ", ".join(f"{who(t)} 실행 {ago(t['started'])}" for t in running)
-            note = f"{pos + 1}번째로 기다린다" + (" (급함)" if me["prio"] == PRIO_URGENT else "") + (f" · 앞: {ahead}" if ahead else "")
-            state = (pos, me["prio"], [t["id"] for t in running])  # 경과 시간은 뺀다(넣으면 볼 때마다 달라져 매번 찍는다)
-            if state != last_note or time.time() - last_said >= NOTICE_EVERY:
-                say(f"{note} · 대기 {ago(entered)}")
-                last_note, last_said = state, time.time()
-            time.sleep(POLL)
-        while reason:
-            kind = reason.split()[:2]  # 잰 값은 뺀다(볼 때마다 달라져 매번 찍는다)
-            if kind != last_note or time.time() - last_said >= NOTICE_EVERY:
-                say(f"자리를 얻었지만 {reason}라 시작을 미룬다 · 대기 {ago(entered)}")
-                last_note, last_said = kind, time.time()
-            time.sleep(POLL)
-            reason = guard_reason(settings())
+        gone = wait_for_slot(me, entered, notice)
+        if gone:
+            return gone
+        wait_for_guard(entered, notice)
         waited = int(time.time() - entered)
-        mark_wait(time.time())
+        note_wait(me, entered, time.time())
         wait_open = False
         if a.wait_file:
             with open(a.wait_file, "w") as f:
                 f.write(f"{waited}\n")
         if waited >= 1:
             say(f"자리를 얻었다(기다린 시간 {ago(entered)})")
-        out = open(a.log, "a") if a.log else None
-        scope = os.path.join(os.path.dirname(os.path.abspath(__file__)), "herdr-scope")
-        command = a.command
-        if os.access(scope, os.X_OK):
-            # 자기 cgroup에서 메모리 상한을 두고 돈다. herdr-scope는 exec로 바뀌므로 PID·프로세스 묶음이 그대로다
-            command = [scope, f"{project}-{a.role}-heavy", mem_max(settings()), "--"] + a.command
-        child = subprocess.Popen(command, start_new_session=True, stdout=out, stderr=subprocess.STDOUT if out else None)
-        try:
-            return child.wait(timeout=a.timeout if a.timeout and a.timeout > 0 else None)
-        except subprocess.TimeoutExpired:
-            say(f"실행 시간이 {a.timeout}초를 넘어 끊는다(대기 시간은 세지 않았다)")
-            try:
-                os.killpg(child.pid, signal.SIGTERM)
-                child.wait(timeout=10)
-            except (OSError, subprocess.TimeoutExpired):
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                child.wait()
-            return 124
+        child = start_command(a, project)
+        return wait_limited(child, a.timeout)
     finally:
         if wait_open:  # 기다리다 빠졌거나(drop·supersede·신호) 실패해도 구간을 닫는다
-            mark_wait(time.time())
-        cleanup()
+            note_wait(me, entered, time.time())
+        remove_ticket(me)
 
 
 def is_ancestor(old, new):
