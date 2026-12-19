@@ -417,13 +417,12 @@ def get_argv(proc, i):
     return argv[i] if i < len(argv) else None
 
 
-NEW = ""
 OPENED = ""
 
 
 def open_at(target, direction, ratio, addr, role):
-    """나눠 열고 새 패널 ID를 NEW에 둔다. 0, 나누지 못하면 1, 나눴지만 이름이나 접속을 확인하지 못하면 2"""
-    global NEW, OPENED
+    """나눠 연다. (끝 코드, 새 패널 ID). 끝 코드는 0, 나누지 못하면 1, 나눴지만 이름이나 접속을 확인하지 못하면 2"""
+    global OPENED
     hc = shutil.which("hc") or "hc"
     args = ["herdr", "pane", "split", target, "--direction", direction] + (["--ratio", ratio] if ratio else []) + [
         "--no-focus", "--env", "ZDOTDIR=" + ZDIR, "--env", "HOME=" + ZDIR, "--env", "HERDR_VIEW_HOME=" + HOME,
@@ -431,37 +430,37 @@ def open_at(target, direction, ratio, addr, role):
     rc, out = cmd(args)
     d = parse(out)
     try:
-        NEW = h.jq_text(h.jq_alt(d["result"]["pane"]["pane_id"])) if d is not None and rc == 0 else ""
+        new = h.jq_text(h.jq_alt(d["result"]["pane"]["pane_id"])) if d is not None and rc == 0 else ""
     except (KeyError, TypeError):
-        NEW = ""
-    if not NEW:
+        new = ""
+    if not new:
         say("패널을 나누지 못했다(%s%s)" % (PREFIX, role))
-        return 1
-    if quiet_rc(["herdr", "pane", "rename", NEW, PREFIX + role]) != 0:
-        say("%s 의 이름을 붙이지 못했다(%s%s)" % (NEW, PREFIX, role))
-        return 2
-    OPENED += " " + NEW
+        return 1, ""
+    if quiet_rc(["herdr", "pane", "rename", new, PREFIX + role]) != 0:
+        say("%s 의 이름을 붙이지 못했다(%s%s)" % (new, PREFIX, role))
+        return 2, new
+    OPENED += " " + new
     for _ in range(30):
-        w = watching(NEW)
+        w = watching(new)
         if w == 0:
-            say("%s (%s%s → %s)" % (NEW, PREFIX, role, addr))
-            return 0
+            say("%s (%s%s → %s)" % (new, PREFIX, role, addr))
+            return 0, new
         if w != 1:
             break
         time.sleep(0.1)
     # 시작 파일을 읽지 않는 셸에는 HOME을 되돌리고 입력해 붙인다. HOME은 작은따옴표로 감싸고 안의 작은따옴표는 '\''로 바꾼다(sh에서도 읽힘)
-    ok, run = foreground(NEW)
+    ok, run = foreground(new)
     shell = False
     try:
         shell = ok and isinstance(run, list) and len(run) == 1 and isinstance(get_argv(run[0], 0), str) and \
             re.search(r"(^|[-/])(bash|sh|dash|ksh|fish)$", get_argv(run[0], 0)) is not None
     except (ValueError, TypeError):
         shell = False
-    if shell and quiet_rc(["herdr", "pane", "run", NEW, "export HOME='%s'; hc attach %s; exit" % (HOME.replace("'", "'\\''"), addr)]) == 0:
-        say("%s (%s%s → %s)" % (NEW, PREFIX, role, addr))
-        return 0
-    say("%s 에 붙었는지 확인하지 못했다(%s%s → %s)" % (NEW, PREFIX, role, addr))
-    return 2
+    if shell and quiet_rc(["herdr", "pane", "run", new, "export HOME='%s'; hc attach %s; exit" % (HOME.replace("'", "'\\''"), addr)]) == 0:
+        say("%s (%s%s → %s)" % (new, PREFIX, role, addr))
+        return 0, new
+    say("%s 에 붙었는지 확인하지 못했다(%s%s → %s)" % (new, PREFIX, role, addr))
+    return 2, new
 
 
 def tab_panes(layout_text):
@@ -522,18 +521,16 @@ def close_pane(pane):
     return 1, ""
 
 
-CLOSED = ""
 EXPECT = ""
 
 
 def close_view(pane):
-    """확인하고 닫는다. 다시 열 "주소 role"을 CLOSED에 둔다"""
-    global CLOSED, EXPECT
-    rc, CLOSED = close_pane(pane)
-    if rc != 0:
-        return rc
-    EXPECT = " ".join(x for x in EXPECT.split(" ") if x != pane)
-    return 0
+    """확인하고 닫는다. (끝 코드, 다시 열 "주소 role")"""
+    global EXPECT
+    rc, found = close_pane(pane)
+    if rc == 0:
+        EXPECT = " ".join(x for x in EXPECT.split(" ") if x != pane)
+    return rc, found
 
 
 VIEWS = DOUBT = PLAN = ""
@@ -586,7 +583,7 @@ def arrange():
         return 1
     # 첫 보기만 기준 오른쪽에 연다. 표지 없는 hc: 패널이 있으면 그것도 보기 칸으로 세어 첫 보기로 보지 않는다
     if not VIEWS and not DOUBT and QUEUE:
-        r = open_at(ANCHOR, "right", "", *QUEUE[0].split())
+        r, _ = open_at(ANCHOR, "right", "", *QUEUE[0].split())
         if r != 0:
             if r != 2:
                 return 1
@@ -607,9 +604,9 @@ def arrange():
     for line in plan_lines():
         if (line[0] if line else "") != "close":
             continue
-        r = close_view(line[1])
+        r, found = close_view(line[1])
         if r == 0:
-            todo.append(CLOSED)
+            todo.append(found)
             continue
         if r != 1:
             rc = 1
@@ -629,14 +626,14 @@ def arrange():
             if i >= len(QUEUE):
                 sys.stderr.write("%s: QUEUE[%d]: unbound variable\n" % (SELF, i))
                 sys.exit(1)
-            r = open_at(item, line[2], line[3], *QUEUE[i].split())
+            r, new = open_at(item, line[2], line[3], *QUEUE[i].split())
             if r != 0:
                 if r != 2:
                     return 1
                 i += 1
                 rc = 1
                 break
-            made.append(NEW)
+            made.append(new)
             i += 1
     # 중간에 멈췄으면 남은 세션은 바둑판이 아니어도 열어 둔다. 다음 호출이 다시 놓는다.
     while i < len(QUEUE):
@@ -650,7 +647,7 @@ def arrange():
                 say("나눌 수 있는 보기 패널이 없어 남은 세션 %d개는 열지 않는다. herdr-view --all로 다시 연다" % (len(QUEUE) - i))
                 break
             line = ["split", ANCHOR, "right", ""]
-        r = open_at(line[1], line[2], line[3] if len(line) > 3 else "", *QUEUE[i].split())
+        r, _ = open_at(line[1], line[2], line[3] if len(line) > 3 else "", *QUEUE[i].split())
         if r != 0:
             if r != 2:
                 return 1
