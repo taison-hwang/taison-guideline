@@ -1,5 +1,6 @@
 """Focused regression tests for the watcher's end-report relay."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,8 @@ class EndReportTest(unittest.TestCase):
 import json, os, pathlib, sys
 root = pathlib.Path(os.environ['TEST_ROOT'])
 args = sys.argv[1:]
+if args[0] in os.environ.get('TEST_HC_FAILS', '').split():
+    sys.exit(1)
 if args[0] == 'ls':
     if '--all' in args:
         print(json.dumps({'terminals': [{'address': a} for a in json.loads((root / 'terminals.json').read_text())]}))
@@ -445,6 +448,111 @@ elif args[0] == 'send':
         self.run_watcher()
         self.assertIn("이전 완료는 최종 작업 완료가 아님", self.sent())
         self.assertIn("D-1", self.sent())
+
+    def markers(self):
+        return {p.name for p in (self.handoff / "watch/end-reports").iterdir()} - {"since"}
+
+    def marker(self, key):
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    def test_each_kind_of_notice_has_its_wording_and_its_once_only_key(self):
+        (self.handoff / "reports.tsv").write_text(
+            "epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\tmessage\n"
+            f"{self.now-30}\tt\tworker-1\ts1\t완료\tD-1\tabc\t\t[완료] D-1\n"
+            f"{self.now-10}\tt\tworker-3\ts3\t병합대기\tE-1\tdef\t\t\n"
+            f"{self.now-9}\tt\tworker-3\ts3\t차단\tE-2\t\t\t{'가' * 300}\n"
+        )
+        (self.handoff / "received.tsv").write_text(
+            "epoch\ttime\trole\tsession_id\ttag\ttask\tgrade\tverify\n"
+            f"{self.now-20}\tt\tworker-2\ts2\t배정\tD-1\t일반\t\n"
+        )
+        (self.root / "terminals.json").write_text(json.dumps({
+            "w9": {"address": "w9", "state": "finished", "finished_ms": (self.now-2)*1000, "signal": "SIGKILL",
+                   "labels": {"role": "worker-9"}},
+        }))
+        self.run_watcher()
+        self.assertEqual(self.sent(), "".join("commander-1 [종료 보고 누락] %s\n" % line for line in (
+            "worker-1 [완료] D-1 뒤 worker-2에 재배정됨. 이전 완료는 최종 작업 완료가 아님 · 다음 조치: 재배정 상태 확인",
+            "worker-3 [병합대기] E-1: [병합대기] E-1 def · 다음 조치: Orchestrator 보고 확인",
+            "worker-3 [차단] E-2: %s · 다음 조치: Orchestrator 보고 확인" % ("가" * 220),
+            "worker-9(w9) 세션 종료: SIGKILL; 작업 미기록. 세션 종료는 작업 완료가 아님 · 다음 조치: 작업 상태 확인",
+        )))
+        self.assertEqual(self.markers(), {self.marker(key) for key in (
+            f"reassign:2:{self.now-20}:D-1",
+            f"report:3:{self.now-10}:worker-3:E-1:병합대기",
+            f"report:4:{self.now-9}:worker-3:E-2:차단",
+            f"session:w9:{self.now-2}",
+        )})
+
+    def closing_reports(self, *ages):
+        (self.handoff / "reports.tsv").write_text(
+            "epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\tmessage\n"
+            + "".join(f"{self.now-age}\tt\tworker-1\ts1\t병합완료\tT-{age}\tabc\t\t\n" for age in ages))
+
+    def test_first_run_looks_back_an_hour_and_keeps_that_start(self):
+        self.closing_reports(4000, 100)
+        self.run_watcher()
+        since = int((self.handoff / "watch/end-reports/since").read_text())
+        self.assertTrue(self.now - 3600 <= since <= self.now - 3590)
+        self.assertIn("T-100", self.sent())
+        self.assertNotIn("T-4000", self.sent())
+        (self.handoff / "watch/end-reports/since").write_text(str(self.now - 5000))
+        self.run_watcher()
+        self.assertIn("T-4000", self.sent())
+        self.assertEqual(int((self.handoff / "watch/end-reports/since").read_text()), self.now - 5000)
+
+    def test_reports_wait_out_the_grace_period_and_the_first_run_looks_back_twice_that(self):
+        self.env["HERDR_ENDREPORT_GRACE"] = "2500"
+        self.closing_reports(5500, 4000, 100)
+        self.run_watcher()
+        since = int((self.handoff / "watch/end-reports/since").read_text())
+        self.assertTrue(self.now - 5000 <= since <= self.now - 4990)
+        self.assertEqual(self.sent().count("[종료 보고 누락]"), 1)
+        self.assertIn("T-4000", self.sent())
+
+    def test_unreadable_grace_is_no_grace(self):
+        self.env["HERDR_ENDREPORT_GRACE"] = "곧"
+        self.closing_reports(1)
+        self.run_watcher()
+        self.assertIn("T-1", self.sent())
+
+    def test_failed_send_queues_the_notice_once(self):
+        self.env["TEST_HC_FAILS"] = "send"
+        self.closing_reports(10)
+        self.run_watcher()
+        self.run_watcher()
+        pending = (self.handoff / "pending-decisions.md").read_text()
+        self.assertEqual(pending.count("[종료 보고 누락] worker-1 [병합완료] T-10: [병합완료] T-10 abc"), 1)
+        self.assertRegex(pending, r"\A- \d{4}-\d\d-\d\d \d\d:\d\d \[종료 보고 누락\] [^\n]* · 다음 조치: Orchestrator 보고 확인\n\Z")
+        self.assertEqual(self.sent(), "")
+
+    def test_terminal_that_cannot_be_read_is_skipped_and_reports_still_go_out(self):
+        self.env["TEST_HC_FAILS"] = "get"
+        (self.root / "terminals.json").write_text(json.dumps({
+            "w9": {"address": "w9", "state": "finished", "finished_ms": (self.now-2)*1000, "labels": {"role": "worker-9"}},
+        }))
+        self.closing_reports(10)
+        self.run_watcher()
+        self.assertEqual(self.sent().count("[종료 보고 누락]"), 1)
+        self.assertIn("T-10", self.sent())
+
+    def test_when_terminals_cannot_be_listed_reports_are_queued(self):
+        self.env["TEST_HC_FAILS"] = "ls"
+        self.closing_reports(10)
+        self.run_watcher()
+        self.assertIn("T-10", (self.handoff / "pending-decisions.md").read_text())
+        self.assertEqual(self.sent(), "")
+
+    def test_nothing_to_tell_writes_nothing_but_the_start(self):
+        self.run_watcher()
+        self.assertEqual(self.markers(), set())
+        self.assertEqual(self.sent(), "")
+        self.assertFalse((self.handoff / "pending-decisions.md").exists())
+
+    def test_missing_project_exits_2_and_says_which_variable(self):
+        env = {k: v for k, v in self.env.items() if k != "HERDR_PROJECT"}
+        done = subprocess.run([str(SCRIPT)], env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (2, "", "필요한 환경 변수가 없다: 'HERDR_PROJECT'\n"))
 
 
 if __name__ == "__main__":
