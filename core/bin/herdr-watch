@@ -334,34 +334,16 @@ def lost_with(last):
         return ""
 
 
-def check_orchestrator():
-    if live_count("orchestrator") != 0:
-        return
-    # 끝난 것만 본다. 방금 Commander가 새로 띄운 살아 있는 세션을 처리 끝으로 표시하지 않는다
-    done = [r for r in terminals("orchestrator", True) if r.get("state") == "finished"]
-    if not done:
-        return
-    last = done[-1]
-    addr = jq_str(last.get("address"))
-    handled = handled_mark(addr)
-    if os.path.exists(handled):
-        return
-    # hc kill은 HUP 뒤 SIGKILL로 올리므로 reason "killed"는 signal 9여도 사용자·Commander의 뜻이다
-    why = abnormal(last)
-    if not why:
-        code = last.get("exit_code")
-        try:
-            n = float(code) if isinstance(code, str) else code if isinstance(code, (int, float)) and code is not True and code is not False else 0
-        except ValueError:
-            n = 0
-        if last.get("reason") == "exited" and n != 0:
-            stop = ("[차단] Orchestrator(%s)가 끝 코드 %s 로 종료됐다. 모델 한도·시작 오류와 실제 세션 모델을 확인한다. "
-                    "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개하고 하한 미달 대체는 하지 않는다." % (addr, jq_str(code)))
-            log(stop)
-            report_recovery_stop(stop)
-            notify("[차단] Orchestrator 종료", stop)
-        touch(handled)
-        return
+def exit_number(t):
+    code = t.get("exit_code")
+    try:
+        return float(code) if isinstance(code, str) else code if isinstance(code, (int, float)) and not isinstance(code, bool) else 0
+    except ValueError:
+        return 0
+
+
+def recent_restarts():
+    """한 시간 안의 재기동 시도 수와, 차단 보고에 적을 그 수"""
     # macOS awk는 열지 못한 파일에서 END 전에 끝나 셸 판의 횟수가 빈 글이 된다(비교는 0으로 본다).
     try:
         with open(STATE + "/restarts", "rb") as fh:
@@ -375,19 +357,11 @@ def check_orchestrator():
         f = line.split()
         if h.awk_num(f[0] if f else "") > now() - 3600:
             recent += 1
-    shown = "" if text is None else str(recent)
-    if recent >= num(E["HERDR_WATCH_MAX_RESTARTS"]):
-        touch(handled)
-        log("Orchestrator(%s) %s — 한 시간 재기동 상한(%s)이라 띄우지 않음" % (addr, why, E["HERDR_WATCH_MAX_RESTARTS"]))
-        stop = ("[차단] Orchestrator(%s) %s 뒤 자동 재기동 %s회로 상한에 도달했다. 모델 한도·실제 세션 모델·메모리 상태를 확인하고, "
-                "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개한다. 하한 미달 대체는 금지한다." % (addr, why, shown))
-        report_recovery_stop(stop)
-        notify("[차단] Orchestrator 자동 재기동 중단", stop)
-        return
-    lost = lost_with(last)
-    task = ("재개 — 이전 Orchestrator(%s)가 %s로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: %s. "
-            "상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, "
-            "보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다." % (addr, why, lost or "없음"))
+    return recent, "" if text is None else str(recent)
+
+
+def restart_args(last, task):
+    """herdr-session에 넘길 인자와, 기록에 적을 요청 도구·모델·effort"""
     # 설정이 비어 있으면 이전 세션의 요청 도구·모델·effort를 보존한다. 실제 UI 모델은 argv로 판정할 수 없다.
     args = ["--no-commander", "--task", task]
     prev_tool, prev_model, prev_effort = prev_args(last)
@@ -399,6 +373,15 @@ def check_orchestrator():
         args.append(prev_tool)
     if chosen_tool == prev_tool and prev_effort and not E["HERDR_ORCHESTRATOR_EFFORT"]:
         args.append(prev_effort)
+    return args, "%s/%s/%s" % (chosen_tool, prev_model or "설정·기본값", prev_effort or "설정·기본값")
+
+
+def restart_orchestrator(last, addr, why):
+    lost = lost_with(last)
+    task = ("재개 — 이전 Orchestrator(%s)가 %s로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: %s. "
+            "상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, "
+            "보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다." % (addr, why, lost or "없음"))
+    args, requested = restart_args(last, task)
     # 시도는 성공·실패 모두 시간당 상한에 센다. 실패하면 처리 끝으로 표시하지 않아 다음 간격에 다시 시도한다
     try:
         with open(STATE + "/restarts", "a") as f:
@@ -408,22 +391,56 @@ def check_orchestrator():
         sys.stderr.write("%s: %s: %s\n" % (sys.argv[0], STATE + "/restarts", e.strerror))
     rc, new = capture([BIN + "/herdr-session"] + args, cwd=ROOT, env=dict(os.environ, HERDR_WATCH="0", PWD=ROOT))
     if rc == 0:
-        touch(handled)
+        touch(handled_mark(addr))
         # 이전 Orchestrator의 [CLEAR 요청]은 새 세션에 해당하지 않는다(재기동 메시지를 지우지 않게)
         rm(DIR + "/.orchestrator.clear-request")
-        log("Orchestrator(%s) %s — 다시 띄움: %s (요청 %s/%s/%s; 실제 화면 미확인)"
-            % (addr, why, new, chosen_tool, prev_model or "설정·기본값", prev_effort or "설정·기본값"))
+        log("Orchestrator(%s) %s — 다시 띄움: %s (요청 %s; 실제 화면 미확인)" % (addr, why, new, requested))
         notify("Orchestrator 자동 재기동", "%s로 끝난 Orchestrator(%s)를 다시 띄웠다(%s). 요청 모델·effort는 시작 명령에서 확인하고 "
                "실제 화면에서도 확인한다. 같이 끝난 세션: %s" % (why, addr, new.split("\n")[-1], lost or "없음"))
         return
     log("Orchestrator(%s) %s — 다시 띄우지 못함: %s" % (addr, why, new))
     if rc == 4:
-        touch(handled)
+        touch(handled_mark(addr))
         report_recovery_stop("[차단] Orchestrator(%s) %s 뒤 재기동 중지: %s Claude Opus/Fable 또는 Codex Sol/Astra 한도와 설정을 확인한다."
                              % (addr, why, new[:300]))
         notify("[차단] Orchestrator 재기동 중지", "%s로 끝난 Orchestrator(%s)를 다시 띄우지 못했다: %s" % (why, addr, new[:200]))
     else:
         notify("Orchestrator 재기동 실패", "%s로 끝난 Orchestrator(%s)를 다시 띄우지 못했다: %s" % (why, addr, new[:200]))
+
+
+def check_orchestrator():
+    if live_count("orchestrator") != 0:
+        return
+    # 끝난 것만 본다. 방금 Commander가 새로 띄운 살아 있는 세션을 처리 끝으로 표시하지 않는다
+    done = [r for r in terminals("orchestrator", True) if r.get("state") == "finished"]
+    if not done:
+        return
+    last = done[-1]
+    addr = jq_str(last.get("address"))
+    if os.path.exists(handled_mark(addr)):
+        return
+    # hc kill은 HUP 뒤 SIGKILL로 올리므로 reason "killed"는 signal 9여도 사용자·Commander의 뜻이다
+    why = abnormal(last)
+    if not why:
+        if last.get("reason") == "exited" and exit_number(last) != 0:
+            stop = ("[차단] Orchestrator(%s)가 끝 코드 %s 로 종료됐다. 모델 한도·시작 오류와 실제 세션 모델을 확인한다. "
+                    "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개하고 하한 미달 대체는 하지 않는다."
+                    % (addr, jq_str(last.get("exit_code"))))
+            log(stop)
+            report_recovery_stop(stop)
+            notify("[차단] Orchestrator 종료", stop)
+        touch(handled_mark(addr))
+        return
+    recent, shown = recent_restarts()
+    if recent >= num(E["HERDR_WATCH_MAX_RESTARTS"]):
+        touch(handled_mark(addr))
+        log("Orchestrator(%s) %s — 한 시간 재기동 상한(%s)이라 띄우지 않음" % (addr, why, E["HERDR_WATCH_MAX_RESTARTS"]))
+        stop = ("[차단] Orchestrator(%s) %s 뒤 자동 재기동 %s회로 상한에 도달했다. 모델 한도·실제 세션 모델·메모리 상태를 확인하고, "
+                "Claude Opus/Fable 또는 Codex Sol/Astra 중 사용 가능한 모델로 재개한다. 하한 미달 대체는 금지한다." % (addr, why, shown))
+        report_recovery_stop(stop)
+        notify("[차단] Orchestrator 자동 재기동 중단", stop)
+        return
+    restart_orchestrator(last, addr, why)
 
 
 def check_commander():
