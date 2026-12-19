@@ -739,56 +739,76 @@ def select_tab(panes_text):
     return "\n".join(out)
 
 
-def main(argv):
-    rc = 0
-    if argv == ["--all"]:
-        anchor = os.environ.get("HERDR_VIEW_ANCHOR") or os.environ.get("HERDR_PANE_ID") or ""
-        if not anchor:
-            say("기준 패널을 모른다. herdr 패널 안에서 실행하거나 HERDR_VIEW_ANCHOR를 준다")
+def project_name():
+    project = os.environ.get("HERDR_PROJECT", "")
+    if not project:
+        common = h.common_dir(BIN)
+        if common is None:
+            sys.stderr.write("프로젝트를 정하지 못했다\n")
             sys.exit(2)
-        project = os.environ.get("HERDR_PROJECT", "")
-        if not project:
-            common = h.common_dir(BIN)
-            if common is None:
-                sys.stderr.write("프로젝트를 정하지 못했다\n")
-                sys.exit(2)
-            project = os.path.basename(os.path.dirname(common))
-        r, listing = cmd(["hc", "ls", "--json", "--label", "project=" + project])
-        if r != 0:
-            say("hc ls 실패")
-            sys.exit(1)
-        prepare(anchor)
-        n = 0
-        d = parse(listing)
-        ts = d.get("terminals") if isinstance(d, dict) else None
-        addrs = []
-        for t in (ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []):
-            if t is None or isinstance(t, dict):
-                a = (t or {}).get("address")
-                addrs += (h.jq_text(a) if a is not None else "null").split()
-        for a in addrs:
-            r, got = cmd(["hc", "get", a, "--json"])
-            g = parse(got)
-            if r != 0 or (got.strip() and g is None):
-                rc = 1
-                continue
-            try:
-                role = h.jq_text(h.jq_alt(field(field(g, "labels"), "role")))
-            except ValueError:
-                rc = 1
-                continue
-            if not role or role == "commander":
-                continue
-            if want(a, role) != 0:
-                rc = 1
-            n += 1
-        if arrange() != 0:
+        project = os.path.basename(os.path.dirname(common))
+    return project
+
+
+def addresses(listing):
+    """hc ls --json 출력의 터미널 주소들"""
+    d = parse(listing)
+    ts = d.get("terminals") if isinstance(d, dict) else None
+    addrs = []
+    for t in (ts.values() if isinstance(ts, dict) else ts if isinstance(ts, list) else []):
+        if t is None or isinstance(t, dict):
+            a = (t or {}).get("address")
+            addrs += (h.jq_text(a) if a is not None else "null").split()
+    return addrs
+
+
+def role_of(addr):
+    """그 세션의 role 라벨(없으면 빈 글). 읽지 못하면 None"""
+    r, got = cmd(["hc", "get", addr, "--json"])
+    g = parse(got)
+    if r != 0 or (got.strip() and g is None):
+        return None
+    try:
+        return h.jq_text(h.jq_alt(field(field(g, "labels"), "role")))
+    except ValueError:
+        return None
+
+
+def view_all():
+    anchor = os.environ.get("HERDR_VIEW_ANCHOR") or os.environ.get("HERDR_PANE_ID") or ""
+    if not anchor:
+        say("기준 패널을 모른다. herdr 패널 안에서 실행하거나 HERDR_VIEW_ANCHOR를 준다")
+        sys.exit(2)
+    project = project_name()
+    r, listing = cmd(["hc", "ls", "--json", "--label", "project=" + project])
+    if r != 0:
+        say("hc ls 실패")
+        sys.exit(1)
+    prepare(anchor)
+    rc, n = 0, 0
+    for a in addresses(listing):
+        role = role_of(a)
+        if role is None:
             rc = 1
-        say("%s 세션 %d개 확인(기준 %s)" % (project, n, anchor))
-        sys.exit(rc)
+            continue
+        if not role or role == "commander":
+            continue
+        if want(a, role) != 0:
+            rc = 1
+        n += 1
+    if arrange() != 0:
+        rc = 1
+    say("%s 세션 %d개 확인(기준 %s)" % (project, n, anchor))
+    sys.exit(rc)
+
+
+def main(argv):
+    if argv == ["--all"]:
+        view_all()
     if len(argv) != 3:
         sys.exit(2 if h.say(USAGE, err=True) else 1)  # 셸 판은 set -e라 사용법을 쓰지 못하면 1로 끝났다
     prepare(argv[0])
+    rc = 0
     if want(argv[1], argv[2]) != 0:
         rc = 1
     if arrange() != 0:
