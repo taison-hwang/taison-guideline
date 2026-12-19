@@ -1299,7 +1299,7 @@ LEDGERS = {  # handoff 폴더의 장부(<이름>.tsv)와 그 머리 줄. 읽는 
 def ledger_append(folder, name, cells):
     """장부에 한 줄을 더한다. 빈 장부면 머리 줄을 먼저 쓴다"""
     with open(os.path.join(folder, name + ".tsv"), "a", encoding="utf-8", errors="surrogateescape") as f:
-        if f.tell() == 0:
+        if os.fstat(f.fileno()).st_size == 0:
             f.write("\t".join(LEDGERS[name]) + "\n")
         f.write("\t".join(cells) + "\n")
 

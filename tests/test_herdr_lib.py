@@ -193,6 +193,16 @@ class LedgerTest(unittest.TestCase):
             with open(os.path.join(d, "sessions.tsv"), "rb") as f:
                 self.assertEqual(f.read(), b"epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n1\tt\tworker-1\xff\n")
 
+    def test_ledger_that_cannot_tell_its_position_still_gets_the_head_line_and_the_row(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.mkfifo(os.path.join(d, "checks.tsv"))
+            reader = os.open(os.path.join(d, "checks.tsv"), os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                h.ledger_append(d, "checks", ["1", "t"])
+                self.assertEqual(os.read(reader, 4096), ("\t".join(h.LEDGERS["checks"]) + "\n1\tt\n").encode())
+            finally:
+                os.close(reader)
+
     def test_herdr_flow_reads_the_columns_the_ledgers_are_written_with(self):
         # herdr-flow는 herdr_lib를 가져오지 않아 칸 이름을 따로 갖는다
         flow = importlib.machinery.SourceFileLoader("herdr_flow", str(Path(h.__file__).with_name("herdr-flow"))).load_module()
