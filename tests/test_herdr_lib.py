@@ -110,6 +110,50 @@ class PathTest(unittest.TestCase):
             self.assertEqual(h.project_of_bin(self.root), "")
 
 
+class ShownRunTest(unittest.TestCase):
+    """h.capture·h.call·h.capture_git: 셸의 $(명령)·명령처럼 명령의 stderr를 가리지 않는 판(h.run·h.out·h.git은 2>/dev/null)"""
+
+    def py(self, body):
+        """body를 herdr_lib를 가져온 새 프로세스에서 돌려 (끝 코드, stdout, stderr)를 낸다. 명령의 stderr는 그 프로세스의 stderr로 간다"""
+        code = "import sys; sys.path.insert(0, %r); import herdr_lib as h\n%s" % (str(Path(h.__file__).parent), body)
+        p = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, timeout=30)
+        return p.returncode, p.stdout.decode(), p.stderr.decode()
+
+    def test_capture_gives_the_exit_code_and_stdout_without_its_last_newlines_and_lets_stderr_through(self):
+        self.assertEqual(self.py("print(h.capture(['sh', '-c', 'echo out; echo; echo; echo err >&2; exit 3']))"),
+                         (0, "(3, 'out')\n", "err\n"))
+
+    def test_quiet_capture_hides_stderr_and_a_missing_program(self):
+        self.assertEqual(self.py("print(h.capture(['sh', '-c', 'echo err >&2'], quiet_err=True), h.capture(['/no/such'], quiet_err=True))"),
+                         (0, "(0, '') (127, '')\n", ""))
+
+    def test_a_missing_program_is_reported_like_the_shell_and_ends_with_127(self):
+        self.assertEqual(self.py("print(h.capture(['/no/such']), h.call(['/no/such']))"),
+                         (0, "(127, '') 127\n", "/no/such: No such file or directory\n/no/such: No such file or directory\n"))
+
+    def test_a_command_killed_by_a_signal_ends_with_128_plus_the_signal(self):
+        self.assertEqual(self.py("print(h.capture(['sh', '-c', 'kill -TERM $$'])[0], h.call(['sh', '-c', 'kill -TERM $$']))"),
+                         (0, "143 143\n", ""))
+
+    def test_capture_writes_what_this_process_printed_before_the_command_runs(self):
+        self.assertEqual(self.py("sys.stdout.write('first '); h.call(['echo', 'second']); h.capture(['true'])"),
+                         (0, "first second\n", ""))
+
+    def test_call_shows_or_hides_the_commands_output_and_can_send_it_elsewhere(self):
+        self.assertEqual(self.py("print(h.call(['sh', '-c', 'echo o; echo e >&2; exit 4']))"), (0, "o\n4\n", "e\n"))
+        self.assertEqual(self.py("print(h.call(['sh', '-c', 'echo o; echo e >&2'], quiet_err=True, quiet_out=True))"), (0, "0\n", ""))
+        self.assertEqual(self.py("h.call(['echo', 'o'], stdout=2)"), (0, "", "o\n"))
+
+    def test_capture_git_gives_the_output_or_none_when_git_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = "import os; os.chdir(%r); os.environ['GIT_CEILING_DIRECTORIES'] = os.path.dirname(%r)\n" % (d, d)
+            rc, out, err = self.py(env + "print(h.capture_git('rev-parse', '--show-toplevel'))")
+            self.assertEqual((rc, out), (0, "None\n"))
+            self.assertTrue(err.startswith("fatal: "), err)
+            self.assertEqual(self.py(env + "print(h.capture_git('rev-parse', '--show-toplevel', quiet_err=True), h.capture_git('--version')[:11])"),
+                             (0, "None git version\n", ""))
+
+
 class FileToolsTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -73,41 +73,8 @@ def usage():
     h.show_usage(USAGE)
 
 
-def run(args, quiet_err=False, **kw):
-    """$(명령): (끝 코드, 끝 줄바꿈을 뗀 표준 출력). quiet_err면 2>/dev/null"""
-    h.flush()
-    kw.setdefault("stdout", subprocess.PIPE)
-    try:
-        p = subprocess.run(args, stderr=subprocess.DEVNULL if quiet_err else None, **kw)
-    except OSError as e:
-        if not quiet_err:
-            err("%s: %s" % (args[0], e.strerror))
-        return 127, ""
-    o = p.stdout.decode("utf-8", "surrogateescape") if p.stdout is not None else ""
-    return h.rc_of(p.returncode), h.chomp(o)
-
-
-def call(args, quiet_err=False, quiet_out=False, **kw):
-    """명령을 앞에서 돌린 끝 코드(출력은 그대로)"""
-    h.flush()
-    try:
-        p = subprocess.run(args, stdout=subprocess.DEVNULL if quiet_out else None,
-                           stderr=subprocess.DEVNULL if quiet_err else None, **kw)
-    except OSError as e:
-        if not quiet_err:
-            err("%s: %s" % (args[0], e.strerror))
-        return 127
-    return h.rc_of(p.returncode)
-
-
-def git(*args, quiet_err=False):
-    """$(git …): 실패하면 None"""
-    rc, o = run(["git"] + list(args), quiet_err=quiet_err)
-    return o if rc == 0 else None
-
-
 def hc_send(target, msg):
-    return call(["hc", "send", target, msg], quiet_out=True)
+    return h.call(["hc", "send", target, msg], quiet_out=True)
 
 
 def nap(secs):
@@ -185,7 +152,7 @@ ROLE, PROJECT = os.environ["HERDR_ROLE"], os.environ["HERDR_PROJECT"]
 
 
 def is_verify(pid):
-    rc, o = run(["ps", "-o", "command=", "-p", str(pid)], quiet_err=True)
+    rc, o = h.capture(["ps", "-o", "command=", "-p", str(pid)], quiet_err=True)
     return "herdr-verify" in o
 
 
@@ -232,10 +199,10 @@ def cancel_running(role):
 if mode == "cancel":
     cancel_running(cancel_role or ROLE)
 
-if call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
+if h.call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
     err("작업한 git 저장소 안에서 실행한다.")
     sys.exit(2)
-sha = git("rev-parse", "--verify", "--quiet", (sha or "HEAD") + "^{commit}")
+sha = h.capture_git("rev-parse", "--verify", "--quiet", (sha or "HEAD") + "^{commit}")
 if sha is None:
     err("커밋을 찾지 못했다: HEAD")
     sys.exit(2)
@@ -247,13 +214,13 @@ except OSError as e:
     err("mkdir: %s: %s" % (dir_ + "/verify", e.strerror))
 tsv = dir_ + "/verdicts.tsv"
 safe = h.safe(task)
-common = git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+common = h.capture_git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
 main = os.path.dirname(common)
 if criteria and mode != "status" and h.nonempty("%s/assign/%s/%s.txt" % (dir_, ROLE, safe)):
     err("[배정] 원문이 저장돼 있어 --criteria를 쓰지 않는다(수용 기준은 원문으로만 정한다): %s/assign/%s/%s.txt" % (dir_, ROLE, safe))
     sys.exit(2)
 
-base = git("merge-base", sha, git("-C", main, "rev-parse", "HEAD") or "")
+base = h.capture_git("merge-base", sha, h.capture_git("-C", main, "rev-parse", "HEAD") or "")
 if base is None:
     err("기본 브랜치와 갈라진 곳을 찾지 못했다")
     sys.exit(2)
@@ -286,7 +253,7 @@ if not patch:
     if mode == "status":
         say("NONE")
         sys.exit(0)
-    if call(["git", "diff-tree", "--quiet", base, sha]) == 0:
+    if h.call(["git", "diff-tree", "--quiet", base, sha]) == 0:
         err("기본 브랜치와 갈라진 곳(%s)과 이 커밋의 트리가 같아 검증할 변경이 없다." % base[:12])
         sys.exit(2)
     err("패치 값을 구하지 못했다(git patch-id --verbatim을 지원하는 git이 필요하다): %s..%s" % (base[:12], sha[:12]))
@@ -312,7 +279,7 @@ def verdict_of():
         r, s, rec, t = h.ifs_read(line, 4)
         if not r:
             continue
-        if t == "claude-agent" and call(["python3", AGENT_HOOK, "check", rec, r, task, patch], quiet_err=True, quiet_out=True) != 0:
+        if t == "claude-agent" and h.call(["python3", AGENT_HOOK, "check", rec, r, task, patch], quiet_err=True, quiet_out=True) != 0:
             continue
         return "%s %s %s" % (r, s, rec)
     return "NONE"
@@ -327,7 +294,7 @@ def probes_agent():
     """이 설정이면 내장 Agent로 검증하는지(--probe로 따로 불러 묻는다)"""
     env = dict(os.environ, HERDR_VERIFY_NOTIFY="")
     args = [BIN + "/herdr-verify", "--probe", "--sha", sha] + (["--criteria", criteria] if criteria else []) + [task]
-    return run(args, quiet_err=True, env=env)[1] == "agent"
+    return h.capture(args, quiet_err=True, env=env)[1] == "agent"
 
 
 def detach():
@@ -335,7 +302,7 @@ def detach():
     args = ["--sha", sha] + (["--focus", focus] if focus else []) + (["--criteria", criteria] if criteria else [])
     out = "%s/.%s.verify-%s-%s.out" % (dir_, ROLE, safe, sha[:12])
     env = dict(os.environ, HERDR_VERIFY_NOTIFY="1", HERDR_VERIFY_DETACHED="1")
-    if call([BIN + "/herdr-detach", out, BIN + "/herdr-verify"] + args + [task], quiet_out=True, env=env) != 0:
+    if h.call([BIN + "/herdr-detach", out, BIN + "/herdr-verify"] + args + [task], quiet_out=True, env=env) != 0:
         sys.exit(1)
     say("독립 검증을 뒤에서 돌린다(%s). 끝나면 이 세션에 [판정]이 온다. 출력: %s" % (sha[:12], out))
     sys.exit(0)
@@ -599,7 +566,7 @@ def read_spec(soft=False):
             return False
         err("[배정] 원문을 찾지 못했다(%s). --criteria <파일>로 [배정]의 목표·수용 기준을 그대로 넘긴다." % assign)
         sys.exit(2)
-    top = git("rev-parse", "--show-toplevel") or ""
+    top = h.capture_git("rev-parse", "--show-toplevel") or ""
     # macOS의 /var·/tmp는 /private/…의 링크라 git은 /private/…로, [배정]은 /var/…로 적을 수 있다. 긴 쪽부터 둘 다 지운다
     alt = top[len("/private"):] if top.startswith("/private/") else ""
     rows = h.awk_rows(assign) or []
@@ -745,7 +712,7 @@ def agent_stage(rid):
     if st == "pending":
         say("독립 검증(내장 Agent): %s %s · 요청 %s" % (task, sha[:12], rid))
         say("%s. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status %s 로 보거나 herdr-report로 보낸다." % (how, task))
-        qrc, ahead = run([BIN + "/herdr-queue", "ahead"], quiet_err=True)
+        qrc, ahead = h.capture([BIN + "/herdr-queue", "ahead"], quiet_err=True)
         if qrc == 0 and ahead.isdigit() and int(ahead) > 0:
             say("무거운 검사 대기열에 %s건이 있다. 검증자가 넣는 무거운 명령은 자리가 날 때까지 기다릴 수 있고, 기다린 시간도 이 요청의 수명에 든다(대기열은 herdr-queue 로 본다)." % ahead)
         sys.exit(8)
@@ -778,7 +745,7 @@ def meet_open_request():
     # worktree를 지운다
     # 이 실행이 내장 Agent로 검증할 때만 그 모델·effort를 넘긴다. codex로 검증할 실행이면 넘기지 않는다(앞서 대체로 만든 요청에
     # codex 모델을 넣지 않게)
-    rc, opened = run(["python3", AGENT_HOOK, "pending", areq, ROLE, task, patch, spec_sha] + ([model, effort] if agent else []))
+    rc, opened = h.capture(["python3", AGENT_HOOK, "pending", areq, ROLE, task, patch, spec_sha] + ([model, effort] if agent else []))
     if rc != 0:
         err("열린 내장 Agent 검증 요청을 확인하지 못했다(verify-agent.py pending 실패, 요청 폴더 %s). 검증 worktree를 건드리지 않고 멈춘다." % areq)
         sys.exit(2)
@@ -839,14 +806,14 @@ record = unused(record)  # 기다리는 동안 앞 시도가 같은 번호로 ER
 
 
 def remove_worktree():
-    if call(["git", "worktree", "remove", "--force", wt], quiet_err=True) != 0:
+    if h.call(["git", "worktree", "remove", "--force", wt], quiet_err=True) != 0:
         rm_rf(wt)
 
 
-call(["git", "worktree", "prune"], quiet_err=True)
+h.call(["git", "worktree", "prune"], quiet_err=True)
 if os.path.exists(wt):  # 잠금을 쥐었으니 남은 폴더는 끝난 검증의 것이다
     remove_worktree()
-if call(["git", "worktree", "add", "-q", "--detach", wt, sha]) != 0:
+if h.call(["git", "worktree", "add", "-q", "--detach", wt, sha]) != 0:
     err("검증용 worktree를 만들지 못했다: %s" % wt)
     sys.exit(2)
 # 끝날 때(끝 신호 포함)는 이 실행이 만든 폴더만 지운다. 표를 넣어 두고, 같은 경로에 다른 실행이 새로 만든 폴더면 남긴다
@@ -859,7 +826,7 @@ def cleanup():
         remove_worktree()
         if waitdir:
             rm_rf(waitdir)
-    call(["git", "worktree", "prune"], quiet_err=True)
+    h.call(["git", "worktree", "prune"], quiet_err=True)
     release()
 
 
@@ -895,7 +862,7 @@ def make_prompt():
     if last:
         lr, ls_, lp = h.ifs_read(last.split("\n")[0], 3)
         out += "\n[다시 검증] 같은 작업의 앞 판정은 %s(%s)이고 기록은 아래에 있다. 이번에는 그 차단 지적이 고쳐졌는지와, 고친 부분이 새 문제를 만들지 않았는지만 본다.\n" % (lr, ls_[:12])
-        if call(["git", "merge-base", "--is-ancestor", ls_, sha], quiet_err=True) == 0:
+        if h.call(["git", "merge-base", "--is-ancestor", ls_, sha], quiet_err=True) == 0:
             out += "고친 부분: git diff %s %s\n" % (ls_, sha)
         else:
             out += "앞 판정의 커밋이 이 커밋의 조상이 아니다(rebase). 전체 범위에서 지적 항목을 다시 본다.\n"
@@ -1085,7 +1052,7 @@ def session(agent_argv):
 
     # timeout이 만든 프로세스 묶음(그 PID)에 아직 산 것이 있으면(검증자가 띄운 대기열 명령 등) 끝내고 빌 때까지 기다린다
     def group_alive():
-        _rc, o = run(["ps", "-eo", "pgid=,stat="], quiet_err=True)
+        _rc, o = h.capture(["ps", "-eo", "pgid=,stat="], quiet_err=True)
         return any(len(x.split()) >= 2 and x.split()[0] == str(c) and not x.split()[1].startswith("Z") for x in o.split("\n"))
     if group_alive():
         try:
@@ -1261,8 +1228,8 @@ outcome = run_agent()
 if outcome.result == "ERROR" and tool == "codex" and outcome.rc != 124:
     if use_fallback("codex가 판정 없이 끝났다(끝 코드 %s)" % outcome.rc):
         failed = h.cat(record)
-        call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
-        call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
+        h.call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
+        h.call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
         h.write(wt + "/.herdr-owner", own + "\n")  # clean이 지운 표를 다시 넣는다: 보류(끝 코드 7)로 끝나도 이 실행이 worktree를 거둔다
         read_spec(soft=True)  # codex가 도는 사이 재배정됐으면 새 원문으로 요청을 만든다(옛 원문을 넘기지 않게)
         use_agent()  # 워커가 Claude Code면 내장 Agent로(쓸 수 없으면 보류)
