@@ -746,11 +746,10 @@ def agent_stage(rid):
 
 def agent_result(rid, st):
     """요청 ID, 끝 상태 → 그 결과를 알리고 끝낸다"""
-    global result, record, n, secs, tool, model, effort, rc, wait_s, why
+    global result, record, n, secs, rc, wait_s, why
     f = "%s/%s.json" % (areq, rid)
     result, record, n, secs = jq_r(f, "result", ""), jq_r(f, "record"), jq_r(f, "round"), jq_r(f, "seconds", h.Num("0"))
-    tool, model, effort, rc, wait_s, why = "claude-agent", jq_r(f, "model_used", jq_r_raw(f, "model")), \
-        jq_r(f, "effort_used", jq_r_raw(f, "effort")), 0, 0, ""
+    rc, wait_s, why = 0, 0, ""
     if st == "done":
         finish()
     if st == "expired":
@@ -760,16 +759,6 @@ def agent_result(rid, st):
         hold("요청 %s 이 시작 전에 닫혔다: %s(횟수·오류에 세지 않음). herdr-verify %s 를 다시 부른다."
              % (rid, jq_r(f, "why", "요청 수명이 지났다"), task))
     hold("요청 %s 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)." % rid)
-
-
-def jq_r_raw(path, key):
-    """'.a // .b'의 .b 값(jq_r의 alt로 넘긴다). 없으면 None"""
-    try:
-        for d in h.jq_load(read_bytes(path)):
-            return h.jq_index(d, key)
-    except (OSError, ValueError, h.JqError):
-        pass
-    return None
 
 
 # 같은 작업의 앞 판정(다른 패치). 있으면 지적한 항목과 고친 부분만 다시 본다
