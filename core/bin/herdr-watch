@@ -695,63 +695,79 @@ def check_poll():
         log("상태 조회: Commander(%s)에 보내지 못함" % cmd)
 
 
-def poll_cmd(argv):
-    """on|off|done|status"""
-    sub = argv.pop(0) if argv else "status"
-    idle, every, stall, goal = E["HERDR_POLL_IDLE"] or "300", E["HERDR_POLL_EVERY"] or "300", E["HERDR_POLL_STALL"] or "1800", ""
-    if sub == "on":
-        while argv:
-            a = argv.pop(0)
-            if a in ("--idle", "--every", "--stall"):
-                if not argv:
-                    sys.stderr.write("%s: $2: unbound variable\n" % SELF)
-                    sys.exit(1)
-                v = argv.pop(0)
-                idle, every, stall = (v, every, stall) if a == "--idle" else (idle, v, stall) if a == "--every" else (idle, every, v)
-            elif a.startswith("-"):
-                sys.stderr.write("모르는 옵션: %s\n" % a)
-                sys.exit(2)
-            else:
-                goal = a
-        if not re.fullmatch(r"[0-9]+", idle + every + stall):
-            sys.stderr.write("--idle·--every·--stall은 초 단위 숫자다\n")
+POLL_MARKS = (".last", ".snap", ".busy", ".same")
+
+
+def poll_on(argv):
+    opts = {"--idle": E["HERDR_POLL_IDLE"] or "300", "--every": E["HERDR_POLL_EVERY"] or "300", "--stall": E["HERDR_POLL_STALL"] or "1800"}
+    goal = ""
+    while argv:
+        a = argv.pop(0)
+        if a in opts:
+            if not argv:
+                sys.stderr.write("%s: $2: unbound variable\n" % SELF)
+                sys.exit(1)
+            opts[a] = argv.pop(0)
+        elif a.startswith("-"):
+            sys.stderr.write("모르는 옵션: %s\n" % a)
             sys.exit(2)
-        was, said = ("갱신", "이미 켜져 있어 설정을 바꿨다") if os.path.isfile(POLL) else ("켬", "켰다")
-        # 이미 켜져 있으면 설정만 바꾼다(한 프로젝트에 하나). 시작 시각은 지금으로 다시 잰다
-        # 목표는 작은따옴표로 감싼다. bash 3.2(macOS)의 %q는 한글을 깨진 바이트로 적어 sed·grep이 못 읽는다
-        write(POLL, "p_started=%d\np_idle=%s\np_every=%s\np_stall=%s\np_goal='%s'\n" % (now(), idle, every, stall, goal.replace("'", "'\\''")))
-        rm(POLL + ".last", POLL + ".snap", POLL + ".busy", POLL + ".same")
-        write(POLL + ".goal", (goal or "시작 계약") + "\n")
-        log("상태 조회 %s: 무입력 %s초 뒤 %s초 간격, 목표: %s" % (was, idle, every, goal or "시작 계약"))
-        print("상태 조회: %s — 사용자 입력이 %s초 없으면 %s초마다 Commander에 [상태 조회]를 보낸다" % (said, idle, every))
-        h.flush()
-        sys.exit(subprocess.run([SELF, "--ensure"]).returncode)
-    if sub in ("off", "done"):
-        why = " ".join(argv)
-        if sub == "done" and not why:
-            sys.stderr.write("--poll done \"<완료 근거>\"(최종 [완료]를 확인한 근거)를 적는다\n")
-            sys.exit(2)
-        p = poll_config()
-        if p is None:
-            print("상태 조회: 꺼져 있다")
-            sys.exit(0)
-        with open(STATE + "/poll.history", "a", encoding="utf-8", errors="surrogateescape") as f:
-            f.write("%s\t%s\t%s\t%s\n" % (h.now_iso(), sub, p["p_goal"], why))
-        rm(POLL, POLL + ".goal", POLL + ".last", POLL + ".snap", POLL + ".busy", POLL + ".same")
-        log("상태 조회 끝(%s): %s" % (sub, why or "사용자 중지"))
-        print("상태 조회: 끝냈다(%s)" % sub)
-        sys.exit(0)
-    if sub == "status":
-        p = poll_config()
-        if p:
-            t, inp, last = now(), num(h.cat(DIR + "/.commander.input")), num(h.cat(POLL + ".last"))
-            print("상태 조회: 켜짐 — 무입력 %s초 뒤 %s초 간격(변동 없으면 %s초까지 보내지 않음), 목표: %s"
-                  % (p["p_idle"], p["p_every"], p["p_stall"], p["p_goal"] or "시작 계약"))
-            print("  마지막 사용자 입력: %s · 마지막 조회: %s" % ("%d분 전" % int((t - inp) / 60) if inp > 0 else "없음",
-                                                       "%d분 전" % int((t - last) / 60) if last > 0 else "아직"))
         else:
-            print("상태 조회: 꺼짐")
+            goal = a
+    idle, every, stall = opts["--idle"], opts["--every"], opts["--stall"]
+    if not re.fullmatch(r"[0-9]+", idle + every + stall):
+        sys.stderr.write("--idle·--every·--stall은 초 단위 숫자다\n")
+        sys.exit(2)
+    was, said = ("갱신", "이미 켜져 있어 설정을 바꿨다") if os.path.isfile(POLL) else ("켬", "켰다")
+    # 이미 켜져 있으면 설정만 바꾼다(한 프로젝트에 하나). 시작 시각은 지금으로 다시 잰다
+    # 목표는 작은따옴표로 감싼다. bash 3.2(macOS)의 %q는 한글을 깨진 바이트로 적어 sed·grep이 못 읽는다
+    write(POLL, "p_started=%d\np_idle=%s\np_every=%s\np_stall=%s\np_goal='%s'\n" % (now(), idle, every, stall, goal.replace("'", "'\\''")))
+    rm(*(POLL + m for m in POLL_MARKS))
+    write(POLL + ".goal", (goal or "시작 계약") + "\n")
+    log("상태 조회 %s: 무입력 %s초 뒤 %s초 간격, 목표: %s" % (was, idle, every, goal or "시작 계약"))
+    print("상태 조회: %s — 사용자 입력이 %s초 없으면 %s초마다 Commander에 [상태 조회]를 보낸다" % (said, idle, every))
+    h.flush()
+    sys.exit(subprocess.run([SELF, "--ensure"]).returncode)
+
+
+def poll_off(sub, argv):
+    """off는 사용자 중지, done은 Commander가 최종 [완료]를 확인한 근거와 함께 끝낸다"""
+    why = " ".join(argv)
+    if sub == "done" and not why:
+        sys.stderr.write("--poll done \"<완료 근거>\"(최종 [완료]를 확인한 근거)를 적는다\n")
+        sys.exit(2)
+    p = poll_config()
+    if p is None:
+        print("상태 조회: 꺼져 있다")
         sys.exit(0)
+    with open(STATE + "/poll.history", "a", encoding="utf-8", errors="surrogateescape") as f:
+        f.write("%s\t%s\t%s\t%s\n" % (h.now_iso(), sub, p["p_goal"], why))
+    rm(POLL, POLL + ".goal", *(POLL + m for m in POLL_MARKS))
+    log("상태 조회 끝(%s): %s" % (sub, why or "사용자 중지"))
+    print("상태 조회: 끝냈다(%s)" % sub)
+    sys.exit(0)
+
+
+def poll_status():
+    p = poll_config()
+    if p:
+        t, inp, last = now(), num(h.cat(DIR + "/.commander.input")), num(h.cat(POLL + ".last"))
+        print("상태 조회: 켜짐 — 무입력 %s초 뒤 %s초 간격(변동 없으면 %s초까지 보내지 않음), 목표: %s"
+              % (p["p_idle"], p["p_every"], p["p_stall"], p["p_goal"] or "시작 계약"))
+        print("  마지막 사용자 입력: %s · 마지막 조회: %s" % ("%d분 전" % int((t - inp) / 60) if inp > 0 else "없음",
+                                                   "%d분 전" % int((t - last) / 60) if last > 0 else "아직"))
+    else:
+        print("상태 조회: 꺼짐")
+    sys.exit(0)
+
+
+def poll_cmd(argv):
+    sub = argv.pop(0) if argv else "status"
+    if sub == "on":
+        poll_on(argv)
+    if sub in ("off", "done"):
+        poll_off(sub, argv)
+    if sub == "status":
+        poll_status()
     sys.stderr.write("사용: herdr-watch --poll on [--idle 초] [--every 초] [--stall 초] [\"<목표>\"] | off | done \"<근거>\" | status\n")
     sys.exit(2)
 
