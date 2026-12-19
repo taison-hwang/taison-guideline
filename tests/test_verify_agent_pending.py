@@ -23,12 +23,12 @@ class PendingWithSeveralOpenRequestsTest(unittest.TestCase):
         (self.root / "handoff/demo/verify").mkdir()
         self.made = 0
 
-    def request(self, rid, status, patch):
+    def request(self, rid, status, patch, stored_id=...):
         """요청 파일을 만든다. 뒤에 만든 요청일수록 파일 시각이 늦다(pending은 만든 순서로 본다)."""
         self.made += 1
         path = self.folder / (rid + ".json")
         path.write_text(json.dumps({
-            "id": rid, "role": "worker-1", "task": "T-1", "base": "base", "sha": "sha-" + patch, "patch": patch, "round": 1,
+            "id": rid if stored_id is ... else stored_id, "role": "worker-1", "task": "T-1", "base": "base", "sha": "sha-" + patch, "patch": patch, "round": 1,
             "model": "fable", "effort": "medium", "status": status, "created": time.time(), "max_age": 600,
             "started": time.time(), "session_id": "session-1", "tool_use_id": "call-" + rid, "spec_sha256": "spec",
             "wt": str(self.root / ("wt-" + rid)), "common": str(self.root / "absent.git"),
@@ -70,6 +70,16 @@ class PendingWithSeveralOpenRequestsTest(unittest.TestCase):
         self.request("newer", "running", "patch-c")
         self.assertEqual(self.pending("patch-a"), "BUSY newer\n")
         self.assertEqual((self.status("older"), self.status("newer")), ("running", "running"))
+
+    def test_request_whose_id_was_lost_still_counts_as_open(self):
+        self.request("broken", "pending", "patch-a", stored_id=None)
+        self.request("other", "running", "patch-b")
+        self.assertEqual(self.pending("patch-a"), "OPEN None\n")
+        self.assertEqual(self.status("other"), "running")
+
+    def test_running_request_whose_id_was_lost_is_still_reported_busy(self):
+        self.request("broken", "running", "patch-b", stored_id=None)
+        self.assertEqual(self.pending("patch-a"), "BUSY None\n")
 
     def test_no_verdict_row_is_left_when_open_requests_are_only_reopened_or_superseded(self):
         self.request("first", "pending", "patch-a")

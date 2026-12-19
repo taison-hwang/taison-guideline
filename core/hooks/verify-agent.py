@@ -623,7 +623,7 @@ def check(record, result, task, patch):
 def pending(folder, role, task, patch, spec="", model="", effort=""):
     """표 S-E·S-F·S-M: 같은 역할·작업의 열린 요청을 잠금 안에서 정리한다. 같은 패치·같은 [배정] 원문(spec 해시)이면 OPEN <ID>,
     다른 패치나 바뀐 원문의 요청이 실행 중이면 BUSY <ID>. Agent 호출이 오류로 끝난 실행 중 요청은 닫고 둘 다 내지 않는다."""
-    open_id = busy_id = None
+    reopened, busy = [], []  # 요청의 id가 null로 깨져 있어도 "찾았다"와 구별되게 목록으로 든다
     with locked(folder):
         for p in sorted(glob.glob(os.path.join(folder, "*.json")), key=os.path.getmtime):
             r = load(p)
@@ -637,20 +637,19 @@ def pending(folder, role, task, patch, spec="", model="", effort=""):
             elif err:  # 표 S-M
                 close_failed(p, r, f"주 세션 기록에 남은 Agent 호출 결과가 오류다(실패 이벤트는 오지 않았다): {err}")
                 print(f"앞 검증 요청 {r['id']}은 Agent 호출이 오류로 끝나 ERROR로 닫았다(기록 {r['record']}).", file=sys.stderr)
-            elif same and open_id is None:
+            elif same and not reopened:
                 if model and not running and (r.get("model"), r.get("effort")) != (model, effort):
                     r.update(model=model, effort=effort)
                     save(p, r)
-                open_id = r["id"]
+                reopened.append(r["id"])
             elif running:  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)
-                if open_id is None:
-                    busy_id = r["id"]
+                busy.append(r["id"])
             else:
                 settle(p, r, status="superseded", finished=time.time())
-    if open_id is not None:
-        print(f"OPEN {open_id}")
-    elif busy_id is not None:
-        print(f"BUSY {busy_id}")
+    if reopened:
+        print(f"OPEN {reopened[0]}")
+    elif busy:
+        print(f"BUSY {busy[-1]}")
 
 
 def reclaim(path, dry=""):
