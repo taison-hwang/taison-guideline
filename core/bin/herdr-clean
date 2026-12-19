@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 # 하네스가 만든 캐시를 정리한다. 실행기가 PATH에 넣으므로 어느 폴더에서나 쓴다. herdr-check의 디스크 가드도 부른다.
-#   herdr-clean            이 프로젝트의 하네스 캐시를 지운다
-#   herdr-clean --dry-run  지울 것과 크기만 보여 준다
 # 지우는 것(하네스가 다시 만든다):
 #   - 검사용 worktree(~/.cache/herdr/check/<프로젝트>/*)와 검증용 worktree(~/.cache/herdr/verify/<프로젝트>/*) 중
 #     지금 쓰지 않는 것(잠금이 비어 있고, 열린 내장 Agent 검증 요청의 폴더도 아닌 것). 쓰는 중인 것은 건드리지 않는다
@@ -20,6 +18,11 @@ import sys
 
 sys.dont_write_bytecode = True
 import herdr_lib as h  # noqa: E402
+
+USAGE = """\
+herdr-clean            이 프로젝트의 하네스 캐시를 지운다
+herdr-clean --dry-run  지울 것과 크기만 보여 준다
+"""
 
 h.shell_stdio()
 
@@ -133,7 +136,7 @@ def main(argv):
     elif not argv:
         dry = False
     else:  # 모르는 인자(오타·--help)로 실제 정리를 돌리지 않는다
-        h.usage(__file__, 3, 4)
+        h.show_usage(USAGE)
     root = h.main_root() or os.path.abspath(os.path.join(h.BIN, "..", ".."))
     project = os.environ.get("HERDR_PROJECT") or os.path.basename(root)
     cache = os.path.join(h.cache_home(), "herdr")

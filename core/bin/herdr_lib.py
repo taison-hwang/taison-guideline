@@ -618,14 +618,19 @@ def flush():
             pass
 
 
-def usage(path, first, last, code=2, errexit=False):
-    """sed -n 'first,lastp' path | sed 's/^# *//' >&2; exit code. errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141,
+def show_usage(text, code=2, errexit=False):
+    """사용법 글을 >&2로 내고 code로 끝낸다(셸 판은 sed로 냈다). errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141,
     닫힌 출력에 쓰지 못하면 1로 끝난다"""
+    with external() as sed:
+        sys.stderr.write(text)
+    sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
+
+
+def usage(path, first, last, code=2, errexit=False):
+    """show_usage에 파일 머리 주석의 first~last 줄을 넘긴다. 줄 번호에 기대므로 새로 쓰지 않는다(herdr-check·herdr-verify가 쓴다)"""
     with open(path, encoding="utf-8") as f:
         lines = f.read().split("\n")[first - 1:last]
-    with external() as sed:
-        sys.stderr.write("".join(re.sub(r"^# *", "", x) + "\n" for x in lines))
-    sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
+    show_usage("".join(re.sub(r"^# *", "", x) + "\n" for x in lines), code, errexit)
 
 
 def say(msg, err=False):
