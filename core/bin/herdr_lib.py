@@ -455,6 +455,12 @@ _MAIN_PID = os.getpid()
 _pipe_broken = False
 
 
+def _die_by(sig):
+    """셸이 신호로 죽듯 그 신호의 기본 처리로 죽는다(부른 쪽이 끝 코드가 아니라 신호를 본다)"""
+    signal.signal(sig, signal.SIG_DFL)
+    os.kill(os.getpid(), sig)
+
+
 def broken_pipe():
     """읽는 쪽이 닫힌 파이프에 쓴 셸(bash 3.2 실측)은 그 자리에서 멈추고, EXIT trap이 있으면 돈 뒤 SIGPIPE로 죽는다(끝 코드 141).
     ( … ) & 자식은 EXIT trap을 물려받지 않는다. Python은 SIGPIPE를 무시한 채 시작하므로(자식 파이프의 EPIPE는 그대로 둔다)
@@ -466,8 +472,7 @@ def broken_pipe():
     if os.getpid() == _MAIN_PID:
         import atexit
         atexit._run_exitfuncs()
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-    os.kill(os.getpid(), signal.SIGPIPE)
+    _die_by(signal.SIGPIPE)
     os._exit(141)
 
 
@@ -608,8 +613,7 @@ class Children:
         def again():
             if cls.dying:
                 flush()
-                signal.signal(cls.dying, signal.SIG_DFL)
-                os.kill(os.getpid(), cls.dying)
+                _die_by(cls.dying)
 
         def on_signal(sig, _frame):
             p = cls.current
@@ -1185,8 +1189,7 @@ class ExitTrap:
                 f()
             flush()
             if cls.dying:
-                signal.signal(cls.dying, signal.SIG_DFL)
-                os.kill(os.getpid(), cls.dying)
+                _die_by(cls.dying)
         atexit.register(run)
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             if signal.getsignal(s) is not signal.SIG_IGN:

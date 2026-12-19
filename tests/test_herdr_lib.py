@@ -1,5 +1,8 @@
 """herdr_lib의 셸·jq 흉내 함수가 흉내 내는 도구(tail, [[ ]], jq)와 같은 값을 내는지."""
 
+import os
+import signal
+import subprocess
 import sys
 from pathlib import Path
 import unittest
@@ -44,6 +47,35 @@ class JqDumpTest(unittest.TestCase):
     def test_numbers_print_as_read_and_del_is_escaped(self):
         self.assertEqual(h.jq_dump({"n": h.Num("10"), "f": [h.Num("1.5")], "s": "a\x7f"}),
                          '{\n  "n": 10,\n  "f": [\n    1.5\n  ],\n  "s": "a\\u007f"\n}')
+
+
+class DieBySignalTest(unittest.TestCase):
+    """셸은 신호로 죽을 때 EXIT trap을 돈 뒤 그 신호로 죽는다. 부르는 쪽(herdr-timeout, 셸)은 끝 코드가 아니라 신호를 본다."""
+
+    def run_lib(self, body, **kw):
+        code = "import os, signal, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, %r)\nimport herdr_lib as h\n%s" % (
+            str(Path(h.__file__).parent), body)
+        return subprocess.run([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, **kw)
+
+    def test_exit_trap_runs_then_the_process_dies_by_the_same_signal(self):
+        done = self.run_lib("h.ExitTrap.install()\nh.ExitTrap.set(lambda: os.write(1, b'trap\\n'))\n"
+                            "os.kill(os.getpid(), signal.SIGTERM)\nos.write(1, b'after\\n')")
+        self.assertEqual((done.returncode, done.stdout), (-signal.SIGTERM, b"trap\n"))
+
+    def test_children_handler_runs_atexit_then_dies_by_the_same_signal(self):
+        done = self.run_lib("import atexit\nh.Children.install()\natexit.register(os.write, 1, b'atexit\\n')\n"
+                            "os.kill(os.getpid(), signal.SIGHUP)\nos.write(1, b'after\\n')")
+        self.assertEqual((done.returncode, done.stdout), (-signal.SIGHUP, b"atexit\n"))
+
+    def test_writing_to_a_closed_pipe_runs_atexit_then_dies_by_sigpipe(self):
+        r, w = os.pipe()
+        os.close(r)
+        try:
+            done = self.run_lib("import atexit\nh.shell_stdio()\natexit.register(os.write, 1, b'atexit\\n')\n"
+                                "sys.stderr.write('x\\n')\nos.write(1, b'after\\n')", stderr=w)
+        finally:
+            os.close(w)
+        self.assertEqual((done.returncode, done.stdout), (-signal.SIGPIPE, b"atexit\n"))
 
 
 if __name__ == "__main__":
