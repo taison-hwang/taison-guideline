@@ -33,7 +33,7 @@ HOME = os.path.expanduser("~")
 
 
 def handoff(project):
-    return os.path.join(HOME, ".claude", "herdr", "handoff", project)
+    return os.path.join(os.path.expanduser("~"), ".claude", "herdr", "handoff", project)
 
 
 def cache_home():
@@ -90,17 +90,15 @@ def git(*args, cwd=None):
     return out(["git"] + list(args), cwd=cwd)
 
 
-def common_dir(where=None):
-    return git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=where)
+def main_root(where=BIN):
+    """where가 든 저장소의 메인 체크아웃(worktree에서 불러도 같다). git 저장소가 아니면 None"""
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=where)
+    return os.path.dirname(common) if common is not None else None
 
 
 def project_of_bin(bin_dir=BIN):
     """HERDR_PROJECT, 없으면 이 파일이 든 저장소 이름. 정하지 못하면 빈 값"""
-    p = os.environ.get("HERDR_PROJECT", "")
-    if p:
-        return p
-    c = common_dir(bin_dir)
-    return os.path.basename(os.path.dirname(c)) if c else ""
+    return os.environ.get("HERDR_PROJECT", "") or os.path.basename(main_root(bin_dir) or "")
 
 
 # --- 파일
@@ -115,13 +113,32 @@ def read(path, default=""):
 
 
 def append(path, text):
-    with open(path, "a", encoding="utf-8") as f:
+    """printf … >> path. 명령 출력에서 온 UTF-8이 아닌 바이트(surrogateescape로 읽은 것)도 그대로 쓴다"""
+    with open(path, "a", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
 
 
 def write(path, text):
-    with open(path, "w", encoding="utf-8") as f:
+    """printf … > path. append와 같은 바이트 규칙"""
+    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
+
+
+def rm(*paths):
+    """rm -f"""
+    for p in paths:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+
+def nonempty(path):
+    """[ -s path ]"""
+    try:
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
 
 
 def chomp(s):
@@ -230,6 +247,34 @@ def hook_input():
     return _no_surrogates(d) if isinstance(d, dict) else {}
 
 
+def fail_open(main):
+    """hook의 끝: main()이 돌려준 끝 코드로 끝내고(없으면 0), hook 자체가 실패하면 도구 호출을 막지 않도록 0으로 끝낸다"""
+    try:
+        code = main()
+    except Exception:
+        code = 0
+    sys.exit(code or 0)
+
+
+_SPACE = " \t\n\r\v\f"
+_RELAYED_TAILS = (  # herdr-report 보고의 꼬리 "(<역할> <터미널> · … MM-DD HH:MM)", herdr-tell 전달의 꼬리 "(<보낸 쪽> YYYY-MM-DD HH:MM 보냄)"
+    r"\([a-z][a-z0-9-]* [^ ]* ·.*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\)[" + _SPACE + "]*$",
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} 보냄\)[" + _SPACE + "]*$",
+)
+
+
+def is_user_prompt(prompt):
+    """Commander에 들어온 글이 사용자가 친 것인가. 아닌 것: 에이전트 세션이 hc send로 보낸 글(<hc from="…">로 감싸 들어온다),
+    herdr-report 보고와 herdr-tell 전달(꼬리가 붙는다. 셸에서 보내면 감싸지 않는다), 감시자의 [상태 조회],
+    도구가 넣는 글(<environment_context>, <command-name> 등 <로 시작하는 것)"""
+    prompt = prompt.lstrip(_SPACE)
+    head = prompt[:200]
+    if not head or head.startswith(("<", "[상태 조회]", "# AGENTS.md")):
+        return False
+    tail = prompt[-200:].replace("\n", " ")
+    return not any(re.search(p, tail) for p in _RELAYED_TAILS)
+
+
 def _no_surrogates(v):
     """jq는 짝 없는 \\ud800 이스케이프를 U+FFFD로 읽는다"""
     if isinstance(v, str):
@@ -293,6 +338,16 @@ def load_env(defaults, names=(), keep_env=(), flags=""):
         if k in os.environ:
             os.environ[k] = v
     return got
+
+
+def env_file_zero(name):
+    """harness.env에 NAME=0 줄(따옴표 허용)이 있는가. 파일을 열지 못하면 None.
+    도구 호출마다 뜨는 hook이 스위치 하나를 볼 때 쓴다: load_env는 bash를 띄운다"""
+    try:
+        with open(ENV_FILE, encoding="utf-8", errors="replace") as f:
+            return any(re.match(r"%s=['\"]?0['\"]?\s*$" % name, line) for line in f)
+    except OSError:
+        return None
 
 
 _SHELL_OWN = ("SHLVL", "_", "PWD", "OLDPWD")
@@ -597,14 +652,19 @@ def flush():
             pass
 
 
-def usage(path, first, last, code=2, errexit=False):
-    """sed -n 'first,lastp' path | sed 's/^# *//' >&2; exit code. errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141,
+def show_usage(text, code=2, errexit=False):
+    """사용법 글을 >&2로 내고 code로 끝낸다(셸 판은 sed로 냈다). errexit는 set -e 셸: sed가 닫힌 파이프로 죽으면 141,
     닫힌 출력에 쓰지 못하면 1로 끝난다"""
+    with external() as sed:
+        sys.stderr.write(text)
+    sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
+
+
+def usage(path, first, last, code=2, errexit=False):
+    """show_usage에 파일 머리 주석의 first~last 줄을 넘긴다. 줄 번호에 기대므로 새로 쓰지 않는다(herdr-check·herdr-verify가 쓴다)"""
     with open(path, encoding="utf-8") as f:
         lines = f.read().split("\n")[first - 1:last]
-    with external() as sed:
-        sys.stderr.write("".join(re.sub(r"^# *", "", x) + "\n" for x in lines))
-    sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
+    show_usage("".join(re.sub(r"^# *", "", x) + "\n" for x in lines), code, errexit)
 
 
 def say(msg, err=False):
@@ -1193,6 +1253,28 @@ def awk_v(s):
             out.append("\\" + e)
             i += 2
     return "".join(out)
+
+
+def col(fields, i):
+    """awk의 $i: 없는 칸은 빈 값"""
+    return fields[i - 1] if len(fields) >= i else ""
+
+
+LEDGERS = {  # handoff 폴더의 장부(<이름>.tsv)와 그 머리 줄. 읽는 쪽이 칸 순서로 읽으므로 새 칸은 끝에 더한다
+    "sessions": ("epoch", "time", "role", "tool", "model", "session_id", "source", "transcript", "terminal"),
+    "received": ("epoch", "time", "role", "session_id", "tag", "task", "grade", "verify"),
+    "reports": ("epoch", "time", "role", "session_id", "tag", "task", "sha", "result", "message"),
+    "checks": ("epoch", "time", "role", "session_id", "sha", "result", "seconds", "queue_s"),
+    "verdicts": ("epoch", "time", "role", "task", "base", "sha", "patch", "result", "record", "tool", "model", "effort", "seconds"),
+}
+
+
+def ledger_append(folder, name, cells):
+    """장부에 한 줄을 더한다. 빈 장부면 머리 줄을 먼저 쓴다"""
+    with open(os.path.join(folder, name + ".tsv"), "a", encoding="utf-8", errors="surrogateescape") as f:
+        if f.tell() == 0:
+            f.write("\t".join(LEDGERS[name]) + "\n")
+        f.write("\t".join(cells) + "\n")
 
 
 def awk_rows(path):

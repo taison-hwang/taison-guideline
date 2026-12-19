@@ -1,11 +1,14 @@
-"""herdr_lib의 셸·jq 흉내 함수가 흉내 내는 도구(tail, [[ ]], jq)와 같은 값을 내는지."""
+"""herdr_lib의 셸·jq 흉내 함수가 흉내 내는 도구(tail, [[ ]], jq)와 같은 값을 내는지, 그리고 함께 쓰는 도구의 계약."""
 
+import importlib.machinery
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core/bin"))
@@ -76,6 +79,131 @@ class DieBySignalTest(unittest.TestCase):
         finally:
             os.close(w)
         self.assertEqual((done.returncode, done.stdout), (-signal.SIGPIPE, b"atexit\n"))
+
+
+class PathTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name)
+
+    def test_handoff_follows_the_home_of_the_moment(self):
+        with mock.patch.dict(os.environ, {"HOME": self.root}):
+            self.assertEqual(h.handoff("demo"), self.root + "/.claude/herdr/handoff/demo")
+
+    def test_main_root_is_the_main_checkout_even_from_a_worktree(self):
+        main, linked = self.root + "/main", self.root + "/linked"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", main]
+        subprocess.run(["git", "init", "-q", main], check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "c"], check=True)
+        subprocess.run(git + ["worktree", "add", "-q", linked], check=True, stderr=subprocess.DEVNULL)
+        os.mkdir(linked + "/sub")
+        self.assertEqual([h.main_root(d) for d in (main, linked, linked + "/sub")], [main] * 3)
+        with mock.patch.dict(os.environ, {"HERDR_PROJECT": ""}):
+            self.assertEqual(h.project_of_bin(linked), "main")
+        with mock.patch.dict(os.environ, {"HERDR_PROJECT": "named"}):
+            self.assertEqual(h.project_of_bin(linked), "named")
+
+    def test_outside_a_repository_there_is_no_main_root_and_no_project(self):
+        with mock.patch.dict(os.environ, {"HERDR_PROJECT": "", "GIT_CEILING_DIRECTORIES": os.path.dirname(self.root)}):
+            self.assertIsNone(h.main_root(self.root))
+            self.assertEqual(h.project_of_bin(self.root), "")
+
+
+class FileToolsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+
+    def test_write_and_append_keep_bytes_that_are_not_utf8(self):
+        path = os.path.join(self.dir, "f")
+        raw = b"\xed\x95\x9c \xff\n"
+        h.write(path, raw.decode("utf-8", "surrogateescape"))
+        h.append(path, raw.decode("utf-8", "surrogateescape"))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), raw * 2)
+
+    def test_rm_removes_what_is_there_and_ignores_the_rest(self):
+        there, folder = os.path.join(self.dir, "f"), os.path.join(self.dir, "d")
+        h.write(there, "x")
+        os.mkdir(folder)
+        h.rm(there, os.path.join(self.dir, "none"), folder)
+        self.assertEqual(os.listdir(self.dir), ["d"])
+
+    def test_nonempty_is_the_shells_dash_s(self):
+        empty, full = os.path.join(self.dir, "e"), os.path.join(self.dir, "f")
+        h.write(empty, "")
+        h.write(full, "x")
+        self.assertEqual([h.nonempty(p) for p in (empty, full, os.path.join(self.dir, "none"))], [False, True, False])
+
+
+class LedgerTest(unittest.TestCase):
+    def test_first_row_of_an_empty_ledger_comes_after_the_head_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "received.tsv"), "w").close()
+            for folder, name in ((d, "received"), (d, "received"), (d, "sessions")):
+                h.ledger_append(folder, name, ["1", "t", "worker-1\udcff"])
+            with open(os.path.join(d, "received.tsv"), "rb") as f:
+                self.assertEqual(f.read(), b"epoch\ttime\trole\tsession_id\ttag\ttask\tgrade\tverify\n" + b"1\tt\tworker-1\xff\n" * 2)
+            with open(os.path.join(d, "sessions.tsv"), "rb") as f:
+                self.assertEqual(f.read(), b"epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n1\tt\tworker-1\xff\n")
+
+    def test_herdr_flow_reads_the_columns_the_ledgers_are_written_with(self):
+        # herdr-flow는 herdr_lib를 가져오지 않아 칸 이름을 따로 갖는다
+        flow = importlib.machinery.SourceFileLoader("herdr_flow", str(Path(h.__file__).with_name("herdr-flow"))).load_module()
+        for name, columns in flow.SCHEMAS.items():
+            self.assertEqual(columns, h.LEDGERS[name][:len(columns)], name)
+
+    def test_col_is_awks_field(self):
+        self.assertEqual([h.col(["a", "b"], i) for i in (1, 2, 3)], ["a", "b", ""])
+
+
+class EnvFileZeroTest(unittest.TestCase):
+    def zero(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "harness.env")
+            if text is not None:
+                with open(path, "wb") as f:
+                    f.write(text)
+            with mock.patch.object(h, "ENV_FILE", path):
+                return h.env_file_zero("HERDR_X")
+
+    def test_only_a_whole_line_that_sets_zero_counts(self):
+        for text in (b"HERDR_X=0\n", b"A=1\nHERDR_X='0'\n", b'HERDR_X="0"  \n', b"HERDR_X=0", b"\xff\nHERDR_X=0\r\n"):
+            with self.subTest(text=text):
+                self.assertIs(self.zero(text), True)
+        for text in (b"", b"HERDR_X=1\n", b"HERDR_X=00\n", b"HERDR_X=0 # \xeb\x81\x94\n", b" HERDR_X=0\n", b"export HERDR_X=0\n",
+                     b"HERDR_XY=0\n"):
+            with self.subTest(text=text):
+                self.assertIs(self.zero(text), False)
+
+    def test_missing_file_is_none(self):
+        self.assertIsNone(self.zero(None))
+
+
+class FailOpenTest(unittest.TestCase):
+    def ends(self, body):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import herdr_lib as h\ndef main():\n    %s\nh.fail_open(main)" % body
+        return subprocess.run([sys.executable, "-B", "-c", code, str(Path(h.__file__).parent)], stderr=subprocess.PIPE).returncode
+
+    def test_ends_with_what_main_returns_and_lets_a_broken_hook_pass(self):
+        self.assertEqual([self.ends(body) for body in ("return 2", "return 0", "return None", "raise KeyError('x')", "sys.exit(2)")],
+                         [2, 0, 0, 0, 2])
+
+
+class UserPromptTest(unittest.TestCase):
+    def test_what_the_user_typed(self):
+        for prompt in ("진행 상황 알려줘", "\n  다음 작업 시작\n", "(참고) 03-01 10:00 에 회의", "보고 형식은 (worker-1 t1 · 12-01 10:00) 이런 꼴이다"):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(h.is_user_prompt(prompt))
+
+    def test_what_sessions_and_tools_put_in(self):
+        for prompt in ("", " \n\t", '<hc from="t1">[완료] A-1</hc>', "<environment_context>…", "[상태 조회] 12분 무입력", "# AGENTS.md\n…",
+                       "[완료] A-1 끝 (worker-1 t1 · 12-01 10:00)", "[완료] A-1\n끝 (worker-1 t1 · ctx 40% · 12-01 10:00)\n\n",
+                       "배정 바꿔 달라 (commander 2026-12-01 10:00 보냄)", "x" * 500 + " (orchestrator 2026-12-01 10:00 보냄) \n"):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(h.is_user_prompt(prompt))
 
 
 if __name__ == "__main__":

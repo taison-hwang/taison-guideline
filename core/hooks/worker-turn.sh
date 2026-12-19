@@ -75,18 +75,15 @@ def record_order(full, prompt, role, hd):
     verify = ""
     if tag == "배정" and re.search(r"독립\s*검증\s*:", full):
         verify = "" if re.search(r"독립\s*검증\s*:\s*(없음|안\s*함|하지\s*않음|-)", full) else "필요"
-    with open(os.path.join(hd, "received.tsv"), "a", encoding="utf-8") as f:
-        if f.tell() == 0:
-            f.write("epoch\ttime\trole\tsession_id\ttag\ttask\tgrade\tverify\n")
-        f.write("\t".join([str(int(time.time())), h.now_iso(), role, h.read(os.path.join(hd, ".%s.session" % role)),
-                           tag, task, grade, verify]) + "\n")
+    h.ledger_append(hd, "received", [str(int(time.time())), h.now_iso(), role, h.read(os.path.join(hd, ".%s.session" % role)),
+                                     tag, task, grade, verify])
     adir = os.path.join(hd, "assign", role)
     os.makedirs(adir, exist_ok=True)
     if tag == "병합":  # approve 방식의 [병합완료] 관문이 승인 줄을 본다
         h.write(os.path.join(adir, h.safe(task) + ".merge.txt"), full + "\n")
         return
     assignment = os.path.join(adir, h.safe(task) + ".txt")
-    if os.path.isfile(assignment) and os.path.getsize(assignment) > 0:
+    if h.nonempty(assignment):
         h.append(assignment, "\n\n--- 보완 배정 (%s) ---\n%s\n" % (h.now_iso(), full))
     else:
         h.write(assignment, full + "\n")
@@ -145,8 +142,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:  # hook이 실패해도 턴을 막지 않는다(셸 판의 exec 2>/dev/null)
-        pass
-    sys.exit(0)
+    h.fail_open(main)  # hook이 실패해도 턴을 막지 않는다(셸 판의 exec 2>/dev/null)

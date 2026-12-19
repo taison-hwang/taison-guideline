@@ -338,11 +338,7 @@ def git_files(cwd, *args):
 def guard_off():
     if os.environ.get("HERDR_ROLE_GUARD") is not None:
         return os.environ["HERDR_ROLE_GUARD"] == "0"
-    try:
-        with open(os.path.join(HERE, "..", "harness.env"), encoding="utf-8") as f:
-            return any(re.match(r"^HERDR_ROLE_GUARD=['\"]?0['\"]?\s*$", line) for line in f)
-    except OSError:
-        return False
+    return bool(herdr_lib.env_file_zero("HERDR_ROLE_GUARD"))
 
 
 def merge_acts(cmd):

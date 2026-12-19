@@ -27,10 +27,6 @@ def head(path, n=None, nbytes=None):
     return "".join(x + "\n" for x in s.split("\n")[:n])[:len(s)] if n else s
 
 
-def nonempty(path):
-    return os.path.isfile(path) and os.path.getsize(path) > 0
-
-
 def count_compacts(dirp, role, source):
     """새 세션과 /clear는 compact 횟수와 맥락 크기 기록을 지우고, 재개(resume)는 그대로 둔다"""
     compacts = os.path.join(dirp, ".%s.compacts" % role)
@@ -45,11 +41,7 @@ def count_compacts(dirp, role, source):
         except OSError:
             pass
     elif source != "resume":
-        for f in (compacts, os.path.join(dirp, ".%s.ctx" % role)):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+        h.rm(compacts, os.path.join(dirp, ".%s.ctx" % role))
 
 
 def log_session(dirp, role, source, data):
@@ -64,12 +56,9 @@ def log_session(dirp, role, source, data):
         tool = os.environ.get("HERDR_TOOL", "")
         if not tool:
             tool = "codex" if "/.codex/" in transcript else ("claude" if transcript else "")
-        row = "\t".join([str(int(time.time())), time.strftime("%Y-%m-%dT%H:%M:%S%z"), role, tool, model, sid, source,
-                         transcript, os.environ.get("HC_TERMINAL_ID", "")]).replace("\r", "") + "\n"
-        with open(os.path.join(dirp, "sessions.tsv"), "a", encoding="utf-8") as f:
-            if f.tell() == 0:
-                f.write("epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n")
-            f.write(row)
+        row = [str(int(time.time())), time.strftime("%Y-%m-%dT%H:%M:%S%z"), role, tool, model, sid, source,
+               transcript, os.environ.get("HC_TERMINAL_ID", "")]
+        h.ledger_append(dirp, "sessions", [cell.replace("\r", "") for cell in row])
         with open(os.path.join(dirp, ".%s.session" % role), "w") as f:
             f.write(sid + "\n")
     except OSError:
@@ -79,13 +68,13 @@ def log_session(dirp, role, source, data):
 def commander_notes(dirp):
     out = []
     pending = os.path.join(dirp, "pending-decisions.md")
-    if nonempty(pending):
+    if h.nonempty(pending):
         n = sum(1 for x in head(pending).split("\n") if x.startswith("- "))
         out.append("[전하지 못한 보고] Commander가 없는 동안 Orchestrator가 남긴 보고가 %d 건 있다(%s)." % (n, pending))
         out.append("먼저 그 파일을 읽어 [승인요청]을 사용자에게 전하고, [차단]은 실제 진행 불가로 구분해 알린다. 전한 줄은 "
                    "pending-decisions.done.md 끝으로 옮긴다(감시자가 이 파일이 비어 있지 않으면 계속 알린다).")
     update = os.path.join(dirp, "harness-update.md")
-    if nonempty(update):
+    if h.nonempty(update):
         out.append("[하네스 수정판] 이 프로젝트가 보고한 하네스 고장을 원본에서 고쳤다(%s). 읽고 Orchestrator에 그 파일 경로와 함께 "
                    "작업 경계에서 harness sync를 하라고 전한다." % update)
     if os.path.isfile(os.path.join(dirp, "watch", "poll")):
@@ -107,7 +96,7 @@ def role_notes(role, project, dirp):
            "같은 일을 다루는 전역 스킬(~/.agents/skills/operating-herdr-sessions, 다른 터미널·에이전트 관리 도구의 스킬)은 이 "
            "프로젝트에 적용되지 않으므로 목록에 보여도 쓰지 않는다. 표에 없는 herdr·hc 명령은 --help로 인자와 출력 형식을 확인한 뒤 부른다."]
     files = ["%s/.agents/project/%s.md" % (home, f) for f in ("instructions", role_file)]
-    notes = "".join(" " + f for f in files if nonempty(f))
+    notes = "".join(" " + f for f in files if h.nonempty(f))
     if notes:
         out.append("[프로젝트 지침] 이 프로젝트에만 해당하는 지침이다. 역할 문서 다음에 읽고 따른다:%s . 하네스 규칙과 다르면 진행 방식은 "
                    "하네스 규칙을, 도메인·코드 규약과 검사 명령은 이 지침을 따른다." % notes)

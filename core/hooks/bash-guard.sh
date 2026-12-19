@@ -165,11 +165,7 @@ def heavy_guard_on():
         return False
     if os.environ.get("HERDR_HEAVY_GUARD"):
         return os.environ["HERDR_HEAVY_GUARD"] != "0"
-    try:
-        with open(h.ENV_FILE, encoding="utf-8", errors="replace") as f:
-            return not any(re.match(r"^HERDR_HEAVY_GUARD=['\"]?0['\"]?[" + SP + "]*$", x.rstrip("\n")) for x in f)
-    except OSError:
-        return True
+    return not h.env_file_zero("HERDR_HEAVY_GUARD")
 
 
 def heavy_run(plain, cwd):
@@ -246,8 +242,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:  # 명령을 읽지 못하면 막지 않는다
-        pass
-    sys.exit(0)
+    h.fail_open(main)  # 명령을 읽지 못하면 막지 않는다
