@@ -168,7 +168,11 @@ HERDR_ENDREPORT_GRACE=300          # 종료 보고가 Commander에 전달될 때
   - 한계: 검증 에이전트는 워커와 같은 Claude Code 프로세스·사용 한도·권한 모드를 쓰고, 도는 동안 워커 세션이 기다린다. 환경 변수 `CLAUDE_CODE_EFFORT_LEVEL`이 있으면 effort가 그 값으로 바뀔 수 있다(기록의 effort 칸에 드러난다). Bash 막기는 명령 문자열 검사라 돌려 쓰면 빠져나갈 수 있고, 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 하네스는 구분하지 못한다. 헤드리스 세션(`codex`·`claude -p`)의 판정 줄은 이 막기에만 기댄다. 실행 시간과 대기열 대기를 나눠 재지 못해 요청 수명은 `HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX`다(넘겨 끝난 에이전트의 판정은 채택하지 않고 ERROR. 헤드리스 세션의 시간 초과와 같다). 워커가 그 안에 Agent를 부르지 않으면 요청은 다음에 다루는 호출이 줄 없이 닫는다. 실제 계정 quota를 소진하는 시험은 하지 않는다. 로컬 API fixture로 실제 Claude Code가 실패 이벤트를 내는 경로를 별도로 확인한다.
 - 독립 검증은 `timeout` 명령이 없는 기계(macOS 기본 bash 3.2)에서도 돈다. 실행·대기 상한은 `herdr-verify`의 감시 루프가 재어 검증 세션을 묶음째 끊고, `timeout`이 있으면 바깥 안전판으로 함께 쓴다. 검사 시간 제한(`HERDR_CHECK_TIMEOUT`)과 알림 명령(`HERDR_NOTIFY_CMD`, 20초)은 `timeout` 대신 `herdr-timeout`이 명령의 프로세스 묶음째 끊는다.
 - 기본 표: codex는 Commander `gpt-6.1-sol`/high, Orchestrator `gpt-6.2-astra`/medium, 워커 `gpt-6.1-sol`/high, 검증 `gpt-6.2-astra`/high. claude는 Commander `sonnet`/medium, Orchestrator `fable`/medium, 워커 `opus`/medium, 검증 `fable`/high. codex를 쓰지 못할 때의 대체 검증은 claude `fable`/medium.
-- Orchestrator 한도: harness.env에 Orchestrator 모델을 비워 기본값으로 띄울 때, 그 도구의 한도를 `HERDR_ORCHESTRATOR_LIMIT_PCT`(기본 95)% 이상 썼으면 한 단계 아래로 띄운다. codex는 `gpt-6.2-sol`/high, claude는 `opus`/high다. 그보다 아래 모델로는 바꾸지 않는다. 적어 둔 모델은 한도와 상관없이 그대로 쓴다. 감시자가 다시 띄울 때도 그때 한도로 다시 고르므로, 한도가 풀리면 기본값으로 돌아간다. 이 판 전에 띄운 Orchestrator는 옛 기본값을 정한 값으로 기록했으므로, 갱신 뒤 한 번 손으로 다시 띄운다. harness.env에 모델을 적어 둔 옛 설치는 `harness sync`가 그 사실을 알린다.
+- Claude 모델의 사용 한도(사용자 결정 2026-12-20): 한도가 실제로 차면(`You've hit your Fable limit`) 멈추지 않고 바로 아래 모델로 이어 간다. 순서는 `fable` → `opus` → `sonnet`이고, Orchestrator와 독립 검증은 `opus`까지만 내린다.
+  - 떠 있는 세션: `StopFailure` hook(`model-limit.py`)이 재설정 시각을 `~/.claude/herdr/model-limits/<모델>`에 적고, `herdr-step-down`이 모델 선택 창에서 이 세션만(`s`) 바꾼 뒤 `[모델 전환]`을 보낸다. `/model <이름>`은 사용자의 전역 기본 모델까지 바꾸므로 쓰지 않는다. 바꾸지 못하면 `[차단]`으로 알린다. 한도가 풀려도 그 세션은 되돌리지 않는다.
+  - 새 세션·검증: 한도가 풀릴 때까지 `harness.env`에 적은 모델이라도 아래 모델로 띄운다. 헤드리스 검증이 한도로 끝나면 같은 실행에서 아래 모델로 다시 돌리고, 내장 Agent 검증은 ERROR 한 번으로 남고 다음 `herdr-verify`가 아래 모델로 요청한다.
+  - 계정 전체(주간·5시간)의 한도는 모델을 바꿔도 풀리지 않으므로 사용자에게 알리기만 한다. 상태줄과 `--fallback-model`은 모델별 한도를 다루지 못한다(2.1.353 실측, 공식 문서).
+- Orchestrator 한도: harness.env에 Orchestrator 모델을 비워 기본값으로 띄울 때, 그 도구의 한도를 `HERDR_ORCHESTRATOR_LIMIT_PCT`(기본 95)% 이상 썼으면 한 단계 아래로 띄운다. codex는 `gpt-6.2-sol`/high, claude는 `opus`/high다. 그보다 아래 모델로는 바꾸지 않는다. 적어 둔 모델은 이 비율과 상관없이 그대로 쓴다. 감시자가 다시 띄울 때도 그때 한도로 다시 고르므로, 한도가 풀리면 기본값으로 돌아간다. 이 판 전에 띄운 Orchestrator는 옛 기본값을 정한 값으로 기록했으므로, 갱신 뒤 한 번 손으로 다시 띄운다. harness.env에 모델을 적어 둔 옛 설치는 `harness sync`가 그 사실을 알린다.
   - codex 한도는 최근 rollout 기록의 `rate_limits`로 읽는다. Claude Code는 한도를 상태줄 명령의 입력으로만 주므로, 상태줄 스크립트가 아래처럼 `~/.claude/herdr/claude-usage.json`에 남겨야 한다. 이 파일이 없거나 재설정 시각이 지났으면 한도를 모르는 것으로 보고 기본값으로 띄운다.
 
     ```bash
@@ -416,6 +420,8 @@ core/                 프로젝트에 복사되는 원본
   bin/herdr-queue     무거운 검사의 공용 대기열(자리·급함·시작 가드·메모리 상한)
   hooks/guard-kill.py 넓은 패턴으로 프로세스를 죽이는 명령(pkill·killall·pgrep→kill)을 막는 Bash 사전 hook
   bin/herdr-requeue   막은 배정의 뒷일: 세션을 정리하고 다시 넣거나 Orchestrator에 반려(hook이 부른다)
+  bin/herdr-step-down 사용 한도로 멈춘 Claude Code 세션을 바로 아래 모델로 바꿔 이어 가게 한다(model-limit.py가 부른다)
+  hooks/model-limit.py 사용 한도(StopFailure)를 적고 모델 전환을 시작하는 hook
   bin/herdr-verify    독립 검증 서브에이전트(패치별 판정, 도구 한도와 대체 도구, 워커 Claude Code + 검증 claude면 내장 Agent 요청)
   agents/             Claude Code 서브에이전트 정의(herdr-verifier: 내장 Agent 독립 검증. .claude/agents/에 놓는다)
   bin/herdr-scope     명령을 자기 systemd scope(cgroup)에서 돌린다
