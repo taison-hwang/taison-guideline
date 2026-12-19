@@ -103,6 +103,7 @@ ID_RE = re.compile(r"herdr-verify ([A-Za-z0-9._-]+)")
 VERDICT_RE = re.compile(r"판정:\s*(PASS|ISSUES|BLOCKED)")
 VERDICT_LINE = re.compile(r"[*_`\s]*판정:\s*(PASS|ISSUES|BLOCKED)[*_`\s.]*")  # 마지막 줄 전체가 판정 줄일 때만
 EVIDENCE = "herdr-agent-evidence:"
+ERROR_HEAD = "판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n"
 HANDBACK = "SubagentHandback"  # 서브에이전트가 최종 보고를 넘기는 도구. 이 호출이 그 실행을 끝낸다
 API_ERROR = "Agent terminated early due to an API error"  # Claude Code가 API 오류(사용 한도 등)로 끝난 Agent의 결과 앞에 붙이는 문구
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -153,20 +154,6 @@ def locked(folder):
 
 def alive(r):
     return time.time() <= r.get("created", 0) + r.get("max_age", 0)
-
-
-def close(path, r, why):
-    """잠금 안에서 부른다. pending은 줄 없이, running은 ERROR 줄을 남기고 expired. 낸 값 EXPIRED·ERROR."""
-    started = r.get("status") == "running"
-    r.update(status="expired", finished=time.time(), why=why)
-    if started:  # 에이전트를 띄웠는데 판정이 오지 않았다(수명 상한): 도구 원인이라 ERROR로 센다
-        with text_file(r["record"], "w") as f:
-            f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n검증 에이전트를 띄웠지만 판정이 기록되지 않았다: {why}\n")
-        append_tsv(r, "ERROR", r["model"], r["effort"], time.time() - r.get("started", time.time()))
-        r["result"] = "ERROR"
-    save(path, r)
-    remove_worktree(r)
-    return "ERROR" if started else "EXPIRED"
 
 
 def request_files():
@@ -387,18 +374,40 @@ def subagent_transcript(path):
     return p.startswith(root) and "/subagents/agent-" in p and p.endswith(".jsonl") and os.path.isfile(p)
 
 
-def close_failed(path, req, why, details=""):
-    """표 S-H·S-M. 잠금 안에서 부른다. 접수한 Agent 호출이 판정 없이 실패로 끝났다: ERROR 기록·줄을 남기고 done, 자기 worktree 정리."""
-    secs = time.time() - req.get("started", time.time())
+def elapsed(req):
+    return time.time() - req.get("started", time.time())
+
+
+def record_error(req, text):
+    """접수한 요청이 판정 없이 끝났다: ERROR 기록 파일과 verdicts.tsv 줄을 남긴다. 낸 값은 접수 뒤로 지난 초."""
+    secs = elapsed(req)
     with text_file(req["record"], "w") as f:
-        f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{why}\n")
-        if details:
-            f.write(details + "\n")
-        f.write(f"\n요청: {req['id']}\n세션: {req.get('session_id')}\n도구 호출: {req.get('tool_use_id')}\n")
+        f.write(ERROR_HEAD + text)
     append_tsv(req, "ERROR", req["model"], req["effort"], secs)
-    req.update(status="done", result="ERROR", seconds=int(secs + 0.5), finished=time.time(), why=why)
+    return secs
+
+
+def settle(path, req, **changes):
+    """잠금 안에서 부른다. 요청에 끝 상태를 적고 그 요청의 검증 worktree를 지운다. 판정·ERROR 줄은 이보다 먼저 남긴다."""
+    req.update(**changes)
     save(path, req)
     remove_worktree(req)
+
+
+def close(path, r, why):
+    """잠금 안에서 부른다. pending은 줄 없이, running은 ERROR 줄을 남기고 expired."""
+    if r.get("status") == "running":  # 에이전트를 띄웠는데 판정이 오지 않았다(수명 상한): 도구 원인이라 ERROR로 센다
+        record_error(r, f"검증 에이전트를 띄웠지만 판정이 기록되지 않았다: {why}\n")
+        settle(path, r, status="expired", finished=time.time(), why=why, result="ERROR")
+    else:
+        settle(path, r, status="expired", finished=time.time(), why=why)
+
+
+def close_failed(path, req, why, details=""):
+    """표 S-H·S-M. 잠금 안에서 부른다. 접수한 Agent 호출이 판정 없이 실패로 끝났다: ERROR 기록·줄을 남기고 done, 자기 worktree 정리."""
+    secs = record_error(req, f"{why}\n" + (details + "\n" if details else "")
+                        + f"\n요청: {req['id']}\n세션: {req.get('session_id')}\n도구 호출: {req.get('tool_use_id')}\n")
+    settle(path, req, status="done", result="ERROR", seconds=int(secs + 0.5), finished=time.time(), why=why)
 
 
 def fail(d):
@@ -529,7 +538,7 @@ def finish_stop(d, atp, meta, tuid, path, req):
                              "넘겨 끝나 판정을 채택하지 않았다.")
     model = t.model or meta.get("model") or req["model"]
     effort = meta.get("effort") or req["effort"]
-    secs = time.time() - req.get("started", time.time())
+    secs = elapsed(req)
     body = ""
     try:
         with text_file(req["out_file"], "r") as f:
@@ -539,7 +548,7 @@ def finish_stop(d, atp, meta, tuid, path, req):
     final = result or "ERROR"
     with text_file(req["record"], "w") as f:
         if not result:
-            f.write(f"판정 없음(ERROR, 검증 횟수에 세지 않음)\n\n{why}\n\n")
+            f.write(f"{ERROR_HEAD}{why}\n\n")
         elif not VERDICT_RE.match(body.lstrip()):
             f.write(f"판정: {result}\n\n")
         if body:
@@ -553,10 +562,8 @@ def finish_stop(d, atp, meta, tuid, path, req):
                                              "prompt_sha256": req["prompt_sha256"], "transcript": atp},
                                             ensure_ascii=False) + "\n")
     append_tsv(req, final, model, effort, secs)
-    req.update(status="done", result=final, agent_id=d.get("agent_id"), transcript=atp, model_used=model,
-               effort_used=effort, seconds=int(secs + 0.5), finished=time.time())
-    save(path, req)
-    remove_worktree(req)
+    settle(path, req, status="done", result=final, agent_id=d.get("agent_id"), transcript=atp, model_used=model,
+           effort_used=effort, seconds=int(secs + 0.5), finished=time.time())
 
 
 def check(record, result, task, patch):
@@ -625,9 +632,7 @@ def pending(folder, role, task, patch, spec="", model="", effort=""):
             elif r.get("status") == "running":  # 시작한 요청은 다른 호출이 닫지 않는다(그 에이전트의 판정을 기다린다)
                 out = out if out.startswith("OPEN") else f"BUSY {r['id']}"
             else:
-                r.update(status="superseded", finished=time.time())
-                save(p, r)
-                remove_worktree(r)
+                settle(p, r, status="superseded", finished=time.time())
     if out:
         print(out)
 
