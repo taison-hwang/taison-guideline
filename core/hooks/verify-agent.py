@@ -86,6 +86,7 @@ SubagentHandback 호출도, 글도 없는 멈춤은 S-L로 가므로 돌려보�
 import collections
 import contextlib
 import fcntl
+import functools
 import glob
 import hashlib
 import json
@@ -201,6 +202,7 @@ CALL_HOOK = re.compile(r"verify-agent\.py\S*\s+(pre|stop|fail|pending|reclaim)\b
 WRITERS = {"tee", "mv", "cp", "rm", "ln", "touch", "truncate", "dd", "install", "perl", "ruby", "node", "jq"}
 
 
+@functools.lru_cache(maxsize=None)
 def _role_guard():
     """명령 분해(heredoc 떼기, 따옴표를 아는 토큰 나누기)는 role-guard.py와 같은 것을 쓴다"""
     import importlib.util
