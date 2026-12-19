@@ -535,17 +535,29 @@ class RoleGuardTest(Repo):
 
 
 class ImportCostTest(unittest.TestCase):
-    """herdr_lib는 가져오는 데 hook 시작 시간의 절반이 들고, UTF-8이 아닌 로캘에서는 가져올 때 프로세스를 다시 띄운다."""
+    """hook은 도구 호출마다 뜬다. herdr_lib는 가져오는 데 hook 시작 시간의 절반이 들고, UTF-8이 아닌 로캘에서는
+    가져올 때 프로세스를 다시 띄워 표준 입력을 읽은 뒤에는 가져올 수 없다."""
 
-    def test_modules_read_on_every_tool_call_do_not_pull_herdr_lib(self):
-        code = ("import importlib.util, sys\n"
-                "sys.dont_write_bytecode = True\n"
-                "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
-                "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
-                "sys.exit('herdr_lib' in sys.modules)\n")
-        for file in (HOOKS / "role-guard.py", HOOKS / "guard-kill.py", HOOKS.parent / "bin/herdr_shell.py"):
-            with self.subTest(file=file.name):
-                self.assertEqual(subprocess.run([sys.executable, "-B", "-c", code, str(file)]).returncode, 0)
+    def imported(self, args, role=""):
+        env = dict(os.environ, HERDR_ROLE=role, HERDR_NOTIFY="0")
+        run = subprocess.run([sys.executable, "-B", "-X", "importtime", *map(str, args)], env=env, text=True,
+                             input='{"tool_name": "Bash", "tool_input": {"command": "ls"}}', capture_output=True)
+        self.assertEqual(run.returncode, 0, run.stderr[-300:])
+        return {line.rsplit("|", 1)[1].strip() for line in run.stderr.splitlines() if line.startswith("import time:")}
+
+    def test_role_guard_ends_before_its_imports_in_other_roles(self):
+        for role in ("", "commander", "worker-1"):
+            with self.subTest(role=role):
+                self.assertFalse({"herdr_lib", "herdr_shell", "subprocess"} & self.imported([HOOKS / "role-guard.py"], role))
+
+    def test_guard_kill_judges_without_harness_modules(self):
+        self.assertFalse({"herdr_lib", "herdr_shell"} & self.imported([HOOKS / "guard-kill.py"], "worker-1"))
+
+    def test_herdr_shell_does_not_pull_herdr_lib(self):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import herdr_shell"
+        got = self.imported(["-c", code, HOOKS.parent / "bin"])
+        self.assertIn("herdr_shell", got)
+        self.assertNotIn("herdr_lib", got)
 
 
 class GuardKillTest(Repo):

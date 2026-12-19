@@ -11,19 +11,24 @@ Orchestrator가 직접 써도 되는 곳(references/orchestrator.md 첫 문단):
   ~/.claude/herdr/ (세션 장부·배정 원문), ~/.claude/projects/*/memory/ (세션 자신의 메모리), /tmp(macOS의 /private/tmp 포함), /dev
 HERDR_ROLE_GUARD=0(harness.env)이면 막지 않는다.
 """
-import json
 import os
-import re
-import shlex
-import subprocess
 import sys
-from types import SimpleNamespace
+
+if __name__ == "__main__" and os.environ.get("HERDR_ROLE") != "orchestrator":
+    sys.exit(0)  # 다른 역할의 세션도 도구 호출마다 이 hook을 띄운다. 아래 import에 드는 시간(전체의 절반 이상)을 치르기 전에 끝낸다
+
+import json  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import subprocess  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "bin"))
 # verify-agent.py와 herdr-usage가 이 파일을 모듈로 읽어 여기서 보이는 이름(쪼개기 함수와 상수 포함)을 쓴다
 from herdr_shell import EDIT_TOOLS, REDIRECTS, SEPARATORS, WRAPPERS, report_broken, segments, strip_heredocs, tokens_of  # noqa: E402,F401
+import herdr_lib  # noqa: E402
 
 EDITING = EDIT_TOOLS | {"apply_patch"}
 CODE_EXT = re.compile(r"\.(go|ts|tsx|js|jsx|mjs|cjs|py|rs|java|kt|kts|swift|dart|rb|php|c|cc|cpp|h|hpp|cs|sql|css|scss|vue|svelte)$")
@@ -366,7 +371,6 @@ def merge_rule(cmd):
     commit, order, unreadable = merge_acts(cmd)
     if not (commit or order or unreadable):
         return None
-    import herdr_lib
     mode = herdr_lib.merge_mode(herdr_lib.ENV_FILE, quiet=True, timeout=5)
     if mode is None:
         return "harness.env의 HERDR_MERGE_MODE가 모르는 값이라 커밋과 [병합] 지시를 막는다. auto·approve·user 중 하나로 고친다." \
@@ -381,11 +385,8 @@ def merge_rule(cmd):
 
 
 def main():
-    if os.environ.get("HERDR_ROLE") != "orchestrator" or guard_off():
+    if guard_off():
         return 0
-    # 표준 입력을 읽기 전에 가져온다: herdr_lib는 UTF-8이 아닌 로캘이면 가져올 때 이 hook을 다시 띄우고, 그때 이미 읽은 입력은 사라진다.
-    # 다른 역할의 세션은 쓰지 않으므로(병합 방식 읽기뿐이다) 역할을 확인한 뒤에 가져온다
-    import herdr_lib  # noqa: F401
     raw = sys.stdin.read()
     try:
         return judge(json.loads(raw))
