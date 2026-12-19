@@ -279,16 +279,9 @@ def log_report(message, tag):
         if tag == "병합완료" and not sha and m:
             sha = m.group(1)
         result = "PASS" if re.search(r"독립 검증 (PASS)", message) else ""
-        tsv = dir_ + "/reports.tsv"
-        try:
-            empty = os.stat(tsv).st_size == 0
-        except OSError:
-            empty = True
-        if empty:
-            h.write(tsv, "epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\tmessage\n")
         summary = message.replace("\t", " ").replace("\n", " ").replace("\r", " ")
-        h.append(tsv, "\t".join([epoch(), h.now_iso(), ROLE, h.cat("%s/.%s.session" % (dir_, ROLE)), tag, task, sha, result,
-                                    summary[:300], ""]) + "\n")
+        h.ledger_append(dir_, "reports", [epoch(), h.now_iso(), ROLE, h.cat("%s/.%s.session" % (dir_, ROLE)), tag, task, sha, result,
+                                          summary[:300], ""])
     except OSError:
         pass
 
