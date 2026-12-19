@@ -85,7 +85,7 @@ def allowed_path(path, cwd=None):
         return bool(STATE_DOCS.search(p[len(root):])) and "/.worktrees/" not in p
     tmp = os.environ.get("TMPDIR", "/tmp").rstrip("/") or "/tmp"
     # macOS는 /tmp와 TMPDIR 폴더가 /private 아래로 가는 링크이고, Claude Code의 scratchpad는 /private/tmp/claude-<uid>/에 있다
-    if p.startswith(("/dev/", "/proc/", "/tmp/", "/private/tmp/", tmp + "/", os.path.realpath(tmp) + "/")) or p in ("/dev/null",):
+    if p.startswith(("/dev/", "/proc/", "/tmp/", "/private/tmp/", tmp + "/", os.path.realpath(tmp) + "/")):
         return True
     if p.startswith(os.path.join(home(), ".claude", "herdr") + "/"):
         return True
