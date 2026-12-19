@@ -37,6 +37,7 @@
 #   (겹치면 한 번)은 세지 않는다. 기다린 시간이 HERDR_VERIFY_WAIT_MAX를 넘어도 끊는다. 둘 다 끝 코드 124로 보고 ERROR로 적는다.
 #   timeout 명령은 있으면 바깥 안전판으로 쓴다. 없어도(macOS 기본) 감시 프로세스가 상한을 재어 묶음째 끊는다.
 # 이 명령·검증 세션 실행기·감시 프로세스는 셸 판처럼 따로 도는 프로세스(fork)다. 검증 세션의 묶음을 이 명령이 끝날 때 거둔다.
+import collections
 import glob
 import hashlib
 import json
@@ -298,10 +299,15 @@ if not patch:
     sys.exit(2)
 
 
+TSV_HEAD = "epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds"
+Row = collections.namedtuple("Row", TSV_HEAD.split("\t"))
+
+
 def tsv_rows():
-    """verdicts.tsv의 머리 줄 밖 줄들의 칸. 열지 못하면 빈 목록"""
+    """verdicts.tsv의 머리 줄 밖 줄들. 줄에 없는 칸은 빈 값이다. 열지 못하면 빈 목록"""
     rows = h.awk_rows(tsv) or []
-    return [r.split("\t") for r in rows[1:]]
+    blank = [""] * len(Row._fields)
+    return [Row(*(r.split("\t") + blank)[:len(blank)]) for r in rows[1:]]
 
 
 def col(f, i):
@@ -311,8 +317,8 @@ def col(f, i):
 def verdict_of():
     """같은 작업·같은 패치의 마지막 판정. ERROR(도구 오류)는 판정이 아니므로 건너뛴다.
     내장 Agent 줄(claude-agent)은 증거(요청·서브에이전트 기록·프롬프트 해시)가 맞을 때만 판정으로 본다(직접 쓴 줄은 건너뛴다)"""
-    lines = ["\t".join((col(f, 8), col(f, 6), col(f, 9), col(f, 10))) for f in tsv_rows()
-             if h.awk_eq(col(f, 4), task) and h.awk_eq(col(f, 7), patch) and col(f, 8) != "ERROR"]
+    lines = ["\t".join((v.result, v.sha, v.record, v.tool)) for v in tsv_rows()
+             if h.awk_eq(v.task, task) and h.awk_eq(v.patch, patch) and v.result != "ERROR"]
     for line in reversed(lines):
         r, s, rec, t = h.ifs_read(line, 4)
         if not r:
@@ -411,8 +417,8 @@ since_n = h.awk_num(since or "0")
 def count_rows(error):
     if h.awk_rows(tsv) is None:
         return ""
-    return str(sum(1 for f in tsv_rows() if h.awk_eq(col(f, 4), task) and h.awk_num(col(f, 1)) >= since_n
-                   and (col(f, 8) == "ERROR") == error))
+    return str(sum(1 for v in tsv_rows() if h.awk_eq(v.task, task) and h.awk_num(v.epoch) >= since_n
+                   and (v.result == "ERROR") == error))
 
 
 rounds = count_rows(False)
@@ -763,9 +769,9 @@ def agent_result(rid, st):
 # 같은 작업의 앞 판정(다른 패치). 있으면 지적한 항목과 고친 부분만 다시 본다
 last = ""
 if h.awk_rows(tsv) is not None:
-    for _f in tsv_rows():
-        if h.awk_eq(col(_f, 4), task) and col(_f, 8) != "ERROR":
-            last = "\t".join((col(_f, 8), col(_f, 6), col(_f, 9)))
+    for _v in tsv_rows():
+        if h.awk_eq(_v.task, task) and _v.result != "ERROR":
+            last = "\t".join((_v.result, _v.sha, _v.record))
 
 
 def unused(record):
@@ -1242,8 +1248,9 @@ if result == "ERROR" and tool == "codex" and rc != 124:
              % (rc, record, fallback_why, task))
 if not is_s(tsv):
     with open(tsv, "w", encoding="utf-8") as fh:
-        fh.write("epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n")
+        fh.write(TSV_HEAD + "\n")
 with open(tsv, "ab") as fh:
-    fh.write(("\t".join([str(int(time.time())), h.now_iso(), ROLE, task, base, sha, patch, result, record, tool, model, effort, secs]) + "\n")
+    fh.write(("\t".join(Row(epoch=str(int(time.time())), time=h.now_iso(), role=ROLE, task=task, base=base, sha=sha, patch=patch,
+                            result=result, record=record, tool=tool, model=model, effort=effort, seconds=secs)) + "\n")
              .encode("utf-8", "surrogateescape"))
 finish()
