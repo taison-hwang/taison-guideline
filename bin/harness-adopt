@@ -139,6 +139,10 @@ def allowed(path, sources):
     return re.fullmatch(r"docs/design/[a-z0-9][a-z0-9-]*\.md", path) is not None
 
 
+def quoted(title, text):
+    return f"## {title}\n\n````\n{text}\n````\n"
+
+
 def prompt(root, harness, sources, subs):
     policy = read(harness, "templates/adopt-instructions.md") or ""
     table = policy[policy.find("## 옮길 곳"):policy.find("## 찾은 파일")].strip()
@@ -171,15 +175,15 @@ def prompt(root, harness, sources, subs):
 """]
     for path in sources:
         note = " (링크라 바꾸지 않는다. files에 넣지 않는다)" if linked(root, path) else ""
-        parts.append(f"## 원문: {path}{note}\n\n````\n{read(root, path)}\n````\n")
+        parts.append(quoted(f"원문: {path}{note}", read(root, path)))
     for path in [f".agents/project/{n}" for n in ROLE_FILES] + ["intent.md"]:
         text = read(root, path)
         if text is not None:
-            parts.append(f"## 지금 있는 파일: {path}\n\n````\n{text}\n````\n")
+            parts.append(quoted(f"지금 있는 파일: {path}", text))
     found = assets(root)
     parts.append("## 하네스 밖 자산(바꾸지 않는다. 겹치는 자산 표에만 쓴다)\n\n" + ("\n".join(found) if found else "- 없음") + "\n")
     for path in subs:
-        parts.append(f"## 하위 폴더 지침(충돌만 본다): {path}\n\n````\n{read(root, path)}\n````\n")
+        parts.append(quoted(f"하위 폴더 지침(충돌만 본다): {path}", read(root, path)))
     if not block(agents):
         die("AGENTS.md에 하네스 표시 블록이 없다. 먼저 harness sync를 한다")
     return "\n".join(parts)
