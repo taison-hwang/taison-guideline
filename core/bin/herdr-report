@@ -150,6 +150,9 @@ class Job(collections.namedtuple("Job", "message task sha")):
     def kind(self):
         return upto_bracket(self.message)
 
+    def plus(self, label):
+        return self._replace(message="%s · %s" % (self.message, label))
+
 
 # --- 인자
 
@@ -996,10 +999,6 @@ def wait_child(pid):
             _reaped[pid] = 127
 
 
-if mode == "run":
-    bg_run(Job(message, task_of(message), bg_sha))
-
-
 def start_bg(job, base="", verify=""):
     """보고 [영향 검사 기준] [verify]. 그 커밋을 뒤에서 검사(와 독립 검증)하고 결과대로 보낸다. 기준이 없으면 전체 검사"""
     mark = run_mark(job)
@@ -1034,195 +1033,231 @@ def porcelain():
     return run(["git", "status", "--porcelain"])[1]
 
 
-gated = (message.startswith(("[완료]", "[병합완료]", "[병합대기]"))) and ROLE != "orchestrator"
-if gated:
-    if call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
-        err("%s는 작업한 git 저장소 안에서 보낸다." % upto_bracket(message))
+def refuse(code, msg):
+    err(msg)
+    sys.exit(code)
+
+
+def refuse_dirty(kind):
+    err("커밋 안 된 변경이 있어 %s를 보내지 않았다. 커밋하거나 정리한 뒤 다시 보낸다:" % kind)
+    call(["git", "status", "--short"], stdout=2)
+    sys.exit(1)
+
+
+def must_send(message):
+    if not send(message):
         sys.exit(1)
+
+
+def yield_to_running(job):
+    """같은 보고의 뒤 실행이 아직 돌면(판정이 막 기록돼 결과를 보내기 전 포함) 따로 보내지 않고 끝낸다. 결과는 그 실행이 한 번 보낸다"""
+    mark = run_mark(job)
+    if run_busy(mark):
+        sys.exit(0 if running_note(mark, job) else 1)
+
+
+def main_head_of(common):
+    return git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
+
+
+def gate_repo(kind):
+    """보고하는 자리가 이 하네스가 맡은 저장소인지 보고 그 저장소의 공용 .git 경로를 낸다"""
+    if call(["git", "rev-parse", "--show-toplevel"], quiet_err=True, quiet_out=True) != 0:
+        refuse(1, "%s는 작업한 git 저장소 안에서 보낸다." % kind)
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
     own = git("-C", BIN + "/../..", "rev-parse", "--path-format=absolute", "--git-common-dir", quiet_err=True) or ""
     if own and own != common and os.path.isfile(os.path.dirname(common) + "/.agents/harness.env"):  # 하네스가 따로 깔린 저장소는 그 검사 명령을 쓴다
-        err("지금 저장소(%s)는 자기 하네스가 있는 다른 프로젝트다. 이 세션 프로젝트(%s)의 검사가 맞지 않아 %s를 보내지 않았다. 그 저장소의 .agents/bin/herdr-report로 다시 보낸다."
-            % (os.path.dirname(common), own[:-len("/.git")] if own.endswith("/.git") else own, upto_bracket(message)))
-        sys.exit(2)
-    linked = (git("rev-parse", "--path-format=absolute", "--git-dir") or "") != common
+        refuse(2, "지금 저장소(%s)는 자기 하네스가 있는 다른 프로젝트다. 이 세션 프로젝트(%s)의 검사가 맞지 않아 %s를 보내지 않았다. 그 저장소의 .agents/bin/herdr-report로 다시 보낸다."
+               % (os.path.dirname(common), own[:-len("/.git")] if own.endswith("/.git") else own, kind))
+    return common
+
+
+def merge_approved(message):
+    """받은 [병합]에 "승인:" 줄이 있으면 참"""
+    # worker-turn이 [병합]에서 작업 ID를 자르는 규칙과 같다(글자 단위)
+    t = re.split(r"[,.:;—)(]", task_of(message))[0]
+    try:
+        with open("%s/assign/%s/%s.merge.txt" % (dir_, ROLE, h.safe(t)), "rb") as f:
+            return "승인:".encode() in f.read()
+    except OSError:
+        return False
+
+
+def gate_merge_mode(message, kind, linked):
+    """병합 방식(HERDR_MERGE_MODE)이 받지 않는 보고면 끝낸다"""
     merge = h.merge_mode(BIN + "/../harness.env")
     if merge is None:
         sys.exit(2)
-    kind = upto_bracket(message)
     if merge == "user" and kind == "[병합완료]":
-        err("병합 방식이 user라 워커는 기본 브랜치에 병합하지 않는다. 작업 브랜치를 원격에 올리고 [병합대기] <작업 ID> <PR 또는 브랜치>를 보낸다. 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
-        sys.exit(2)
+        refuse(2, "병합 방식이 user라 워커는 기본 브랜치에 병합하지 않는다. 작업 브랜치를 원격에 올리고 [병합대기] <작업 ID> <PR 또는 브랜치>를 보낸다. 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
     if merge in ("user", "approve") and kind == "[완료]" and not linked:
-        err("병합 방식이 %s라 기본 브랜치(메인 체크아웃)에 커밋하지 않는다. 작업 브랜치(docs/.worktrees/<이름>)에서 커밋하고 보낸다. 이미 커밋했으면 [차단]으로 알린다." % merge)
-        sys.exit(2)
-    if merge == "approve" and kind == "[병합완료]":
-        # worker-turn이 [병합]에서 작업 ID를 자르는 규칙과 같다(글자 단위)
-        t = re.split(r"[,.:;—)(]", task_of(message))[0]
-        try:
-            with open("%s/assign/%s/%s.merge.txt" % (dir_, ROLE, h.safe(t)), "rb") as f:
-                approved = "승인:".encode() in f.read()
-        except OSError:
-            approved = False
-        if not approved:
-            err("병합 방식이 approve인데 받은 [병합]에 \"승인:\" 줄(사용자 승인 근거)이 없다. 병합하지 않았으면 Orchestrator에 승인 줄이 있는 [병합]을 요청하고, 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
-            sys.exit(2)
+        refuse(2, "병합 방식이 %s라 기본 브랜치(메인 체크아웃)에 커밋하지 않는다. 작업 브랜치(docs/.worktrees/<이름>)에서 커밋하고 보낸다. 이미 커밋했으면 [차단]으로 알린다." % merge)
+    if merge == "approve" and kind == "[병합완료]" and not merge_approved(message):
+        refuse(2, "병합 방식이 approve인데 받은 [병합]에 \"승인:\" 줄(사용자 승인 근거)이 없다. 병합하지 않았으면 Orchestrator에 승인 줄이 있는 [병합]을 요청하고, 이미 병합했으면 되돌리지 말고 [차단]으로 알린다.")
     if merge in ("auto", "approve") and kind == "[병합대기]":
-        err("[병합대기]는 병합 방식 user에서만 쓴다. 지금은 %s다. [병합]을 받으면 병합하고 [병합완료]를 보낸다." % merge)
-        sys.exit(2)
-    if message.startswith("[병합대기]"):
-        # 사용자에게 넘기는 마지막 관문이다. 병합 뒤 전체 검사를 하네스가 돌릴 수 없으므로 여기서 전체 검사 PASS를 붙인다
-        if not linked:
-            err("[병합대기]는 작업 worktree(브랜치)에서 보낸다.")
-            sys.exit(2)
-        if porcelain():
-            err("커밋 안 된 변경이 있어 [병합대기]를 보내지 않았다. 커밋하거나 정리한 뒤 다시 보낸다:")
-            call(["git", "status", "--short"], stdout=2)
-            sys.exit(1)
-        target_sha, task = git("rev-parse", "HEAD") or "", task_of(message)
-        if run(["git", "remote"])[1] and (git("rev-parse", "--verify", "--quiet", "@{u}") or "") != target_sha:
-            err("원격에 올린 브랜치가 HEAD(%s)와 다르다. git push -u origin %s 로 올리고 PR을 연 뒤 보낸다." % (target_sha[:12], run(["git", "branch", "--show-current"])[1]))
-            sys.exit(1)
-        main_head = git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
-        if verify_of(task) == "필요" or code_verify(task, main_head):
-            vstate = verify_status(target_sha, task)
-            if verdict_of(vstate) != "PASS":
-                err("이 패치(%s)는 독립 검증 PASS가 없다. 먼저 [완료] 관문으로 판정을 받은 뒤 보낸다." % target_sha[:12])
-                sys.exit(1)
-            message = "%s · %s" % (message, verify_label(vstate))
-        mark = run_mark(Job(message, task, target_sha))
-        if run_busy(mark):
-            sys.exit(0 if running_note(mark, Job(message, task, target_sha)) else 1)
-        state = run([check, "--status-of", target_sha])[1]
-        if state.startswith("PASS "):
-            if not send("%s · %s" % (message, state_label(state))):
-                sys.exit(1)
-        elif state == "UNSET":
-            if not send(message + " · 검사 미설정"):
-                sys.exit(1)
-        else:
-            start_bg(Job(message, task, target_sha))
-        sys.exit(0)
-    if not linked and message.startswith("[완료]") and not porcelain():
-        err("메인 체크아웃의 커밋 없는 [완료]는 HEAD 전체 검사를 시작할 수 있다. 조사·확인만 한 작업은 [진행]으로 결과와 다음 조치를 보고한다.")
-        sys.exit(2)
-    main_head = None
-    if message.startswith("[병합완료]"):
-        # 병합한 SHA가 메인 체크아웃의 HEAD에 들어갔는지 보고, 그 SHA의 검사 기록을 붙인다
-        rest = message[len("[병합완료] "):] if message.startswith("[병합완료] ") else message
-        rest = rest.split(" ", 1)[1] if " " in rest else rest
-        given = rest.split(" ", 1)[0]
-        if not re.fullmatch(r"[0-9a-f]{7,40}", given):
-            err('사용법: herdr-report "[병합완료] <작업 ID> <병합한 SHA> <요약>"')
-            sys.exit(2)
-        target_sha = git("rev-parse", "--verify", "--quiet", given + "^{commit}")
-        if target_sha is None:
-            err("커밋을 찾지 못했다: %s" % given)
-            sys.exit(1)
-        main_head = git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
-        if call(["git", "merge-base", "--is-ancestor", target_sha, main_head]) != 0:
-            err("%s 이 메인 체크아웃의 HEAD(%s)에 없다. 병합한 뒤 보낸다." % (given, main_head[:12]))
-            sys.exit(1)
-    else:
-        if linked and porcelain():
-            err("커밋 안 된 변경이 있어 [완료]를 보내지 않았다. 커밋하거나 정리한 뒤 다시 보낸다:")
-            call(["git", "status", "--short"], stdout=2)
-            sys.exit(1)
-        target_sha = git("rev-parse", "HEAD") or ""
-        if not linked:
-            if porcelain():
-                err("메인 체크아웃의 커밋 안 된 변경은 검사와 보고에 들어가지 않는다. 커밋된 HEAD %s만 본다." % target_sha[:12])
-            if mode == "fg":
-                mode = "bg"  # 메인 체크아웃에서는 그 자리에서 검사하지 않는다
-    # 같은 보고의 뒤 실행이 아직 돌면(판정이 막 기록돼 결과를 보내기 전 포함) 여기서 따로 보내지 않는다. 결과는 그 실행이 한 번 보낸다
-    task = task_of(message)
-    mark = run_mark(Job(message, task, target_sha))
-    if run_busy(mark):
-        sys.exit(0 if running_note(mark, Job(message, task, target_sha)) else 1)
-    if linked and message.startswith("[완료]"):
-        state = run([check, "--status"])[1]
-    else:
-        state = run([check, "--status-of", target_sha])[1]
-    grade = grade_of(task)
-    if not main_head:
-        main_head = git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
-    if message.startswith("[병합완료]") and state.startswith(("LIGHT ", "AFFECTED ")):
+        refuse(2, "[병합대기]는 병합 방식 user에서만 쓴다. 지금은 %s다. [병합]을 받으면 병합하고 [병합완료]를 보낸다." % merge)
+
+
+def gate_merge_wait(message, common, linked):
+    """[병합대기]: 사용자에게 넘기는 마지막 관문이다. 병합 뒤 전체 검사를 하네스가 돌릴 수 없으므로 여기서 전체 검사 PASS를 붙인다"""
+    if not linked:
+        refuse(2, "[병합대기]는 작업 worktree(브랜치)에서 보낸다.")
+    if porcelain():
+        refuse_dirty("[병합대기]")
+    job = Job(message, task_of(message), git("rev-parse", "HEAD") or "")
+    if run(["git", "remote"])[1] and (git("rev-parse", "--verify", "--quiet", "@{u}") or "") != job.sha:
+        refuse(1, "원격에 올린 브랜치가 HEAD(%s)와 다르다. git push -u origin %s 로 올리고 PR을 연 뒤 보낸다." % (job.short, run(["git", "branch", "--show-current"])[1]))
+    main_head = main_head_of(common)
+    if verify_of(job.task) == "필요" or code_verify(job.task, main_head):
+        vstate = verify_status(job.sha, job.task)
+        if verdict_of(vstate) != "PASS":
+            refuse(1, "이 패치(%s)는 독립 검증 PASS가 없다. 먼저 [완료] 관문으로 판정을 받은 뒤 보낸다." % job.short)
+        job = job.plus(verify_label(vstate))
+    yield_to_running(job)
+    state = run([check, "--status-of", job.sha])[1]
+    if state.startswith("PASS "):
+        return job.plus(state_label(state)).message
+    if state == "UNSET":
+        return job.plus("검사 미설정").message
+    start_bg(job)
+    sys.exit(0)
+
+
+def gate_merged(message, common):
+    """[병합완료]: 병합한 SHA가 메인 체크아웃의 HEAD에 들어갔는지 보고, 그 SHA의 검사 기록을 붙인다"""
+    rest = message[len("[병합완료] "):] if message.startswith("[병합완료] ") else message
+    rest = rest.split(" ", 1)[1] if " " in rest else rest
+    given = rest.split(" ", 1)[0]
+    if not re.fullmatch(r"[0-9a-f]{7,40}", given):
+        refuse(2, '사용법: herdr-report "[병합완료] <작업 ID> <병합한 SHA> <요약>"')
+    sha = git("rev-parse", "--verify", "--quiet", given + "^{commit}")
+    if sha is None:
+        refuse(1, "커밋을 찾지 못했다: %s" % given)
+    main_head = main_head_of(common)
+    if call(["git", "merge-base", "--is-ancestor", sha, main_head]) != 0:
+        refuse(1, "%s 이 메인 체크아웃의 HEAD(%s)에 없다. 병합한 뒤 보낸다." % (given, main_head[:12]))
+    job = Job(message, task_of(message), sha)
+    yield_to_running(job)
+    state = run([check, "--status-of", sha])[1]
+    if state.startswith(("LIGHT ", "AFFECTED ")):
         # 영향·경량 검사만 거친 SHA는 병합을 막지 않는다. 기본 브랜치의 전체 검사를 뒤에서 돌린다
-        if not send("%s · %s · 전체 검사는 뒤에서" % (message, state_label(state))):
-            sys.exit(1)
-        after_merge(Job(message, task, target_sha))
+        must_send("%s · %s · 전체 검사는 뒤에서" % (message, state_label(state)))
+        after_merge(job)
         sys.exit(0)
-    base = main_head if linked and message.startswith("[완료]") else ""
-    need_verify, light = False, ""
-    if message.startswith("[완료]"):
-        if verify_of(task) == "필요":
-            need_verify = True
-        elif linked and code_verify(task, main_head):
-            need_verify = True
-    if need_verify and not verdict_of(verify_status(target_sha, task)):
-        if run([BIN + "/herdr-verify", "--probe", "--sha", target_sha, task], quiet_err=True)[1] == "agent":
+    if state == "UNSET":
+        return job.plus("검사 미설정").message
+    if state.startswith("PASS "):
+        return job.plus(state_label(state)).message
+    start_bg(job)
+    sys.exit(0)
+
+
+def light_label(state, main_head, sha):
+    """경량 작업의 바뀐 파일만 검사해(이미 통과했으면 돌리지 않는다) 보고에 붙일 표시를 낸다. 실패하면 끝낸다"""
+    rc = 0 if state.startswith("LIGHT ") else call([check, "--light", main_head])
+    if rc == 0:
+        return "가벼운 검사 PASS %s(경량)" % sha
+    if rc == 3:
+        return "가벼운 검사 미설정(경량, HERDR_CHECK_FILE_CMD 없음)"
+    refuse(1, "경량 검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다.")
+
+
+def checked_label(base):
+    """검사를 이 자리에서 돌려 보고에 붙일 표시를 낸다. 통과하지 못하면 끝낸다"""
+    rc = call([check, "--affected", base] if base else [check])
+    if rc == 0:
+        return state_label(run([check, "--status"])[1])
+    if rc == 3:
+        return "검사 미설정"
+    if rc == 5:
+        refuse(1, "디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). herdr-report \"[차단] <작업> 디스크 여유 부족 …\"로 올린다.")
+    refuse(1, "검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다. 고칠 수 없으면 [차단]으로 이유를 보낸다.")
+
+
+def gate_done(message, common, linked, bg):
+    """[완료]: 커밋 안 된 변경이 없고 지금 HEAD가 검사(와 필요하면 독립 검증)를 통과해야 보낸다"""
+    dirty = porcelain()
+    if not linked and not dirty:
+        refuse(2, "메인 체크아웃의 커밋 없는 [완료]는 HEAD 전체 검사를 시작할 수 있다. 조사·확인만 한 작업은 [진행]으로 결과와 다음 조치를 보고한다.")
+    if linked and dirty:
+        refuse_dirty("[완료]")
+    job = Job(message, task_of(message), git("rev-parse", "HEAD") or "")
+    if not linked:
+        err("메인 체크아웃의 커밋 안 된 변경은 검사와 보고에 들어가지 않는다. 커밋된 HEAD %s만 본다." % job.short)
+        bg = True  # 메인 체크아웃에서는 그 자리에서 검사하지 않는다
+    yield_to_running(job)
+    state = run([check, "--status"] if linked else [check, "--status-of", job.sha])[1]
+    grade = grade_of(job.task)
+    main_head = main_head_of(common)
+    base = main_head if linked else ""
+    need_verify = verify_of(job.task) == "필요" or (linked and code_verify(job.task, main_head))
+    if need_verify and not verdict_of(verify_status(job.sha, job.task)):
+        if run([BIN + "/herdr-verify", "--probe", "--sha", job.sha, job.task], quiet_err=True)[1] == "agent":
             # 내장 Agent로 검증할 패치(워커 Claude Code + 검증 claude, 또는 codex 실패로 넘어간 요청이 열려 있음)인데 판정이 없다:
             # 경량 검사·전체 검사·검증을 어느 것도 시작하지 않는다(스크립트는 Agent를 부를 수 없다). 작성 세션이 먼저 검증을 받는다
-            say("이 패치(%s)는 독립 검증 판정이 없다. 내장 Agent(herdr-verifier)로 검증한다: 먼저 herdr-verify %s 를 부르고 안내대로 Agent를 부른 뒤, 판정이 PASS면 같은 보고를 다시 보낸다. %s는 보내지 않았다."
-                % (target_sha[:12], task, upto_bracket(message)))
+            say("이 패치(%s)는 독립 검증 판정이 없다. 내장 Agent(herdr-verifier)로 검증한다: 먼저 herdr-verify %s 를 부르고 안내대로 Agent를 부른 뒤, 판정이 PASS면 같은 보고를 다시 보낸다. [완료]는 보내지 않았다."
+                % (job.short, job.task))
             sys.exit(3)
-    if grade == "경량" and not state.startswith("PASS ") and state != "UNSET":
-        if message.startswith("[완료]") and linked:
-            over = light_over(main_head)
-            if not over:
-                rc = 0 if state.startswith("LIGHT ") else call([check, "--light", main_head])
-                if rc == 0:
-                    light = " · 가벼운 검사 PASS %s(경량)" % target_sha
-                elif rc == 3:
-                    light = " · 가벼운 검사 미설정(경량, HERDR_CHECK_FILE_CMD 없음)"
-                else:
-                    err("경량 검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다.")
-                    sys.exit(1)
-                if not need_verify:
-                    sys.exit(0 if send(message + light) else 1)
-            else:
-                err("경량 기준을 넘어 일반 관문(전체 검사)으로 보낸다: %s" % over)
-                message = "%s · 경량 기준 초과(%s)" % (message, over)
+    light = ""
+    if grade == "경량" and linked and not state.startswith("PASS ") and state != "UNSET":
+        over = light_over(main_head)
+        if over:
+            err("경량 기준을 넘어 일반 관문(전체 검사)으로 보낸다: %s" % over)
+            job = job.plus("경량 기준 초과(%s)" % over)
+        else:
+            light = light_label(state, main_head, job.sha)
+            if not need_verify:
+                return job.plus(light).message
     if need_verify:
         # 독립 검증: 이 패치의 판정 PASS가 있어야 보낸다. 없으면 검사와 함께 뒤에서 검증 서브에이전트를 돌린다
         # shortcut: 판정 없는 경량은 뒤에서 가벼운 검사 대신 영향·전체 검사를 돈다. 경량이 잦아 느려지면 --bg-run에 경량 검사를 더한다
-        vstate = verify_status(target_sha, task)
+        vstate = verify_status(job.sha, job.task)
         if verdict_of(vstate) == "PASS":
             if light:
-                sys.exit(0 if send("%s%s · %s" % (message, light, verify_label(vstate))) else 1)
-            message = "%s · %s" % (message, verify_label(vstate))
+                return job.plus(light).plus(verify_label(vstate)).message
+            job = job.plus(verify_label(vstate))
         elif verdict_of(vstate):
-            err("이 패치는 독립 검증 %s였다(기록 %s). 고쳐 커밋한 뒤 다시 보낸다. 지적이 틀렸다고 보면 herdr-verify --focus로 근거를 넘기고, 실행할 수 없으면 [차단]으로 올린다."
-                % (verdict_of(vstate), record_of(vstate)))
-            sys.exit(1)
+            refuse(1, "이 패치는 독립 검증 %s였다(기록 %s). 고쳐 커밋한 뒤 다시 보낸다. 지적이 틀렸다고 보면 herdr-verify --focus로 근거를 넘기고, 실행할 수 없으면 [차단]으로 올린다."
+                   % (verdict_of(vstate), record_of(vstate)))
         else:
-            start_bg(Job(message, task, target_sha), base, "verify")
+            start_bg(job, base, "verify")
             if linked:
                 say("그동안 같은 묶음의 다음 작업을 이 커밋 위에서 이어 해도 된다. 이 커밋은 고치거나 rebase하지 않는다.")
             sys.exit(0)
     if state == "UNSET":
-        message += " · 검사 미설정"
-    elif state.startswith(("PASS ", "AFFECTED ")):
-        message = "%s · %s" % (message, state_label(state))
-    else:
-        if mode == "bg" or message.startswith("[병합완료]"):
-            start_bg(Job(message, task, target_sha), base)
-            if message.startswith("[완료]") and linked:
-                say("그동안 같은 묶음의 다음 작업을 이 커밋 위에서 이어 해도 된다. 이 커밋은 고치거나 rebase하지 않는다.")
-            sys.exit(0)
-        rc = call([check, "--affected", base] if base else [check])
-        if rc == 0:
-            message = "%s · %s" % (message, state_label(run([check, "--status"])[1]))
-        elif rc == 3:
-            message += " · 검사 미설정"
-        elif rc == 5:
-            err("디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). herdr-report \"[차단] <작업> 디스크 여유 부족 …\"로 올린다.")
-            sys.exit(1)
-        else:
-            err("검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다. 고칠 수 없으면 [차단]으로 이유를 보낸다.")
-            sys.exit(1)
-elif mode == "bg":
-    err("--bg는 워커의 [완료]에만 쓴다.")
-    sys.exit(2)
-if not send(message):
-    sys.exit(1)
+        return job.plus("검사 미설정").message
+    if state.startswith(("PASS ", "AFFECTED ")):
+        return job.plus(state_label(state)).message
+    if bg:
+        start_bg(job, base)
+        if linked:
+            say("그동안 같은 묶음의 다음 작업을 이 커밋 위에서 이어 해도 된다. 이 커밋은 고치거나 rebase하지 않는다.")
+        sys.exit(0)
+    return job.plus(checked_label(base)).message
+
+
+def gate(message, bg):
+    """워커의 [완료]·[병합완료]·[병합대기]가 보내기 전에 거치는 관문. 보낼 글을 낸다. 거절하거나 뒤 실행에 넘기면 여기서 끝낸다"""
+    kind = upto_bracket(message)
+    common = gate_repo(kind)
+    linked = (git("rev-parse", "--path-format=absolute", "--git-dir") or "") != common
+    gate_merge_mode(message, kind, linked)
+    if kind == "[병합대기]":
+        return gate_merge_wait(message, common, linked)
+    if kind == "[병합완료]":
+        return gate_merged(message, common)
+    return gate_done(message, common, linked, bg)
+
+
+def main():
+    if mode == "run":
+        bg_run(Job(message, task_of(message), bg_sha))
+    report = message
+    if message.startswith(("[완료]", "[병합완료]", "[병합대기]")) and ROLE != "orchestrator":
+        report = gate(message, mode == "bg")
+    elif mode == "bg":
+        refuse(2, "--bg는 워커의 [완료]에만 쓴다.")
+    must_send(report)
+
+
+main()
