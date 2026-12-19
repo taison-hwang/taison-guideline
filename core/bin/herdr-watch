@@ -611,17 +611,9 @@ def poll_changes(old, new):
     return "; ".join(out)
 
 
-def transcript_input():
-    """Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다"""
-    f = ""
-    for r in tsv_rows(DIR + "/sessions.tsv"):
-        if col(r, 3) == "commander" and col(r, 8) != "":
-            f = col(r, 8)
-    if not os.path.isfile(f):
-        return 0
-    with open(f, "rb") as fh:
-        text = h.tail_bytes(fh.read(), 4000).decode("utf-8", "surrogateescape")
-    # Claude: type user의 글(도구 결과·isMeta 제외). Codex: 역할 user의 message. 끝에서부터 같은 규칙(commander-input.sh)으로 고른다
+def user_prompts(text):
+    """대화 기록 글 → 사용자 쪽 글 [{"ts": epoch, "prompt": 글}](오래된 순). 읽다 틀리면 그 앞까지"""
+    # Claude: type user의 글(도구 결과·isMeta 제외). Codex: 역할 user의 message
     picked = []
     vals, _ = parse_json(text)
     try:
@@ -642,13 +634,31 @@ def transcript_input():
                 picked.append({"ts": ts, "prompt": prompt})
     except (ValueError, TypeError):
         pass
-    for item in reversed(picked[-200:]):
-        h.flush()
-        try:
-            p = subprocess.run([BIN + "/../hooks/commander-input.sh", "--classify"], input=h.jq_json(item, compact=True).encode("utf-8", "surrogateescape"))
-        except OSError:
-            continue
-        if p.returncode == 0:
+    return picked
+
+
+def is_user_input(item):
+    """hook(commander-input.sh)과 같은 규칙으로 사용자가 친 글인지 가린다"""
+    h.flush()
+    try:
+        return subprocess.run([BIN + "/../hooks/commander-input.sh", "--classify"],
+                              input=h.jq_json(item, compact=True).encode("utf-8", "surrogateescape")).returncode == 0
+    except OSError:
+        return False
+
+
+def transcript_input():
+    """Commander 대화 기록에서 마지막 사용자 입력 시각(epoch). hook을 읽기 전에 뜬 세션도 잰다"""
+    f = ""
+    for r in tsv_rows(DIR + "/sessions.tsv"):
+        if col(r, 3) == "commander" and col(r, 8) != "":
+            f = col(r, 8)
+    if not os.path.isfile(f):
+        return 0
+    with open(f, "rb") as fh:
+        text = h.tail_bytes(fh.read(), 4000).decode("utf-8", "surrogateescape")
+    for item in reversed(user_prompts(text)[-200:]):
+        if is_user_input(item):
             return item["ts"]
     return 0
 
@@ -918,6 +928,28 @@ def ensure():
     print("감시자: 띄움(setsid, hc holder와 같이 끝날 수 있다)")
 
 
+def stop():
+    if has_systemd():
+        h.run(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
+    if os.path.isfile(STATE + "/pid"):
+        kill_pid()
+    rm(STATE + "/pid")
+    print("감시자: 껐다")
+
+
+def status():
+    if has_systemd() and h.run(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
+        print("감시자: 돈다(%s)" % UNIT)
+    elif pid_of():
+        print("감시자: 돈다(pid %s)" % h.cat(STATE + "/pid"))
+    else:
+        print("감시자: 없음")
+    if not os.path.isfile(DIR + "/watch.log"):
+        sys.exit(1)  # 셸 판의 마지막 명령 tail이 실패한 끝 코드
+    h.flush()
+    sys.exit(141 if h.tail_file(DIR + "/watch.log", 5, out=sys.stdout.buffer) else 0)
+
+
 def main(argv):
     a1 = argv[0] if argv else ""
     if a1 == "--once":
@@ -930,23 +962,9 @@ def main(argv):
     elif a1 == "--ensure":
         ensure()
     elif a1 == "--stop":
-        if has_systemd():
-            h.run(["systemctl", "--user", "stop", UNIT], stdout=subprocess.DEVNULL)
-        if os.path.isfile(STATE + "/pid"):
-            kill_pid()
-        rm(STATE + "/pid")
-        print("감시자: 껐다")
+        stop()
     elif a1 == "--status":
-        if has_systemd() and h.run(["systemctl", "--user", "is-active", "--quiet", UNIT])[0] == 0:
-            print("감시자: 돈다(%s)" % UNIT)
-        elif pid_of():
-            print("감시자: 돈다(pid %s)" % h.cat(STATE + "/pid"))
-        else:
-            print("감시자: 없음")
-        if not os.path.isfile(DIR + "/watch.log"):
-            sys.exit(1)  # 셸 판의 마지막 명령 tail이 실패한 끝 코드
-        h.flush()
-        sys.exit(141 if h.tail_file(DIR + "/watch.log", 5, out=sys.stdout.buffer) else 0)
+        status()
     else:
         h.usage(SELF0, 2, 8)
 
