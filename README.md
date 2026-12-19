@@ -20,7 +20,7 @@ herdr로 개발을 자율주행하는 기본 동작만 담은 하네스다. 사�
 
 ### 1. 필요한 도구 설치
 
-필요한 것: `hc`(herdr-core), `jq`, `git`, `rsync`, `python3`(문서 링크 검사·사용량 집계), `perl`(macOS·대부분의 Linux에 기본으로 있다. 설치기와 뒤 작업 떼기가 쓴다), `claude` 또는 `codex`.
+필요한 것: `hc`(herdr-core), `jq`, `git`, `rsync`, `python3`(3.9 이상. 설치기·명령·hook이 모두 쓴다), `claude` 또는 `codex`.
 
 `hc`는 herdr 앱과 따로 설치한다. herdr 앱은 hc(herdr-core) 위의 클라이언트 중 하나일 뿐이라, herdr 앱만 있으면 `hc` 명령이 없다. 실행기·보고 명령·스킬의 세션 띄우기, 라벨, 메시지가 모두 `hc`를 쓴다.
 
