@@ -15,28 +15,6 @@ import herdr_lib as h  # noqa: E402
 h.shell_stdio()
 
 
-def _crc_table():
-    t = []
-    for i in range(256):
-        c = i << 24
-        for _ in range(8):
-            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
-        t.append(c & 0xFFFFFFFF)
-    return t
-
-
-def cksum(data):
-    """POSIX cksum의 첫 칸. 옛 보고와 같은 파일 이름을 내야 같은 고장이 한 파일에 모인다"""
-    t, c = _crc_table(), 0
-    for b in data:
-        c = ((c << 8) & 0xFFFFFFFF) ^ t[(c >> 24) ^ b]
-    n = len(data)
-    while n:
-        c = ((c << 8) & 0xFFFFFFFF) ^ t[(c >> 24) ^ (n & 0xFF)]
-        n >>= 8
-    return (~c) & 0xFFFFFFFF
-
-
 def enc(s):
     return s.encode("utf-8", "surrogateescape")
 
@@ -52,7 +30,8 @@ def main(argv):
     except OSError as e:
         sys.stderr.write("mkdir: %s: %s\n" % (inbox, e.strerror))
         return 1
-    key = cksum(enc("%s\n%s\n%s" % (project, source, summary)))
+    # POSIX cksum의 첫 칸: 옛 보고와 같은 파일 이름을 내야 같은 고장이 한 파일에 모인다
+    key = h.cksum(enc("%s\n%s\n%s" % (project, source, summary)))[0]
     f = os.path.join(inbox, "%s-%d.md" % (h.safe("%s-%s" % (project, source)), key))
     try:
         details = b"" if os.isatty(0) else sys.stdin.buffer.read(4000).rstrip(b"\n")
