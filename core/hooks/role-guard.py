@@ -19,8 +19,8 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
-import herdr_lib  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "bin"))
 
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", "{", "}", "!"}
 REDIRECTS = {">", ">>", "&>", ">|", "&>>", ">&"}
@@ -334,18 +334,11 @@ def git_files(cwd, *args):
 def guard_off():
     if os.environ.get("HERDR_ROLE_GUARD") is not None:
         return os.environ["HERDR_ROLE_GUARD"] == "0"
-    env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.env")
     try:
-        with open(env, encoding="utf-8") as f:
+        with open(os.path.join(HERE, "..", "harness.env"), encoding="utf-8") as f:
             return any(re.match(r"^HERDR_ROLE_GUARD=['\"]?0['\"]?\s*$", line) for line in f)
     except OSError:
         return False
-
-
-def merge_mode():
-    """병합 방식(herdr_lib.merge_mode). 모르는 값이거나 읽지 못하면 None"""
-    env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness.env")
-    return herdr_lib.merge_mode(env, quiet=True, timeout=5)
 
 
 def merge_acts(cmd):
@@ -377,7 +370,8 @@ def merge_rule(cmd):
     commit, order, unreadable = merge_acts(cmd)
     if not (commit or order or unreadable):
         return None
-    mode = merge_mode()
+    import herdr_lib
+    mode = herdr_lib.merge_mode(herdr_lib.ENV_FILE, quiet=True, timeout=5)
     if mode is None:
         return "harness.env의 HERDR_MERGE_MODE가 모르는 값이라 커밋과 [병합] 지시를 막는다. auto·approve·user 중 하나로 고친다." \
             if (commit or order) else None
@@ -393,7 +387,7 @@ def merge_rule(cmd):
 def report_broken(source, exc, raw):
     """hook이 고장 났다는 것을 하네스 보고함에 남긴다(herdr-harness-report). 남기지 못해도 hook 판단을 바꾸지 않는다."""
     import traceback
-    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "herdr-harness-report")
+    tool = os.path.join(HERE, "..", "bin", "herdr-harness-report")
     detail = traceback.format_exc() + "\n입력 앞부분: " + raw[:1000]
     try:
         subprocess.run([tool, source, f"{type(exc).__name__}: {exc}"[:200]], input=detail.encode(), capture_output=True, timeout=10)
@@ -404,6 +398,9 @@ def report_broken(source, exc, raw):
 def main():
     if os.environ.get("HERDR_ROLE") != "orchestrator" or guard_off():
         return 0
+    # 표준 입력을 읽기 전에 가져온다: herdr_lib는 UTF-8이 아닌 로캘이면 가져올 때 이 hook을 다시 띄우고, 그때 이미 읽은 입력은 사라진다.
+    # 다른 역할의 세션은 쓰지 않으므로(병합 방식 읽기뿐이다) 역할을 확인한 뒤에 가져온다
+    import herdr_lib  # noqa: F401
     raw = sys.stdin.read()
     try:
         return judge(json.loads(raw))
