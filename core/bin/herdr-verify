@@ -351,6 +351,12 @@ def notify(msg):
         hc_send(E["HC_TERMINAL_ID"], msg)
 
 
+def hold(detail):
+    """검증을 띄우지 않고 보류로 끝낸다(끝 코드 7). verdicts.tsv에 줄을 남기지 않아 횟수·오류에 세지 않는다"""
+    notify("[판정] %s 검증 보류 %s — %s" % (task, sha[:12], detail))
+    sys.exit(7)
+
+
 E = h.source_env(BIN + "/../harness.env", {
     "HERDR_WORKER_TOOL": "", "HERDR_WORKER_MODEL": "", "HERDR_WORKER_EFFORT": "",
     "HERDR_VERIFIER_TOOL": "", "HERDR_VERIFIER_MODEL": "", "HERDR_VERIFIER_EFFORT": "",
@@ -471,17 +477,15 @@ def use_fallback(why):
 
 if tool == "codex" and not which("codex"):
     if not use_fallback("codex 명령을 찾지 못했다"):
-        notify("[판정] %s 검증 보류 %s — codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
-               % (task, sha[:12], fallback_why, task))
-        sys.exit(7)
+        hold("codex 명령을 찾지 못해 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
+             % (fallback_why, task))
 if tool == "codex":
     _u = h.codex_used_pct()
     if _u is not None and h.bash_cmp(str(_u[0]), "ge", E["HERDR_VERIFIER_LIMIT_PCT"]):
         used, resets = _u
         if not use_fallback("codex 한도 %d%%(재설정 %s) ≥ %s%%" % (used, resets, E["HERDR_VERIFIER_LIMIT_PCT"])):
-            notify("[판정] %s 검증 보류 %s — codex 한도 %d%%(재설정 %s)라 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 한도 …\"로 올린다."
-                   % (task, sha[:12], used, resets, fallback_why, task))
-            sys.exit(7)
+            hold("codex 한도 %d%%(재설정 %s)라 검증을 띄우지 않았다(횟수에 세지 않음). %s. 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 한도 …\"로 올린다."
+                 % (used, resets, fallback_why, task))
 
 # 내장 Agent: 워커 세션이 Claude Code이고 검증 도구가 claude(직접 또는 대체)면 claude -p를 띄우지 않는다(사용자 결정 2026-11-27)
 worker_tool = E["HERDR_TOOL"] or E["HERDR_WORKER_TOOL"]
@@ -596,9 +600,8 @@ def use_agent():
         sys.exit(0)
     why = agent_unready()
     if why:
-        notify("[판정] %s 검증 보류 %s — 워커가 Claude Code이고 검증 도구가 claude라 내장 Agent(herdr-verifier)로 검증하는데 쓸 수 없다: %s. claude -p로 돌리지 않았다(횟수·오류에 세지 않음, 사용자 결정 2026-11-27). harness sync로 설치하거나 hook을 켠 뒤 다시 보낸다. 풀 수 없으면 herdr-report \"[차단] %s 내장 Agent 검증 불가 …\"로 올린다."
-               % (task, sha[:12], why, task))
-        sys.exit(7)
+        hold("워커가 Claude Code이고 검증 도구가 claude라 내장 Agent(herdr-verifier)로 검증하는데 쓸 수 없다: %s. claude -p로 돌리지 않았다(횟수·오류에 세지 않음, 사용자 결정 2026-11-27). harness sync로 설치하거나 hook을 켠 뒤 다시 보낸다. 풀 수 없으면 herdr-report \"[차단] %s 내장 Agent 검증 불가 …\"로 올린다."
+             % (why, task))
     agent = True
     if effort_blank and tool == "claude":  # 직접 claude로 정하고 effort를 비웠을 때(대체는 이미 medium)
         effort = "medium"
@@ -684,9 +687,8 @@ def agent_create(prior=""):
     if E["HERDR_VERIFY_DETACHED"]:
         # 뒤에서(codex로 떼어 돈 --bg, 또는 herdr-report가 검사와 함께 띄운 검증이 codex 실패로 이 조합에 넘어옴) 돌고 있다:
         # 요청을 만들어 보내지 않는다. 전경에서 다시 부르게 한다. 검증 worktree는 이 실행이 끝날 때 지운다
-        notify("[판정] %s 검증 보류 %s — codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 Agent를 부른다.%s"
-               % (task, sha[:12], task, " codex 기록: " + prior if prior else ""))
-        sys.exit(7)
+        hold("codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 Agent를 부른다.%s"
+             % (task, " codex 기록: " + prior if prior else ""))
     rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
     f = "%s/%s.json" % (areq, rid)
     os.makedirs(areq, exist_ok=True)
@@ -717,9 +719,8 @@ def agent_stage(rid):
     if E["HERDR_VERIFY_DETACHED"] and st in ("pending", "running"):
         # 뒤에서 돌다(잠금을 기다리는 사이 전경 호출이 이 요청을 만들었다) 열린 요청을 만났다: Agent 호출문을 내거나 보내지 않는다.
         # 부르는 것은 그 요청을 안내받은 작성 세션이다. 전경 호출을 다시 하게 한다(횟수·오류에 세지 않음)
-        notify("[판정] %s 검증 보류 %s — 이 패치의 내장 Agent 검증 요청(%s)이 이미 열려 있다(%s). 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 한다(이미 돌고 있으면 --status)."
-               % (task, sha[:12], rid, st, task))
-        sys.exit(7)
+        hold("이 패치의 내장 Agent 검증 요청(%s)이 이미 열려 있다(%s). 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 한다(이미 돌고 있으면 --status)."
+             % (rid, st, task))
     if st == "pending":
         say("독립 검증(내장 Agent): %s %s · 요청 %s" % (task, sha[:12], rid))
         say("%s. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status %s 로 보거나 herdr-report로 보낸다." % (how, task))
@@ -747,11 +748,9 @@ def agent_result(rid, st):
         if result == "ERROR":
             why = "검증 에이전트를 띄웠지만 판정이 기록되지 않았다"
             finish()
-        notify("[판정] %s 검증 보류 %s — 요청 %s 이 시작 전에 닫혔다: %s(횟수·오류에 세지 않음). herdr-verify %s 를 다시 부른다."
-               % (task, sha[:12], rid, jq_r(f, "why", "요청 수명이 지났다"), task))
-        sys.exit(7)
-    notify("[판정] %s 검증 보류 %s — 요청 %s 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)." % (task, sha[:12], rid))
-    sys.exit(7)
+        hold("요청 %s 이 시작 전에 닫혔다: %s(횟수·오류에 세지 않음). herdr-verify %s 를 다시 부른다."
+             % (rid, jq_r(f, "why", "요청 수명이 지났다"), task))
+    hold("요청 %s 이 다른 패치의 요청으로 바뀌었다(횟수·오류에 세지 않음)." % rid)
 
 
 def jq_r_raw(path, key):
@@ -811,9 +810,8 @@ if agent or worker_tool == "claude":
         agent_stage(_m.group(2))
     if _m and _m.group(1) == "BUSY":
         busy_sha = jq_r("%s/%s.json" % (areq, _m.group(2)), "sha")
-        notify("[판정] %s 검증 보류 %s — 앞 검증 요청(패치 %s, 다른 패치이거나 바뀌기 전 [배정] 원문)의 내장 Agent 검증(요청 %s)이 돌고 있어 새 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha %s %s 로 보고, 기록된 뒤 다시 보낸다."
-               % (task, sha[:12], busy_sha[:12], _m.group(2), busy_sha, task))
-        sys.exit(7)
+        hold("앞 검증 요청(패치 %s, 다른 패치이거나 바뀌기 전 [배정] 원문)의 내장 Agent 검증(요청 %s)이 돌고 있어 새 검증을 만들지 않았다(횟수·오류에 세지 않음). 그 판정은 herdr-verify --status --sha %s %s 로 보고, 기록된 뒤 다시 보낸다."
+             % (busy_sha[:12], _m.group(2), busy_sha, task))
     error_cap()
 if os.path.exists(record):  # 기다리는 동안 앞 시도가 같은 번호로 ERROR 기록을 남겼을 수 있다
     record = "%s-%d.md" % (record[:-3], int(time.time()))
@@ -1236,9 +1234,8 @@ if result == "ERROR" and tool == "codex" and rc != 124:
         os.rename(record + ".tmp", record)
     elif fallback_unusable:
         # 대체 도구를 정했는데 쓸 수 없다: 도구를 띄우기 전 보류와 같이 ERROR·오류 횟수에 세지 않는다(codex 기록은 남긴다)
-        notify("[판정] %s 검증 보류 %s — codex가 판정 없이 끝났다(끝 코드 %s, 기록 %s). %s. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
-               % (task, sha[:12], rc, record, fallback_why, task))
-        sys.exit(7)
+        hold("codex가 판정 없이 끝났다(끝 코드 %s, 기록 %s). %s. 다시 띄우지 않았다(횟수·오류에 세지 않음). 그 결정은 사용자 몫이므로 herdr-report \"[차단] %s 검증 도구 없음 …\"로 올린다."
+             % (rc, record, fallback_why, task))
 if not is_s(tsv):
     with open(tsv, "w", encoding="utf-8") as fh:
         fh.write("epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n")
