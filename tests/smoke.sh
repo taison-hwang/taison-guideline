@@ -3404,6 +3404,7 @@ rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
 
 check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 '$ROOT/tests/test_verify_agent_lifecycle.py'"
 check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "python3 '$ROOT/tests/test_end_report.py' >/dev/null 2>&1"
+check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
 check "설치된 docs 색인" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$P/docs' >/dev/null"
 

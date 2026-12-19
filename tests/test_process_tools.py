@@ -82,6 +82,11 @@ class TimeoutTest(TmpCase):
         self.assertLess(time.monotonic() - t0, 4)
         self.assertTrue(wait_until(lambda: not alive(self.pid_from("bg.pid"))), "묶음의 뒤 프로세스가 남았다")
 
+    def test_제한보다_일찍_끊지_않는다(self):
+        # 초 단위 시계로 재면 초가 바뀌는 순간 제한이 찬 것으로 보여, 초의 뒤쪽에서 시작한 명령이 일찍 끊긴다
+        time.sleep((1.5 - time.time() % 1) % 1)
+        self.assertEqual(self.run_tool("1", "/bin/sh", "-c", "sleep 0.8; exit 7").returncode, 7)
+
     def test_TERM을_무시하는_명령은_5초_뒤_KILL로_끊는다(self):
         t0 = time.monotonic()
         p = self.run_tool("1", "/bin/sh", "-c", "trap '' TERM; echo $$ >%s; sleep 30 & wait; sleep 30" % (self.tmp / "sh.pid"))

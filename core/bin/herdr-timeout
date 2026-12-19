@@ -92,12 +92,12 @@ def main(argv):
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda received, _frame: signal_group(pid, received))
 
-    deadline = int(time.time()) + limit
+    deadline = time.monotonic() + limit
     while True:
         status = poll_status(pid)
         if status is not None:
             return exit_code_of(status)
-        if limit and int(time.time()) >= deadline:
+        if limit and time.monotonic() >= deadline:
             stop_group(pid)
             return EXIT_TIMED_OUT
         time.sleep(POLL_SECONDS)
