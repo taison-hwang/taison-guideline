@@ -241,53 +241,58 @@ def writes(cmd, depth=0):
     return False
 
 
-def pre(d):
-    tool, ti = d.get("tool_name"), d.get("tool_input") or {}
-    sub = "agent_id" in d
-    verifier = sub and d.get("agent_type") == AGENT_TYPE
-    if tool == "Agent":
-        prompt = (ti.get("prompt") or "").strip()
-        m = ID_RE.fullmatch(prompt)
-        if ti.get("subagent_type") != AGENT_TYPE:
-            if ID_RE.match(prompt):
-                deny(f"herdr-verify 요청은 subagent_type \"{AGENT_TYPE}\"로만 부른다.")
-            return
-        if sub:
-            deny("서브에이전트 안에서 검증 에이전트를 부르지 않는다.")
-        if not m:
-            deny("prompt는 'herdr-verify <요청 ID>' 한 줄만 넘긴다. 설명·근거를 덧붙이지 않는다(작성자 맥락을 넘기지 않게). "
-                 "요청 ID는 herdr-verify가 알린 값이다.")
-        path = find_request(m.group(1))
-        if not path:
-            deny(f"모르는 검증 요청이다: {m.group(1)}. herdr-verify를 다시 실행해 받은 ID를 쓴다.")
-        why = ""
-        with locked(os.path.dirname(path)):  # 표 S-B
-            req = load(path)
-            if not req:
-                why = f"모르는 검증 요청이다: {m.group(1)}. herdr-verify를 다시 실행해 받은 ID를 쓴다."
-            elif req.get("status") == "running":
-                why = "이미 시작한 검증 요청이다(같은 요청 안내를 두 번 받았을 수 있다). 다시 부르지 않고 판정을 기다린다: herdr-verify --status."
-            elif req.get("status") != "pending":
-                why = f"끝난 검증 요청이다(상태 {req.get('status')}). herdr-verify --status로 판정을 보거나 herdr-verify를 다시 실행한다."
-            elif not alive(req):
-                close(path, req, "부르기 전에 요청 수명이 지났다")
-                why = "만료된 검증 요청이다. herdr-verify를 다시 실행한다."
-            elif sha256(req["prompt"]) != req.get("prompt_sha256"):
-                why = "요청 파일의 프롬프트가 만든 뒤 바뀌었다. herdr-verify를 다시 실행한다."
-            else:
-                req.update(status="running", tool_use_id=d.get("tool_use_id"), session_id=d.get("session_id"),
-                           main_transcript=d.get("transcript_path"), started=time.time())
-                save(path, req)
-        if why:
-            deny(why)
-        new = {"subagent_type": AGENT_TYPE, "description": f"herdr 독립 검증 {req['task']} {req['sha'][:12]}",
-               "prompt": req["prompt"], "model": req["model"], "effort": req["effort"], "run_in_background": False}
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
-                                                 "permissionDecisionReason": f"herdr: 검증 요청 {req['id']}",
-                                                 "updatedInput": new}}, ensure_ascii=False))
+def start_request(path, d):
+    """표 S-B. 잠금 안에서 부른다. 시작 전이고 수명 안인 요청이면 running으로 바꾼다.
+    낸 값은 (요청, 거부 이유). 읽지 못한 요청은 (None, "")."""
+    req = load(path)
+    if not req:
+        return None, ""
+    if req.get("status") == "running":
+        return req, "이미 시작한 검증 요청이다(같은 요청 안내를 두 번 받았을 수 있다). 다시 부르지 않고 판정을 기다린다: herdr-verify --status."
+    if req.get("status") != "pending":
+        return req, f"끝난 검증 요청이다(상태 {req.get('status')}). herdr-verify --status로 판정을 보거나 herdr-verify를 다시 실행한다."
+    if not alive(req):
+        close(path, req, "부르기 전에 요청 수명이 지났다")
+        return req, "만료된 검증 요청이다. herdr-verify를 다시 실행한다."
+    if sha256(req["prompt"]) != req.get("prompt_sha256"):
+        return req, "요청 파일의 프롬프트가 만든 뒤 바뀌었다. herdr-verify를 다시 실행한다."
+    req.update(status="running", tool_use_id=d.get("tool_use_id"), session_id=d.get("session_id"),
+               main_transcript=d.get("transcript_path"), started=time.time())
+    save(path, req)
+    return req, ""
+
+
+def pre_agent(d, ti):
+    """표 S-B·S-C. 검증 요청 호출이면 접수하고 prompt·model·effort를 요청에 준비된 값으로 바꿔 넣는다."""
+    prompt = (ti.get("prompt") or "").strip()
+    m = ID_RE.fullmatch(prompt)
+    if ti.get("subagent_type") != AGENT_TYPE:
+        if ID_RE.match(prompt):
+            deny(f"herdr-verify 요청은 subagent_type \"{AGENT_TYPE}\"로만 부른다.")
         return
-    if verifier:
-        return  # 검증 에이전트는 검증 worktree에 기록을 쓴다(다른 서브에이전트는 주 세션과 같이 막는다)
+    if "agent_id" in d:
+        deny("서브에이전트 안에서 검증 에이전트를 부르지 않는다.")
+    if not m:
+        deny("prompt는 'herdr-verify <요청 ID>' 한 줄만 넘긴다. 설명·근거를 덧붙이지 않는다(작성자 맥락을 넘기지 않게). "
+             "요청 ID는 herdr-verify가 알린 값이다.")
+    path = find_request(m.group(1))
+    req, why = None, ""
+    if path:
+        with locked(os.path.dirname(path)):
+            req, why = start_request(path, d)
+    if not req:
+        deny(f"모르는 검증 요청이다: {m.group(1)}. herdr-verify를 다시 실행해 받은 ID를 쓴다.")
+    if why:
+        deny(why)
+    new = {"subagent_type": AGENT_TYPE, "description": f"herdr 독립 검증 {req['task']} {req['sha'][:12]}",
+           "prompt": req["prompt"], "model": req["model"], "effort": req["effort"], "run_in_background": False}
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                             "permissionDecisionReason": f"herdr: 검증 요청 {req['id']}",
+                                             "updatedInput": new}}, ensure_ascii=False))
+
+
+def guard_writes(tool, ti):
+    """판정 기록·verdicts.tsv·검증 요청·검증 worktree·서브에이전트 기록을 직접 쓰는 호출을 거부한다."""
     if tool in EDIT_TOOLS:
         if protected_path(ti.get("file_path") or ti.get("notebook_path") or ""):
             deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다. 판정은 herdr-verify로 받는다.")
@@ -295,6 +300,15 @@ def pre(d):
         cmd = ti.get("command") or ""
         if CALL_HOOK.search(cmd) or (PROTECTED_CMD.search(cmd) and writes(cmd)):
             deny("판정 기록·verdicts.tsv·검증 요청·검증 worktree는 하네스와 검증 에이전트만 쓴다(읽기만 한다). 판정은 herdr-verify로 받는다.")
+
+
+def pre(d):
+    tool, ti = d.get("tool_name"), d.get("tool_input") or {}
+    if tool == "Agent":
+        pre_agent(d, ti)
+    elif not ("agent_id" in d and d.get("agent_type") == AGENT_TYPE):
+        # 검증 에이전트는 검증 worktree에 기록을 쓴다. 다른 서브에이전트는 주 세션과 같이 막는다
+        guard_writes(tool, ti)
 
 
 Transcript = collections.namedtuple("Transcript", "first last model reported")
