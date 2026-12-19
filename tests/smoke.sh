@@ -560,8 +560,9 @@ unset HERDR_ROLE HERDR_PROJECT
 echo "== timeout 명령이 없는 기계의 시간 제한(herdr-timeout)"
 nott="$(mask_path "$WORK/mask-tt" timeout gtimeout herdr notify-send)"
 TT="$P/.agents/bin/herdr-timeout"
-t0=$(date +%s); PATH="$nott" "$TT" 1 /bin/sh -c 'sleep 5 & sleep 6; exit 0' >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
-check "herdr-timeout: 제한을 넘으면 묶음째 끊고 끝 코드 124" "[ $rc -eq 124 ] && [ $el -lt 4 ] && ! pgrep -f 'sleep [56]$' >/dev/null"
+# 이 시험만 쓰는 길이로 띄운다. 기계의 다른 세션이 띄운 sleep 5가 있으면 묶음이 남은 것으로 보였다
+t0=$(date +%s); PATH="$nott" "$TT" 1 /bin/sh -c 'sleep 5.0731 & sleep 6.0731; exit 0' >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
+check "herdr-timeout: 제한을 넘으면 묶음째 끊고 끝 코드 124" "[ $rc -eq 124 ] && [ $el -lt 4 ] && ! pgrep -f 'sleep [56][.]0731$' >/dev/null"
 PATH="$nott" "$TT" 5 /bin/sh -c 'exit 3'; rc=$?
 check "herdr-timeout: 제한 안에 끝나면 명령의 끝 코드" "[ $rc -eq 3 ]"
 set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD="sleep 4; true"/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=1/' "$P/.agents/harness.env"
