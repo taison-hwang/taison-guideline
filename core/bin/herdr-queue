@@ -445,6 +445,21 @@ def cmd_mark(a, prio):
         print(f"보통: {target} 급함 표시를 풀었다")
 
 
+def is_queue_run(pid, role):
+    """그 PID가 지금도 그 역할의 herdr-queue run 인가. PID가 다른 프로세스로 재사용됐거나 확인할 수 없으면 거짓"""
+    try:
+        if os.path.isdir("/proc"):
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv = f.read().split(b"\0")
+        else:  # macOS: /proc가 없다. 공백으로 나뉘지만 비교하는 낱말(herdr-queue, run, --role, 역할)에는 공백이 없다
+            argv = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True,
+                                  check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return any(x.endswith(b"herdr-queue") for x in argv) and b"run" in argv and \
+        b"--role" in argv and argv[argv.index(b"--role") + 1:][:1] == [role.encode()]
+
+
 def cmd_cancel(a):
     """부른 세션의 프로젝트·역할 표만 멈춘다. 대상은 환경에서만 정하므로 다른 역할·프로젝트는 고를 수 없다."""
     project, role = os.environ.get("HERDR_PROJECT"), os.environ.get("HERDR_ROLE")
@@ -458,19 +473,8 @@ def cmd_cancel(a):
     hit = 0
     for t in mine:
         pid = int(t["pid"])
-        try:
-            if os.path.isdir("/proc"):
-                with open(f"/proc/{pid}/cmdline", "rb") as f:
-                    argv = f.read().split(b"\0")
-            else:  # macOS: /proc가 없다. 공백으로 나뉘지만 비교하는 낱말(herdr-queue, run, --role, 역할)에는 공백이 없다
-                argv = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True,
-                                      check=True).stdout.split()
-            ours = any(x.endswith(b"herdr-queue") for x in argv) and b"run" in argv and \
-                b"--role" in argv and argv[argv.index(b"--role") + 1:][:1] == [t["role"].encode()]
-            if not ours:
-                continue  # PID가 다른 프로세스로 재사용됐다
-        except (OSError, subprocess.CalledProcessError):
-            continue  # 확인할 수 없으면 죽이지 않는다
+        if not is_queue_run(pid, t["role"]):
+            continue
         try:
             os.kill(pid, signal.SIGTERM)
             hit += 1
