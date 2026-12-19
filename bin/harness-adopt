@@ -82,7 +82,8 @@ def sub_instructions(root):
     return found
 
 
-def frontmatter(path):
+def description_of(path):
+    """스킬·에이전트 파일 머리말의 description"""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -93,6 +94,22 @@ def frontmatter(path):
     return meta.get("description", "").strip()
 
 
+def hook_commands(path):
+    """hook 설정 파일에 등록된 (이벤트, 명령). 읽지 못하거나 모양이 다른 곳은 건너뛴다"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            hooks = json.load(f).get("hooks", {})
+    except (OSError, ValueError, AttributeError):
+        return
+    for event, groups in hooks.items() if isinstance(hooks, dict) else []:
+        for group in groups if isinstance(groups, list) else []:
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            for entry in entries if isinstance(entries, list) else []:
+                command = entry.get("command") if isinstance(entry, dict) else None
+                if isinstance(command, str) and command:
+                    yield event, command
+
+
 def assets(root):
     """하네스 밖의 Claude·Codex 자산(.claude 스킬·에이전트, 등록된 hook). 하네스가 놓은 링크·hook·검증 에이전트는 뺀다"""
     lines = []
@@ -101,26 +118,16 @@ def assets(root):
         for name in sorted(os.listdir(skills)):
             d = os.path.join(skills, name)
             if os.path.isdir(d) and not os.path.islink(d):
-                lines.append(f"- 스킬 `.claude/skills/{name}` (프로젝트 스킬): {frontmatter(os.path.join(d, 'SKILL.md'))}")
+                lines.append(f"- 스킬 `.claude/skills/{name}` (프로젝트 스킬): {description_of(os.path.join(d, 'SKILL.md'))}")
     agents = os.path.join(root, ".claude/agents")
     if os.path.isdir(agents):
         for name in sorted(os.listdir(agents)):
             if name.endswith(".md") and name != "herdr-verifier.md":
-                lines.append(f"- 에이전트 `.claude/agents/{name}`: {frontmatter(os.path.join(agents, name))}")
+                lines.append(f"- 에이전트 `.claude/agents/{name}`: {description_of(os.path.join(agents, name))}")
     # settings.local.json은 개인 설정이라 비밀값이 든 명령이 있을 수 있어 LLM에 넘기지 않는다
     for cfg in (".claude/settings.json", ".codex/hooks.json"):
-        try:
-            with open(os.path.join(root, cfg), encoding="utf-8") as f:
-                hooks = json.load(f).get("hooks", {})
-        except (OSError, ValueError, AttributeError):
-            continue
-        for event, groups in hooks.items() if isinstance(hooks, dict) else []:
-            for g in groups if isinstance(groups, list) else []:
-                hs = g.get("hooks") if isinstance(g, dict) else None
-                for h in hs if isinstance(hs, list) else []:
-                    cmd = h.get("command") if isinstance(h, dict) else None
-                    if isinstance(cmd, str) and cmd and ".agents/hooks/" not in cmd:
-                        lines.append(f"- hook `{cfg}` {event}: `{cmd}`")
+        lines += [f"- hook `{cfg}` {event}: `{command}`" for event, command in hook_commands(os.path.join(root, cfg))
+                  if ".agents/hooks/" not in command]
     return lines
 
 
