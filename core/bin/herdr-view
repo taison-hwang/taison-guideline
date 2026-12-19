@@ -52,6 +52,80 @@ def say(msg):
     sys.stderr.write("보기 패널: %s\n" % msg)
 
 
+def box(o):
+    return tuple(o["rect"][k] for k in ("x", "y", "width", "height"))
+
+
+def counts(n):
+    """n칸 바둑판의 행별 칸 수"""
+    cols = math.ceil(n / math.ceil(math.sqrt(n)))
+    return [min(cols, n - i) for i in range(0, n, cols)]
+
+
+def rows_of(boxes):
+    rows = {}
+    for b in sorted(boxes, key=lambda b: (b[1], b[0])):
+        rows.setdefault(b[1], []).append(b)
+    return list(rows.values())
+
+
+def near(v):
+    return max(v) - min(v) <= 2
+
+
+def is_grid(boxes, tight):
+    """행·칸 수와 크기가 바둑판인가. tight면 칸이 빈틈없이 붙고 행의 폭도 같아야 한다."""
+    rows = rows_of(boxes)
+    if [len(r) for r in rows] != counts(len(boxes)) or not near([r[0][3] for r in rows]):
+        return False
+    if any(len({b[3] for b in r}) > 1 or not near([b[2] for b in r]) for r in rows):
+        return False
+    return not tight or (
+        all(a[0] + a[2] == b[0] for r in rows for a, b in zip(r, r[1:]))
+        and all(a[0][1] + a[0][3] == b[0][1] for a, b in zip(rows, rows[1:]))
+        and len({(r[0][0], r[-1][0] + r[-1][2]) for r in rows}) == 1
+    )
+
+
+def inside(a, b):
+    return b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
+
+
+def cut(start, size, n):
+    """size를 n으로 고르게 나눈 (시작, 길이)들"""
+    out = []
+    for i in range(n, 0, -1):
+        k = int(size / i + 0.5)
+        out.append((start, k))
+        start, size = start + k, size - k
+    return out
+
+
+def cells(b, shape):
+    return [(x, y, w, ht) for (y, ht), n in zip(cut(b[1], b[3], len(shape)), shape) for x, w in cut(b[0], b[2], n)]
+
+
+def compositions(n):
+    if n == 0:
+        yield []
+    for i in range(1, n + 1):
+        for rest in compositions(n - i):
+            yield [i] + rest
+
+
+def split_at(at, v, d, k):
+    """배치 at의 칸 v를 d 방향으로 반 나눠 k번째 새 패널(+k)을 둔 배치"""
+    x, y, w, ht = at[v]
+    at = dict(at)
+    if d == "right":
+        (x, a), (x2, b) = cut(x, w, 2)
+        at[v], at[f"+{k}"] = (x, y, a, ht), (x2, y, b, ht)
+    else:
+        (y, a), (y2, b) = cut(y, ht, 2)
+        at[v], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
+    return at
+
+
 def grid(view_ids, extra, keep, fixed, layout):
     """보기 패널 ID, 새로 열 수, 비지 않으면 닫지 않음, 고정 패널 ID, pane layout → 할 일(줄마다 하나).
     고정 패널(표지 없는 hc: 패널)은 보기 칸으로 세되 닫지도 나누지도 않는다.
@@ -63,49 +137,8 @@ def grid(view_ids, extra, keep, fixed, layout):
     fixed = set(fixed)
     ids = set(view_ids) | fixed
     layout = layout["result"]["layout"]
-
-
-    def box(o):
-        return tuple(o["rect"][k] for k in ("x", "y", "width", "height"))
-
-
     panes = {p["pane_id"]: box(p) for p in layout["panes"]}
     views = sorted((p for p in panes if p in ids), key=lambda p: (panes[p][1], panes[p][0]))
-
-
-    def counts(n):
-        cols = math.ceil(n / math.ceil(math.sqrt(n)))
-        return [min(cols, n - i) for i in range(0, n, cols)]
-
-
-    def rows_of(boxes):
-        rows = {}
-        for b in sorted(boxes, key=lambda b: (b[1], b[0])):
-            rows.setdefault(b[1], []).append(b)
-        return list(rows.values())
-
-
-    def near(v):
-        return max(v) - min(v) <= 2
-
-
-    def is_grid(boxes, tight):
-        """행·칸 수와 크기가 바둑판인가. tight면 칸이 빈틈없이 붙고 행의 폭도 같아야 한다."""
-        rows = rows_of(boxes)
-        if [len(r) for r in rows] != counts(len(boxes)) or not near([r[0][3] for r in rows]):
-            return False
-        if any(len({b[3] for b in r}) > 1 or not near([b[2] for b in r]) for r in rows):
-            return False
-        return not tight or (
-            all(a[0] + a[2] == b[0] for r in rows for a, b in zip(r, r[1:]))
-            and all(a[0][1] + a[0][3] == b[0][1] for a, b in zip(rows, rows[1:]))
-            and len({(r[0][0], r[-1][0] + r[-1][2]) for r in rows}) == 1
-        )
-
-
-    def inside(a, b):
-        return b[0] <= a[0] and b[1] <= a[1] and a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3]
-
 
     def regions():
         """보기 패널만 담은 가장 큰 나누기들. 그 안에 하나라도 남기면 안을 바꿔도 바깥 패널은 그대로다."""
@@ -115,28 +148,6 @@ def grid(view_ids, extra, keep, fixed, layout):
             if held and all(p in ids for p in held):
                 found[b] = [v for v in views if v in held]
         return [(b, v) for b, v in found.items() if not any(b != o and inside(b, o) for o in found)]
-
-
-    def cut(start, size, n):
-        out = []
-        for i in range(n, 0, -1):
-            k = int(size / i + 0.5)
-            out.append((start, k))
-            start, size = start + k, size - k
-        return out
-
-
-    def cells(b, shape):
-        return [(x, y, w, h) for (y, h), n in zip(cut(b[1], b[3], len(shape)), shape) for x, w in cut(b[0], b[2], n)]
-
-
-    def compositions(n):
-        if n == 0:
-            yield []
-        for i in range(1, n + 1):
-            for rest in compositions(n - i):
-                yield [i] + rest
-
 
     def shapes(regs, n):
         """구역마다 행별 칸 수를 고르는 모든 방법(구역마다 한 칸 이상)"""
@@ -148,7 +159,6 @@ def grid(view_ids, extra, keep, fixed, layout):
                 for rest in shapes(regs[1:], n - k):
                     yield [c] + rest
 
-
     def search(tight):
         total = len(views) + extra
         if len(all_regs) > total or (len(all_regs) > 1 and total > 12):
@@ -157,7 +167,6 @@ def grid(view_ids, extra, keep, fixed, layout):
             if is_grid([c for (b, _), shape in zip(all_regs, s) for c in cells(b, shape)], tight):
                 return s
         return None
-
 
     def rebuild(chosen):
         """구역마다 패널 하나를 남기고 다시 나누는 순서. 포커스된 패널을 닫으면 포커스가 넘어가 입력이 새므로 그 패널은 남긴다."""
@@ -179,7 +188,6 @@ def grid(view_ids, extra, keep, fixed, layout):
                     k += 1
         return closing, out
 
-
     def grow():
         """지금 배치에 새 패널을 차례로 나눠 붙인다. (결과 배치, 순서)"""
         at, out = {v: panes[v] for v in views}, []
@@ -187,31 +195,14 @@ def grid(view_ids, extra, keep, fixed, layout):
             # 다음 개수의 바둑판에서 칸이 모자란 첫 행의 끝, 모든 행이 찼으면 마지막 행 아래
             rows, want = rows_of(at.values()), counts(len(at) + 1)
             short = next((r for r, n in zip(rows, want) if len(r) < n), None)
-            x, y, w, h = cell = short[-1] if short else rows[-1][-1]
+            cell = short[-1] if short else rows[-1][-1]
             target = next(v for v in at if at[v] == cell)
             if target in fixed:
                 return around()
-            out.append(f"split {target} {'right' if short else 'down'} 0.5")
-            if short:
-                (x, a), (x2, b) = cut(x, w, 2)
-                at[target], at[f"+{k}"] = (x, y, a, h), (x2, y, b, h)
-            else:
-                (y, a), (y2, b) = cut(y, h, 2)
-                at[target], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
+            direction = "right" if short else "down"
+            out.append(f"split {target} {direction} 0.5")
+            at = split_at(at, target, direction, k)
         return list(at.values()), out
-
-
-    def split_at(at, v, d, k):
-        x, y, w, h = at[v]
-        at = dict(at)
-        if d == "right":
-            (x, a), (x2, b) = cut(x, w, 2)
-            at[v], at[f"+{k}"] = (x, y, a, h), (x2, y, b, h)
-        else:
-            (y, a), (y2, b) = cut(y, h, 2)
-            at[v], at[f"+{k}"] = (x, y, w, a), (x, y2, w, b)
-        return at
-
 
     def around():
         """앞에서 고른 칸이 고정 패널이면, 고정 패널이 아닌 칸을 반으로 나누는 모든 순서에서 빈틈없는 바둑판이 되는 것을 찾는다(새 패널 3개까지)"""
@@ -232,7 +223,6 @@ def grid(view_ids, extra, keep, fixed, layout):
             return None
 
         return dfs({v: panes[v] for v in views}, 0, []) or (None, None)
-
 
     if views:
         grown, plan = grow()
