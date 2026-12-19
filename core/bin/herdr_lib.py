@@ -694,13 +694,6 @@ def show_usage(text, code=2, errexit=False):
     sys.exit(141 if errexit and sed.died else 1 if errexit and sed.failed else code)
 
 
-def usage(path, first, last, code=2, errexit=False):
-    """show_usage에 파일 머리 주석의 first~last 줄을 넘긴다. 줄 번호에 기대므로 새로 쓰지 않는다(herdr-check·herdr-verify가 쓴다)"""
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().split("\n")[first - 1:last]
-    show_usage("".join(re.sub(r"^# *", "", x) + "\n" for x in lines), code, errexit)
-
-
 def say(msg, err=False):
     """echo msg(err면 >&2). 출력이 닫혀 있거나 쓰지 못해도 셸처럼 이어 가고, echo처럼 쓰지 못했으면 거짓을 낸다"""
     f = sys.stderr if err else sys.stdout
