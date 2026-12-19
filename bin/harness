@@ -228,6 +228,28 @@ def relink(data):
     return b"".join(out)
 
 
+def moved_instructions(template, body):
+    """지침 틀의 머리말('프로젝트 규칙' 제목까지) 아래에 AGENTS.md에서 옮긴 본문을 둔다. 틀을 못 읽으면 None"""
+    data = render(template)
+    if data is None:
+        return None
+    head = []
+    for line in records(data):
+        head.append(line + b"\n")
+        if line == B(RULES_HEADING):
+            break
+    return b"".join(head) + relink(b"\n" + body + b"\n")
+
+
+def shrink_agents(agents, rest):
+    """링크면 링크를 남기고 대상에 쓴다"""
+    if os.path.islink(agents):
+        write_over(agents, rest)
+    else:
+        replace_file(agents, lambda: rest, "오류: AGENTS.md를 줄이지 못했다(지침은 .agents/project/instructions.md에 옮겼다). 그 절을 직접 지운다",
+                     keep_mode=True)
+
+
 def place_project():
     """프로젝트 고유 지침의 자리(.agents/project/). 없을 때 한 번만 만들고, 있으면 읽지도 고치지도 않는다"""
     file = TARGET + "/.agents/project/instructions.md"
@@ -241,28 +263,11 @@ def place_project():
         render_to(template, file)
         say("생성: .agents/project/instructions.md (프로젝트 고유 지침의 자리. sync가 고치지 않는다)")
         return
-    def moved():
-        data = render(template)
-        if data is None:
-            return None
-        head = []
-        for line in records(data):
-            head.append(line + b"\n")
-            if line == B(RULES_HEADING):
-                break
-        return b"".join(head) + relink(b"\n" + body + b"\n")
-
     # 장치를 먼저 쓰고 AGENTS.md를 줄인다. 그 사이에 끊기면 지침이 두 곳에 남을 뿐 사라지지 않는다
-    replace_file(file, moved, "오류: 프로젝트 지침을 옮기지 못했다: %s" % file)
-    # 링크면 링크를 남기고 대상에 쓴다
-    rest = project_rules("rest", read_bytes(agents))
-    if os.path.islink(agents):
-        write_over(agents, rest)
-    else:
-        replace_file(agents, lambda: rest, "오류: AGENTS.md를 줄이지 못했다(지침은 .agents/project/instructions.md에 옮겼다). 그 절을 직접 지운다",
-                     keep_mode=True)
-    n = sum(1 for x in (body + b"\n").split(b"\n")[:-1] if x)
-    say("옮김: AGENTS.md '프로젝트 규칙' 절 %d줄 → .agents/project/instructions.md (AGENTS.md에는 가리키는 줄만 남겼다. 커밋 전에 git diff로 확인한다)" % n)
+    replace_file(file, lambda: moved_instructions(template, body), "오류: 프로젝트 지침을 옮기지 못했다: %s" % file)
+    shrink_agents(agents, project_rules("rest", read_bytes(agents)))
+    say("옮김: AGENTS.md '프로젝트 규칙' 절 %d줄 → .agents/project/instructions.md (AGENTS.md에는 가리키는 줄만 남겼다. 커밋 전에 git diff로 확인한다)"
+        % sum(1 for x in body.split(b"\n") if x))
 
 
 def link_skills():
