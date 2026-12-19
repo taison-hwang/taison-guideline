@@ -987,6 +987,7 @@ check "대기열 표에 실행과 대기" "'$Q' | grep -E '^- +실행 +demo/a' >
 wait
 check "무거운 검사는 하나씩" "[ \"\$(tr '\n' ' ' <'$ORD')\" = 'a-start a-end b-start ' ]"
 check "기다리는 동안 순번과 앞 검사를 알림" "grep -q '1번째로 기다린다 · 앞: demo/a 실행' '$WORK/qb.err'"
+check "순번과 앞 검사가 그대로면 대기 안내를 되풀이하지 않음" "[ \"\$(grep -c '번째로 기다린다' '$WORK/qb.err')\" = 1 ]"
 : >"$ORD"
 "$Q" run --role h -- bash -c "echo h >>'$ORD'; sleep 1.5" & wait_for '^h' "$ORD"
 "$Q" run --role n1 -- bash -c "echo n1 >>'$ORD'" 2>/dev/null & sleep 0.3

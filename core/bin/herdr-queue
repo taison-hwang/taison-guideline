@@ -308,9 +308,10 @@ def cmd_run(a):
                     break
             ahead = ", ".join(f"{who(t)} 실행 {ago(t['started'])}" for t in running)
             note = f"{pos + 1}번째로 기다린다" + (" (급함)" if me["prio"] == 0 else "") + (f" · 앞: {ahead}" if ahead else "")
-            if note != last_note or time.time() - last_said >= NOTICE_EVERY:
+            state = (pos, me["prio"], [t["id"] for t in running])  # 경과 시간은 뺀다(넣으면 볼 때마다 달라져 매번 찍는다)
+            if state != last_note or time.time() - last_said >= NOTICE_EVERY:
                 say(f"{note} · 대기 {ago(entered)}")
-                last_note, last_said = note, time.time()
+                last_note, last_said = state, time.time()
             time.sleep(POLL)
         while reason:
             if reason != last_note or time.time() - last_said >= NOTICE_EVERY:
