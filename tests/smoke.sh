@@ -36,7 +36,7 @@ py_tests() {
   local ok=0 bad=0 counts="$WORK/py_tests.counts"
   rm -f "$counts"
   python3 -B -c "$PY_TESTS" "$1" "$counts" 2>&1
-  [ ! -e "$counts" ] || read -r ok bad <"$counts"
+  if [ -e "$counts" ]; then read -r ok bad <"$counts"; else echo; fi # 도중에 죽으면 진행 점 뒤에서 줄이 끊긴다
   if [ $((ok + bad)) -eq 0 ]; then no "${1##*/}: 시험 결과가 없다"; fi
   pass=$((pass + ok)) fail=$((fail + bad))
 }
@@ -200,72 +200,20 @@ fi
 check "hook 합침: JSON이 아니면 건드리지 않고 알림" "grep -qx '{bad' '$R/.codex/hooks.json' && printf '%s' \"\$out\" | grep -q 'codex/hooks.json를 JSON으로 읽지 못해'"
 
 echo "== 잠금(flock 없이 mkdir)"
-# 잠금은 herdr_lib.py 하나가 쥔다(명령은 모두 Python이다). 여러 프로세스가 같은 잠금을 쥐고, 버려진 잠금은 서로 걷는다
+py_tests "$ROOT/tests/test_lock.py"
+# pylock hold <잠금 경로> <초> <파일>: 다른 프로세스가 잠금을 쥐고 파일에 번호를 적은 뒤 그 시간만큼 있다가 푼다
 pylock() { python3 -c '
 import os, sys, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import herdr_lib as h
 op, p = sys.argv[2], sys.argv[3]
-if op == "try":
-    if not h.lock(p, try_=True):
-        sys.exit(1)
-    print(os.getpid())
-if op == "busy":
-    sys.exit(0 if h.lock_busy(p) else 1)
-if op == "unlock":
-    h.unlock(p)
 if op == "hold":
     h.lock(p)
     open(sys.argv[5], "w").write("%d\n" % os.getpid())
     time.sleep(float(sys.argv[4]))
     h.unlock(p)
-if op == "race" and h.lock(p, try_=True):
-    open(sys.argv[4], "a").write("%d\n" % os.getpid())
-    time.sleep(0.5)
-if op == "child":
-    # 셸의 ( … ) & 처럼 자식이 부모 번호로 쥐고 풀며, 부모가 끝나기 전에는 남이 걷지 않는다
-    me = os.getpid()
-    if os.fork() == 0:
-        h.lock(p, pid=me)
-        os._exit(0)
-    os.wait()
-    held = open(p + ".lockd/pid").read().strip() == str(me) and h.lock_busy(p) and not h.lock(p, try_=True)
-    h.unlock(p, pid=me)
-    sys.exit(0 if held and not os.path.exists(p + ".lockd") else 1)
 ' "$ROOT/core/bin" "$@"; }
-L="$WORK/lk"; rm -f "$WORK/lk.held"
-pylock hold "$L" 3 "$WORK/lk.held" & pyh=$!
-wait_for . "$WORK/lk.held"
-check "잠금: 쥐면 다른 프로세스는 try 실패" "! pylock try '$L' >/dev/null 2>&1"
-check "잠금: 쥔 프로세스가 살아 있으면 busy" "pylock busy '$L'"
-check "잠금: 남의 잠금은 풀지 않음" "pylock unlock '$L' && [ -d '$L.lockd' ] && [ \"\$(cat '$L.lockd/pid')\" = \"\$(cat '$WORK/lk.held')\" ]"
-wait "$pyh"
-check "잠금: 자기 잠금은 풂" "[ ! -e '$L.lockd' ]"
-mkdir "$L.lockd"; echo 999999 >"$L.lockd/pid"
-check "잠금: 죽은 프로세스의 잠금은 걷고 쥠" "lp=\$(pylock try '$L' 2>'$WORK/lk.err') && grep -q '버려진 잠금을 걷는다' '$WORK/lk.err' && [ \"\$(cat '$L.lockd/pid')\" = \"\$lp\" ]"
-check "잠금: 끝난 프로세스의 잠금을 다른 프로세스가 걷고 쥠" "lp2=\$(pylock try '$L' 2>/dev/null) && [ \"\$(cat '$L.lockd/pid')\" = \"\$lp2\" ] && [ \"\$lp2\" != \"\$lp\" ]"
-rm -rf "$L.lockd"
-check "잠금: 자식이 부모 번호로 쥔 잠금은 부모가 살아 있는 동안 남이 걷지 않고, 부모가 품" "pylock child '$L'"
-mkdir "$L.lockd"
-check "잠금: 번호를 아직 적지 않은 잠금(1분 안)은 걷지 않음" "! pylock try '$L' >/dev/null 2>&1 && [ -d '$L.lockd' ] && [ ! -e '$L.lockd/pid' ]"
-rm -rf "$L.lockd"
-check "flock에 기대는 잠금 없음" "! grep -n 'flock [-0-9]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/*"
-check "셸 공용 파일(잠금·병합 방식·사용 한도)이 없고 부르는 곳도 없음" "for n in lock merge-mode usage; do [ ! -e \"$ROOT/core/bin/herdr-\$n.sh\" ] || exit 1; done && ! grep -rlE 'herdr-(lock|merge-mode|usage)[.]sh' '$ROOT/core' '$ROOT/bin'"
-# 여럿이 같은 버려진 잠금을 동시에 걷어도 하나만 쥔다(걷는 사이 다른 쪽이 새로 쥔 잠금을 치우지 않는다)
-L2="$WORK/lkrace"; over=0
-for i in $(seq 1 15); do
-  mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"; : >"$WORK/lkrace.in"
-  for j in 1 2 3 4 5 6 7 8; do pylock race "$L2" "$WORK/lkrace.in" 2>/dev/null & done; wait
-  [ "$(wc -l <"$WORK/lkrace.in")" -le 1 ] || over=$((over + 1)); rm -rf "$L2.lockd" "$L2.lockd.reap"
-done
-check "잠금: 여럿이 동시에 버려진 잠금을 걷어도 둘이 함께 쥐지 않음(15회)" "[ $over -eq 0 ]"
-mkdir -p "$L2.lockd.reap"; touch -t 202001010000 "$L2.lockd.reap"; mkdir "$L2.lockd"; echo 999999 >"$L2.lockd/pid"
-check "잠금: 걷기 잠금이 버려져 있어도(1분 넘음) 결국 걷고 쥠" "pylock try '$L2' >/dev/null 2>&1"
-rm -rf "$L2.lockd" "$L2.lockd.reap"
-check "core/bin에 바이트코드 캐시가 생기지 않음" "[ ! -e '$ROOT/core/bin/__pycache__' ]"
-check "herdr-verify는 잠금을 herdr_lib로 쥔다(걷기 코드를 따로 두지 않음)" "grep -q 'h[.]lock(wt)' '$ROOT/core/bin/herdr-verify' && ! grep -q '[.]stale[.]' '$ROOT/core/bin/herdr-verify'"
-check "herdr-report의 검사 폴더 잠금도 herdr_lib로 쥐고, 뒤 검사 자식은 부모 번호로 쥐고 품" "grep -q 'h[.]lock(wt, pid=me)' '$ROOT/core/bin/herdr-report' && grep -q 'h[.]unlock(wt, pid=me)' '$ROOT/core/bin/herdr-report'"
 
 echo "== 변수 이름 뒤에 한글이 붙지 않음(bash 3.2·UTF-8에서 변수 이름으로 읽힌다)"
 check "\$이름한글 꼴 없음" "! LC_ALL=en_US.UTF-8 grep -nE '\\\$[A-Za-z_][A-Za-z0-9_]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness'"
@@ -3198,32 +3146,12 @@ if command -v herdr >/dev/null; then
 fi
 
 echo "== 되풀이 오류 세기"
-ED="$HOME/.claude/herdr/handoff/errdemo"; mkdir -p "$ED" "$WORK/err"
-printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n' >"$ED/sessions.tsv"
-# err_session <id> <역할> <오류 본문>: 오류 하나와 성공 하나가 든 Claude 대화 기록
-err_session() {
-  {
-    printf '{"type":"assistant","timestamp":"2026-11-10T01:00:00Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x"}},{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"y"}}]}}\n'
-    jq -nc --arg b "$3" '{type:"user",timestamp:"2026-11-10T01:00:01Z",message:{content:[{type:"tool_result",tool_use_id:"t1",is_error:true,content:$b},{type:"tool_result",tool_use_id:"t2",is_error:false,content:"fine"}]}}'
-  } >"$WORK/err/$1.jsonl"
-  printf '1\tx\t%s\tclaude\tm\t%s\tstartup\t%s\n' "$2" "$1" "$WORK/err/$1.jsonl" >>"$ED/sessions.tsv"
-}
-err_session e1 worker-1 'Exit code 1
-(eval):1: == not found'
-err_session e2 worker-2 'Exit code 1
-(eval):3: === not found'
-err_session e3 verifier-1 'Exit code 1
-(eval):12: == not found'
-err_session e4 worker-1 'Exit code 2
-ls: /tmp/abc123: No such file or directory'
-errs() { "$P/.agents/bin/herdr-usage" --project errdemo --tsv "$@"; }
-out="$(errs --errors)"
-check "세션 3개 이상 되풀이한 오류 모양만 냄(숫자·경로를 묶음)" "[ \"\$(printf '%s\n' \"\$out\" | sed 1d | wc -l | tr -d ' ')\" = 1 ] && printf '%s\n' \"\$out\" | sed 1d | awk -F'\t' '\$1==3 && \$2==3 && \$3==\"verifier-1,worker-1,worker-2\"' | grep -q 'not found'"
-check "기준 세션 수를 바꿀 수 있음" "[ \"\$(errs --errors 1 | sed 1d | wc -l | tr -d ' ')\" = 2 ]"
-check "Orchestrator는 완료 선언 때 되풀이 오류를 봄" "grep -q 'herdr-usage --errors --since' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md'"
-check "--since 뒤의 오류만" "[ \"\$(errs --errors 1 --since 2026-11-11 | sed 1d | wc -l | tr -d ' ')\" = 0 ]"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_usage_errors.py"
 
 echo "== Orchestrator 역할 경계(role-guard)"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_role_guard.py"
+
+echo "== 병합 방식(HERDR_MERGE_MODE: auto·approve·user)"
 RG="$P/.agents/hooks/role-guard.py"
 # rg <역할> <도구> <명령|경로>: 막으면 끝 코드 2
 rg() {
@@ -3235,26 +3163,6 @@ rg() {
   printf '%s' "$j" | HERDR_ROLE="$1" python3 "$RG" 2>/dev/null
 }
 rblocks() { rg orchestrator "$@"; [ $? -eq 2 ]; }
-check "역할 경계: docs/status/../.. 로 상태 문서 밖을 고치거나 쓰지 못함" "rblocks Edit 'docs/status/../../core/bin/x.sh' && rblocks Bash 'echo x > docs/status/../../src/a.ts' && rg orchestrator Edit 'docs/status/../progress/x.md'"
-check "역할 경계: git 전역 옵션(--no-pager 등) 뒤의 병합·이력 변경도 막음" "rblocks Bash 'git --no-pager merge --ff-only b' && rblocks Bash 'git -C . --no-pager rebase main' && rg orchestrator Bash 'git --no-pager log -3'"
-check "역할 경계: 코드·방향 문서 편집 막음(Claude 편집, Codex patch, 셸 쓰기)" "rblocks Edit '$P/src/a.go' && rblocks Write '$P/docs/design/x.md' && rblocks apply_patch \$'*** Begin Patch\n*** Update File: app/main.dart\n*** End Patch' && rblocks Bash \"sed -i 's/a/b/' src/a.go\" && rblocks Bash 'echo x > src/a.ts'"
-check "역할 경계: 검사·테스트·빌드 실행 막음" "rblocks Bash 'make check' && rblocks Bash 'cd docs/.worktrees/x && go test ./...' && rblocks Bash 'npx vitest run' && rblocks Bash '.agents/bin/herdr-check --affected main' && rblocks Bash 'herdr-verify A-01' && rblocks Bash \"bash -c 'npm test'\""
-check "역할 경계: 병합·이력 변경과 상태 문서 밖 커밋 막음" "rblocks Bash 'git merge --ff-only b' && rblocks Bash 'git -C x rebase main' && rblocks Bash 'git push' && rblocks Bash 'git worktree remove docs/.worktrees/x' && rblocks Bash 'git add src/a.go && git commit -m x'"
-check "역할 경계: 상태 문서·세션 장부·임시 파일 편집과 그 커밋은 통과" "rg orchestrator Edit '$P/docs/status/status-board.md' && rg orchestrator Write '$P/docs/progress/2026-11-22--x.md' && rg orchestrator Write \"\$HOME/.claude/herdr/handoff/demo/session-ledger.md\" && rg orchestrator Bash 'git add docs/status/work-plan.md && git commit -q -m \"상태판\"' && rg orchestrator Bash 'H=~/.claude/herdr/handoff/demo; printf x >> \$H/received.tsv'"
-check "역할 경계: 조회, 지시 메시지 안의 명령 이름, 도움말은 통과" "rg orchestrator Bash 'herdr-check --status-of abc1234; herdr-verify --status A-01; herdr-verify --cancel --role worker-2 A-01; git log -3; git merge-base --is-ancestor a main; git worktree list' && rg orchestrator Bash 'hc send t1 \"[병합] herdr-check --affected main 뒤 git merge --ff-only\"' && rg orchestrator Bash 'herdr-verify -h'"
-check "역할 경계: macOS 임시 폴더(/private/tmp)와 BSD sed -i '' 로 고치는 세션 장부는 통과(root-auth 보고)" "rg orchestrator Bash \"cat > /private/tmp/claude-501/p/s/scratchpad/h1.txt <<'EOF'
-x
-EOF\" && rg orchestrator Bash \"sed -i '' 's/| worker-1 | (띄우는 중) |/| worker-1 | t1m5 |/' ~/.claude/herdr/handoff/demo/session-ledger.md\" && rblocks Bash \"sed -i '' 's/a/b/' src/a.go\""
-printf '%s' '{"tool_name":"Edit",' | HERDR_ROLE=orchestrator HERDR_PROJECT=demo python3 "$RG" 2>"$WORK/rg.err"; rg_edit=$?
-printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git log' | HERDR_ROLE=orchestrator HERDR_PROJECT=demo python3 "$RG" 2>/dev/null; rg_log=$?
-check "역할 경계 고장(입력을 못 읽음): 편집은 막고 조회는 통과, 하네스 보고함에 남김" "[ '$rg_edit $rg_log' = '2 0' ] && grep -q 'role-guard: hook이 고장' '$WORK/rg.err' && ls '$HERDR_HARNESS_INBOX'/demo-role-guard-*.md >/dev/null"
-check "역할 경계: 다른 역할은 보지 않음" "rg worker-1 Bash 'make check' && rg commander Edit '$P/src/a.go'"
-set_env 's/^HERDR_ROLE_GUARD=.*/HERDR_ROLE_GUARD=0/' "$P/.agents/harness.env"
-check "역할 경계: HERDR_ROLE_GUARD=0이면 막지 않음" "rg orchestrator Bash 'make check'"
-set_env 's/^HERDR_ROLE_GUARD=.*/HERDR_ROLE_GUARD=1/' "$P/.agents/harness.env"
-check "역할 경계: Claude·Codex 설정에 등록" "jq -e '.hooks.PreToolUse[] | select(.matcher | test(\"Edit\") and test(\"Bash\")) | .hooks[] | select(.command | endswith(\"role-guard.py\"))' '$P/.claude/settings.json' >/dev/null && jq -e '.hooks.PreToolUse[] | select(.matcher == null) | .hooks[] | select(.command | endswith(\"role-guard.py\"))' '$P/.codex/hooks.json' >/dev/null"
-
-echo "== 병합 방식(HERDR_MERGE_MODE: auto·approve·user)"
 mkdir -p "$WORK/stubm"
 cat >"$WORK/stubm/hc" <<EOF
 #!/usr/bin/env bash
@@ -3386,9 +3294,9 @@ rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
 check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 -B '$ROOT/tests/test_verify_agent_lifecycle.py'"
 check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "python3 -B '$ROOT/tests/test_end_report.py' >/dev/null 2>&1"
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
-# 위에서 따로 부른 넷과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
+# 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_bash_guard.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_bash_guard.py|test_lock.py|test_role_guard.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
