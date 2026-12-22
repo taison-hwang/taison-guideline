@@ -14,8 +14,9 @@
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-01(완료 b6f4297) | smoke-py | Python 시험 집계 기반(시험 수·실패 수를 `결과:` 줄에 더하고 실패 내용을 로그에 보임) + bash-guard 3개 절(`tests/smoke.sh` 3151~3215행, 검사 줄 35개, 대상 설치본 `$P/.agents/hooks/bash-guard.sh`) 이식 | 완료 조건 전부. 옮긴 절과 그 도우미(`guard`·`blocks`·`fixed`·`hguard`·`hblocks`)가 셸에 남지 않음 | 없음 | `tests/smoke.sh`, `tests/test_bash_guard.py`(새 파일) |
 | SMOKE-PY-02(완료 37ec4ce) | smoke-py | role-guard(3263행~), 되풀이 오류 세기(3237행~), 잠금(176행~) 절 이식. 병합 방식 절이 쓰는 `rg`·`rblocks`는 그 절을 옮길 때까지 셸에 남김 | 완료 조건 전부 | SMOKE-PY-01 | `tests/smoke.sh`, 새 Python 시험 |
-| SMOKE-PY-03 | smoke-py | 넓은 패턴 kill 막기(2626행~, 검사 줄 21), 소프트 신호(478행~, 13), compact 복구(505행~, 14) 절 이식. 설치본을 고르는 코드(HERDR_TEST_PROJECT, 없으면 새로 깖)를 공용 시험 모듈로 뺌. 뒤 절이 쓰는 공용 준비(소프트 신호 절의 가짜 `HOME`, compact 복구 절의 `D`)는 셸에 남김 | 완료 조건 전부 | SMOKE-PY-02 | `tests/smoke.sh`, 새 Python 시험, 공용 시험 모듈 |
-| SMOKE-PY-04 이후 | smoke-py | 후보: 설치기 묶음(갱신 보존 ~ 기존 프로젝트 보호, 프로젝트 지침 장치). 독립 검증 서브에이전트·보기 패널·보고 → 검사 관문 → 닫힌 파이프 사슬은 가짜 hc와 임시 저장소 공용 도우미를 먼저 마련한 뒤 | | SMOKE-PY-03 | |
+| SMOKE-PY-03(완료 b791d7f) | smoke-py | 넓은 패턴 kill 막기(2626행~, 검사 줄 21), 소프트 신호(478행~, 13), compact 복구(505행~, 14) 절 이식. 설치본을 고르는 코드(HERDR_TEST_PROJECT, 없으면 새로 깖)를 공용 시험 모듈로 뺌. 뒤 절이 쓰는 공용 준비(소프트 신호 절의 가짜 `HOME`, compact 복구 절의 `D`)는 셸에 남김 | 완료 조건 전부 | SMOKE-PY-02 | `tests/smoke.sh`, 새 Python 시험, 공용 시험 모듈 |
+| SMOKE-PY-04 | smoke-py | 설치기 묶음 이식: "갱신은 프로젝트 내용을 보존"(129행~)·"새 설정 칸은 sync가 끝에 추가"·"AGENTS.md 표시가 어긋나면…"·"하네스 판 번호"·"한 설명 묶음 아래…"·"이미 있는 hook 설정에는 빠진 hook만 합침"(~201행), "기존 프로젝트 보호"(223행~), "프로젝트 지침 장치"(243행~297행). "설치" 절은 뒤 절 모두의 준비라 셸에 남김. 뒤 절이 기대는 `$P`의 상태(설정 값 등)는 옮긴 뒤에도 같아야 함 | 완료 조건 전부 | SMOKE-PY-03 | `tests/smoke.sh`, 새 Python 시험 |
+| SMOKE-PY-05 이후 | smoke-py | 후보: sync --adopt·.claude 겹침, herdr-detach, 다른 저장소 관문, 사용량·흐름·실행기 절. 독립 검증 서브에이전트·보기 패널·보고 → 검사 관문 → 닫힌 파이프 사슬은 가짜 hc와 임시 저장소 공용 도우미를 먼저 마련한 뒤 | | SMOKE-PY-04 | |
 
 ## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
 

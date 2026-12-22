@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-22T16:58:00+09:00
+갱신: 2026-12-22T19:08:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -41,13 +41,14 @@
 | INTENT-01 | 의도 문서 | worker-1·t4g | 완료(원격 main 8fa57cb) | 없음 | 사용자가 승인한 수정안(12-22 15:28)으로 `intent.md`를 바꿈: 목적에 고도화, Ubuntu·macOS 지원, 복잡한 로직은 Python, push는 승인한 작업에 한해 일반 push, 끝난 복구 작업의 일회성 내용 삭제. 문서 한 파일. 12-22 15:39 사용자 승인으로 일반 push `e72eeb5..8fa57cb`(smoke 생략) |
 | SMOKE-PY-01 | smoke-py | worker-1·t4g | 완료(원격 main b6f4297) | 없음 | bash-guard 3개 절을 `tests/test_bash_guard.py`로 옮기고 `smoke.sh`의 `py_tests`가 unittest 시험 하나를 검사 하나로 센다. 항목 수 40 → 40, 뮤테이션 17가지에서 옛·새 실패 항목 일치, 느슨해진 항목 없음(워커 보고, 독립 검증 PASS). macOS 전체 smoke 통과 1012·실패 0(818초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(616초). 12-22 16:11 일반 push `8fa57cb..b6f4297`. [기록](../progress/2026-12-22T15-34-51+0900--smoke-python-port.md) |
 | SMOKE-PY-02 | smoke-py | worker-1·t4g | 완료(원격 main 37ec4ce) | SMOKE-PY-01 | 잠금·되풀이 오류 세기·role-guard 절을 `tests/test_lock.py`·`test_usage_errors.py`·`test_role_guard.py`로 옮기고 `py_tests`의 실패 줄 줄바꿈을 고침. 항목 수 31 → 31(15·4·12), 뮤테이션 30가지 중 28가지 옛·새 일치, 2가지는 옛 절의 연쇄 실패(독립 검증이 확인). macOS 전체 smoke 통과 1012·실패 0(827초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(616초), 독립 검증 PASS. 12-22 16:54 일반 push `b6f4297..37ec4ce`. [기록](../progress/2026-12-22T16-25-09+0900--smoke-python-port.md) |
-| SMOKE-PY-03 | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-02 | 넓은 패턴 kill 막기(2626행~)·소프트 신호(478행~)·compact 복구(505행~) 절 이식, 설치본을 고르는 공용 시험 모듈 |
+| SMOKE-PY-03 | smoke-py | worker-1·t4g | 완료(원격 main b791d7f) | SMOKE-PY-02 | 넓은 패턴 kill 막기·소프트 신호·compact 복구 절을 `tests/test_guard_kill.py`·`test_context_signal.py`·`test_compact_recovery.py`로 옮기고 설치본 고르는 코드를 `tests/installed_project.py`로 뺌. 항목 수 48 → 48(21·13·14), 뮤테이션 54가지 중 51가지 옛·새 일치(1가지는 옛 절의 연쇄 실패, 2가지는 늘 참이던 옛 검사를 새 시험이 잡음). macOS 전체 smoke 통과 1012·실패 0(824초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(621초), 독립 검증 PASS. 12-22 19:03 일반 push `37ec4ce..b791d7f`. [기록](../progress/2026-12-22T17-08-30+0900--smoke-python-port.md) |
+| SMOKE-PY-04 | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-03 | 설치기 묶음 이식: 갱신 보존(129행~)부터 hook 합침(177행~ 201행)까지 6개 절, 기존 프로젝트 보호(223행~), 프로젝트 지침 장치(243행~ 297행). "설치" 절(69행~)은 뒤 절 모두의 준비라 셸에 남김 |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| SMOKE-PY-03 | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-22 17:00 | SMOKE-PY-03 `[완료]` | 18:45 (예측 70분: 2단계가 배정부터 [완료]까지 37분, 1.5배 이상) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
+| SMOKE-PY-04 | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-22 19:10 | SMOKE-PY-04 `[완료]` | 22:10 (예측 2시간: 3단계가 배정부터 [완료]까지 2시간 2분이었다. 그중 독립 검증이 약 100분) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
 
 ## 알림 요청
 
