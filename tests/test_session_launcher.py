@@ -42,7 +42,7 @@ class CommandLineTest(installed.LauncherCase):
 def part_test(part, args):
     def test(self):
         command, _ = self.dry_run(*args)
-        self.assertIn(part.format(root=self.project), command)
+        self.assertIn(part.format(root=self.project.resolve()), command)
     return test
 
 

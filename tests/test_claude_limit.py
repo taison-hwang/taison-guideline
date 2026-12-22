@@ -71,7 +71,7 @@ class WorktreeTest(installed.LauncherCase):
     def test_project_name(self):
         """worktree에서도 프로젝트 이름 유지"""
         git = ["git", "-C", str(self.project), "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
-        for command in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"], ["worktree", "add", "-q", "docs/.worktrees/w", "-b", "w"]):
+        for command in (["add", "-A"], ["commit", "-q", "-m", "init"], ["worktree", "add", "-q", "docs/.worktrees/w", "-b", "w"]):
             subprocess.run([*git, *command], check=True)
         command, _ = self.dry_run("worker-1", "claude", program=self.project / "docs/.worktrees/w/.agents/bin/herdr-session")
         self.assertIn(" --label project=demo ", command)
@@ -79,11 +79,11 @@ class WorktreeTest(installed.LauncherCase):
 
 
 class WorkerLimitTest(installed.LauncherCase):
-    """떠 있는 세션이 Orchestrator와 워커 둘일 때의 정원"""
+    """떠 있는 세션이 Commander, Orchestrator, 워커 둘일 때의 정원"""
 
     def setUp(self):
         super().setUp()
-        self.terminals("orchestrator", "worker-1", "worker-2")
+        self.terminals("commander", "orchestrator", "worker-1", "worker-2")
 
     def test_full(self):
         """워커 상한 초과 거부"""

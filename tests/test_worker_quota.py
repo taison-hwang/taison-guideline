@@ -12,11 +12,12 @@ setUpModule = installed.setUpModule
 
 
 class WorkerQuotaTest(installed.LauncherCase):
-    """워커 정원. 떠 있는 세션은 Orchestrator, 워커 둘, 예전 실행기로 띄운 검증 세션이다"""
+    """워커 정원. 떠 있는 세션은 Commander, Orchestrator, 워커 둘, 예전 실행기로 띄운 검증 세션이다"""
+    WITHOUT_COMMANDER = "orchestrator", "worker-1", "worker-2", "verifier-1"
 
     def setUp(self):
         super().setUp()
-        self.terminals("orchestrator", "worker-1", "worker-2", "verifier-1")
+        self.terminals("commander", *self.WITHOUT_COMMANDER)
 
     def assert_launched(self, role, *args):
         done = self.session(*args)
@@ -40,10 +41,14 @@ class WorkerQuotaTest(installed.LauncherCase):
 
     def test_orchestrator_without_commander(self):
         """Commander가 없으면 Orchestrator를 띄우지 않고 --here commander를 안내"""
+        self.terminals(*self.WITHOUT_COMMANDER)
         self.assert_refused_launch(2, "--here commander", "orchestrator", "codex")
+        self.terminals("commander", *self.WITHOUT_COMMANDER)
+        self.assert_launched("orchestrator", "orchestrator", "codex")
 
     def test_no_commander_option(self):
         """--no-commander면 Commander 없이 띄움"""
+        self.terminals(*self.WITHOUT_COMMANDER)
         self.assert_launched("orchestrator", "--no-commander", "orchestrator", "codex")
 
     def test_full(self):

@@ -120,6 +120,7 @@ class LauncherCase(HarnessCase):
         super().setUp()
         self.project = self.tmp / "demo"
         shutil.copytree(str(project / ".agents"), str(self.project / ".agents"), symlinks=True)
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)  # 없으면 임시 폴더를 품은 저장소를 프로젝트로 본다
         self.clear_roles()
         self.hc = self.write("stub/hc", LISTING_HC)
         self.hc.chmod(0o755)

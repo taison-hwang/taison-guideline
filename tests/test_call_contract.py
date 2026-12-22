@@ -72,7 +72,9 @@ class CallContractTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("herdr"), "herdr가 없다")
     def test_herdr_cli(self):
         """herdr CLI: process-info는 --pane을 받고 위치 인자는 거부, pane read는 JSON 형식이 없다"""
-        self.assertIn("--pane", self.usage("herdr", "pane", "process-info", "--help")[1])
+        code, process_usage = self.usage("herdr", "pane", "process-info", "--help")
+        self.assertEqual(code, 0, process_usage)
+        self.assertIn("--pane", process_usage)
         self.assertNotEqual(self.usage("herdr", "pane", "process-info", "w0:p0")[0], 0)
         read_usage = self.usage("herdr", "pane", "read", "--help")[1]
         self.assertIn("pane read", read_usage)
