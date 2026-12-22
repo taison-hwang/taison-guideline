@@ -166,184 +166,19 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_project_guides.py"
 printf '# 우리 지침\n- 고유 규칙 XYZ\n' >"$P/.agents/project/instructions.md" # 뒤 절이 받는 설치본은 지침을 채운 모양이다
 
 echo "== 프로젝트 고유 지침을 LLM으로 정리(sync --adopt)"
-AD="$WORK/adopt"; mkdir -p "$AD"; git -C "$AD" init -q
-printf '# 옛 지침\n\n- 하루 CRM은 고치지 않는다.\n- 빌드: make check\n' >"$AD/CLAUDE.md"
-"$ROOT/bin/harness" init "$AD" >/dev/null 2>&1
-printf '@AGENTS.md\n\n- 하루 CRM은 고치지 않는다.\n- 빌드: make check\n' >"$AD/CLAUDE.md"
-LLM="$WORK/fake-llm"; cat >"$LLM" <<'SH'
-#!/usr/bin/env bash
-cat >"$ADOPT_PROMPT"; cat "$ADOPT_ANSWER"
-SH
-chmod +x "$LLM"
-ans() { python3 -c 'import json,sys; print(json.dumps({"files": json.loads(sys.argv[1]), "report": "## 옮긴 것\n| 원문 | 옮긴 곳 |"}))' "$1" >"$WORK/adopt-answer.json"; }
-adopt() { ADOPT_PROMPT="$WORK/adopt-prompt.txt" ADOPT_ANSWER="$WORK/adopt-answer.json" HARNESS_ADOPT_CMD="$LLM" "$ROOT/bin/harness" sync "$@" "$AD" 2>&1; }
-cp "$AD/CLAUDE.md" "$WORK/adopt-claude.before"; cp "$AD/.agents/project/instructions.md" "$WORK/adopt-pi.before"
-ans '{".agents/project/instructions.md": "# 프로젝트 지침\n\n## 프로젝트 규칙\n\n- 검사 명령: make check\n- 하루 CRM은 고치지 않는다.\n", "CLAUDE.md": "@AGENTS.md\n\n프로젝트 지침은 .agents/project/instructions.md에 있다.\n"}'
-out="$(adopt --adopt)"; rc=$?
-check "sync --adopt는 초안만 쓰고 원문은 그대로" "[ $rc = 0 ] && [ -f '$AD/docs/status/adopt-proposal/README.md' ] && [ -f '$AD/docs/status/adopt-proposal/files/CLAUDE.md' ] && cmp -s '$AD/CLAUDE.md' '$WORK/adopt-claude.before' && cmp -s '$AD/.agents/project/instructions.md' '$WORK/adopt-pi.before'"
-check "초안 README에 LLM 보고와 반영 방법" "grep -q '옮긴 것' '$AD/docs/status/adopt-proposal/README.md' && grep -q -- '--adopt-apply' '$AD/docs/status/adopt-proposal/README.md'"
-check "프롬프트에 원문·정책 표·하네스 블록 지키기·충돌은 사용자 몫" "grep -q '하루 CRM은 고치지 않는다' '$WORK/adopt-prompt.txt' && grep -q '## 옮길 곳' '$WORK/adopt-prompt.txt' && grep -qF 'harness:begin' '$WORK/adopt-prompt.txt' && grep -q '충돌은 사용자가 정한다' '$WORK/adopt-prompt.txt'"
-out="$(adopt --adopt)"; rc=$?
-check "앞 초안이 남아 있으면 덮어쓰지 않음" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '앞 초안이 남아 있다'"
-printf '\n- 새 줄\n' >>"$AD/CLAUDE.md"
-out="$(adopt --adopt-apply)"; rc=$?
-check "초안 뒤 원문이 바뀌면 반영하지 않음" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '바뀐 파일이 있다' && grep -q '새 줄' '$AD/CLAUDE.md'"
-cp "$WORK/adopt-claude.before" "$AD/CLAUDE.md"
-out="$(adopt --adopt-apply)"; rc=$?
-check "sync --adopt-apply가 초안을 반영하고 초안 폴더를 지움" "[ $rc = 0 ] && grep -q 'make check' '$AD/.agents/project/instructions.md' && grep -q '.agents/project/instructions.md에 있다' '$AD/CLAUDE.md' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
-for bad in '{".agents/bin/herdr-session": "x"}' '{"../evil.md": "x"}' '{"CLAUDE.md": "no import\n"}' '{"docs/design/index.md": "x"}'; do
-  ans "$bad"; out="$(adopt --adopt)"; rc=$?
-  check "LLM이 쓸 수 없는 것을 바꾸려 하면 초안을 만들지 않음: $bad" "[ $rc != 0 ] && [ ! -e '$AD/docs/status/adopt-proposal' ]"
-done
-python3 - "$AD/AGENTS.md" "$WORK/adopt-answer.json" <<'PY'
-import json, sys
-t = open(sys.argv[1]).read().replace("## 하네스 기본 규칙", "## 바꾼 규칙")
-json.dump({"files": {"AGENTS.md": t}, "report": "r"}, open(sys.argv[2], "w"))
-PY
-out="$(adopt --adopt)"; rc=$?
-check "하네스 표시 블록을 바꾸는 초안은 거부" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '표시 블록' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
-echo 'not json' >"$WORK/adopt-answer.json"; out="$(adopt --adopt)"; rc=$?
-check "LLM 답이 JSON이 아니면 초안 없이 실패" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'JSON이 아니다' && [ ! -e '$AD/docs/status/adopt-proposal' ]"
-cp "$AD/AGENTS.md" "$WORK/adopt-agents.before"; mv "$AD/CLAUDE.md" "$WORK/adopt-claude.real"; ln -s AGENTS.md "$AD/CLAUDE.md"
-ans '{"CLAUDE.md": "@AGENTS.md\n\nmoved\n"}'; out="$(adopt --adopt)"; rc=$?
-check "링크인 CLAUDE.md(→AGENTS.md)는 바꾸지 않아 AGENTS.md를 지키고, 프롬프트에 링크라고 알림" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q '링크' && cmp -s '$AD/AGENTS.md' '$WORK/adopt-agents.before' && [ ! -e '$AD/docs/status/adopt-proposal' ] && grep -q '링크라 바꾸지 않는다' '$WORK/adopt-prompt.txt'"
-rm "$AD/CLAUDE.md"; mv "$WORK/adopt-claude.real" "$AD/CLAUDE.md"
-mkdir -p "$WORK/outside"; mv "$AD/.agents/project" "$WORK/outside/project"; ln -s "$WORK/outside/project" "$AD/.agents/project"
-ans '{".agents/project/worker.md": "x\n"}'; out="$(adopt --adopt)"; rc=$?
-check "링크를 거쳐 프로젝트 밖에 쓰는 초안은 거부" "[ $rc != 0 ] && [ ! -e '$WORK/outside/project/worker.md' ] && [ ! -e '$AD/docs/status/adopt-proposal' ]"
-rm "$AD/.agents/project"; mv "$WORK/outside/project" "$AD/.agents/project"
-mv "$AD/docs/status" "$WORK/outside/status"; ln -s "$WORK/outside/status" "$AD/docs/status"
-ans '{".agents/project/worker.md": "x\n"}'; out="$(adopt --adopt)"; rc=$?
-check "초안 폴더 자리가 링크면 쓰지 않음" "[ $rc != 0 ] && [ ! -e '$WORK/outside/status/adopt-proposal' ]"
-rm "$AD/docs/status"; mv "$WORK/outside/status" "$AD/docs/status"
-ans '{".agents/project/worker.md": "x\n"}'; adopt --adopt >/dev/null; echo 'broken-line' >"$AD/docs/status/adopt-proposal/base.tsv"
-out="$(adopt --adopt-apply)"; rc=$?
-check "깨진 base.tsv는 오류 메시지로 거부(traceback 없음)" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'base.tsv' && ! printf '%s' \"\$out\" | grep -q Traceback"
-rm -rf "$AD/docs/status/adopt-proposal"
-printf '\xff\xfe bad\n' >"$AD/GEMINI.md"; out="$(adopt --adopt)"; rc=$?
-check "UTF-8이 아닌 원문은 오류 메시지로 멈춤(traceback 없음)" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'UTF-8' && ! printf '%s' \"\$out\" | grep -q Traceback"
-rm -f "$AD/GEMINI.md"
-out="$(PATH="$(mask_path "$WORK/mask-llm" claude codex)" "$ROOT/bin/harness" sync --adopt "$AD" 2>&1)"; rc=$?
-check "LLM 명령이 없으면 알리고 실패" "[ $rc != 0 ] && printf '%s' \"\$out\" | grep -q 'LLM 명령이 없다'"
+py_tests "$ROOT/tests/test_sync_adopt.py"
+
 echo "== .claude의 hook·스킬·에이전트 겹침과 실제 스킬 폴더"
-AA="$WORK/adopt-assets"; mkdir -p "$AA/.claude/skills/dev-flow" "$AA/.claude/agents" "$AA/.claude/hooks"; git -C "$AA" init -q
-printf -- '---\nname: dev-flow\ndescription: 구현 요청이 오면 서브에이전트에 맡기는 오케스트레이션\n---\n본문\n' >"$AA/.claude/skills/dev-flow/SKILL.md"
-printf -- '---\nname: implementer\ndescription: 작업 패키지를 구현한다\n---\n' >"$AA/.claude/agents/implementer.md"
-printf '#!/bin/sh\n' >"$AA/.claude/hooks/ctx-guard.py"
-printf '{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"python3 .claude/hooks/ctx-guard.py"}]}]}}\n' >"$AA/.claude/settings.json"
-printf '# 옛 지침\n' >"$AA/CLAUDE.md"
-out="$("$ROOT/bin/harness" init "$AA" 2>&1)"
-check "실제 .claude/skills 폴더면 하네스 스킬을 하나씩 링크(Claude Code가 하네스 스킬을 찾게)" "[ -L '$AA/.claude/skills/running-herdr-autopilot' ] && [ -f '$AA/.claude/skills/running-herdr-autopilot/SKILL.md' ] && [ -d '$AA/.claude/skills/dev-flow' ] && [ ! -L '$AA/.claude/skills' ]"
-check "init이 스킬 링크를 알림" "printf '%s' \"\$out\" | grep -q '링크: .claude/skills'"
-rm "$AA/.claude/skills/implementing-with-tdd"; "$ROOT/bin/harness" sync "$AA" >/dev/null 2>&1
-check "sync도 빠진 스킬 링크를 다시 놓음" "[ -L '$AA/.claude/skills/implementing-with-tdd' ]"
-rm "$AA/.claude/skills/writing-project-docs"; mkdir "$AA/.claude/skills/writing-project-docs"; out="$("$ROOT/bin/harness" sync "$AA" 2>&1)"
-check "같은 이름의 프로젝트 스킬 폴더는 덮어쓰지 않고 알림" "[ ! -L '$AA/.claude/skills/writing-project-docs' ] && printf '%s' \"\$out\" | grep -q 'writing-project-docs'"
-rmdir "$AA/.claude/skills/writing-project-docs"; "$ROOT/bin/harness" sync "$AA" >/dev/null 2>&1
-ans '{}'; out="$(ADOPT_PROMPT="$WORK/adopt-prompt2.txt" ADOPT_ANSWER="$WORK/adopt-answer.json" HARNESS_ADOPT_CMD="$LLM" "$ROOT/bin/harness" sync --adopt "$AA" 2>&1)"
-check "--adopt 프롬프트에 .claude의 스킬·에이전트·hook 등록과 겹침 표 요구" "grep -q 'dev-flow' '$WORK/adopt-prompt2.txt' && grep -q '서브에이전트에 맡기는 오케스트레이션' '$WORK/adopt-prompt2.txt' && grep -q 'implementer' '$WORK/adopt-prompt2.txt' && grep -q 'ctx-guard.py' '$WORK/adopt-prompt2.txt' && grep -q '겹치는 자산' '$WORK/adopt-prompt2.txt'"
-check "하네스가 놓은 스킬 링크·hook은 겹침 후보로 넘기지 않음" "! grep -q '.claude/skills/running-herdr-autopilot' '$WORK/adopt-prompt2.txt' && ! grep -q 'agents/hooks/context-signal.sh' '$WORK/adopt-prompt2.txt'"
-printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"curl -H token-SECRET-LOCAL"}]}]}}\n' >"$AA/.claude/settings.local.json"
-printf '{"hooks":{"Stop":[{"hooks":5},{"hooks":[{"command":5}]},"x"],"Bad":7}}\n' >"$AA/.codex/hooks.json.bad"; cp "$AA/.codex/hooks.json" "$WORK/codex-hooks.keep"; cp "$AA/.codex/hooks.json.bad" "$AA/.codex/hooks.json"
-mkdir -p "$AA/.claude/skills/odd"; printf '\xff\xfe\n' >"$AA/.claude/skills/odd/SKILL.md"; mkdir -p "$AA/.claude/agents/dir.md"
-ans '{}'; out="$(ADOPT_PROMPT="$WORK/adopt-prompt3.txt" ADOPT_ANSWER="$WORK/adopt-answer.json" HARNESS_ADOPT_CMD="$LLM" python3 -I "$ROOT/bin/harness-adopt" propose "$AA" "$ROOT" 2>&1)"; rc=$?
-check "모양이 이상한 hook 설정·읽지 못하는 스킬·폴더인 에이전트가 있어도 adopt는 멈추지 않음" "[ $rc = 0 ] && ! printf '%s' \"\$out\" | grep -q Traceback && grep -q 'skills/odd' '$WORK/adopt-prompt3.txt'"
-check "개인 설정(settings.local.json)의 hook 명령은 LLM에 넘기지 않음" "! grep -q 'SECRET-LOCAL' '$WORK/adopt-prompt3.txt'"
-cp "$WORK/codex-hooks.keep" "$AA/.codex/hooks.json"; rm -f "$AA/.codex/hooks.json.bad" "$AA/.claude/settings.local.json"; rm -rf "$AA/.claude/skills/odd" "$AA/.claude/agents/dir.md"
-ln -s ../../.agents/skills/old-skill "$AA/.claude/skills/old-skill"; "$ROOT/bin/harness" sync "$AA" >/dev/null 2>&1
-check "하네스가 더 두지 않는 스킬의 깨진 링크는 sync가 치움" "[ ! -L '$AA/.claude/skills/old-skill' ] && [ -L '$AA/.claude/skills/running-herdr-autopilot' ]"
+py_tests "$ROOT/tests/test_claude_assets.py"
+
 echo "== 뒤 작업 떼기(herdr-detach)"
-# 명령 실행 도구(Codex)가 명령이 끝나자마자 그 프로세스 그룹을 죽이는 상황을 흉내 낸다. 떼어 띄운 뒤 작업은 살아남아야 한다
-detach_survives() { # 띄우는 셸 명령 → 그룹을 죽인 뒤 그 명령이 pid 파일에 적은 프로세스가 살아 있으면 0
-  python3 -I - "$1" "$WORK/detach.pid" <<'PY'
-import os, signal, subprocess, sys, time
-p = subprocess.Popen(["bash", "-c", sys.argv[1]], start_new_session=True)
-p.wait()
-try:
-    os.killpg(p.pid, signal.SIGKILL)
-except ProcessLookupError:
-    pass
-time.sleep(0.3)
-pid = int(open(sys.argv[2]).read().split()[0])
-try:
-    os.kill(pid, 0)
-except ProcessLookupError:
-    sys.exit(1)
-os.kill(pid, signal.SIGKILL)
-PY
-}
-DT="$P/.agents/bin/herdr-detach"
-check "herdr-detach: 그룹을 바로 죽여도 뒤 작업이 살아남음(5회)" "n=0; for i in 1 2 3 4 5; do detach_survives \"'$DT' '$WORK/detach.log' sleep 30 >'$WORK/detach.pid'\" && n=\$((n + 1)); done; [ \$n = 5 ]"
-"$DT" --append "$WORK/detach2.log" sh -c 'echo out; echo err >&2; cat' >/dev/null; sleep 0.5
-check "herdr-detach: 출력·오류를 출력 파일에 덧붙이고 입력은 비움, 인자가 모자라면 끝 코드 2" "grep -qx out '$WORK/detach2.log' && grep -qx err '$WORK/detach2.log' && { '$DT' x >/dev/null 2>&1; [ \$? = 2 ]; }"
-check "뒤 작업은 모두 herdr-detach로 뗀다(setsid가 없는 macOS에서 nohup만으로 띄우지 않음)" "! grep -n 'setsid nohup\\|detach=(nohup)' '$ROOT'/core/bin/herdr-report '$ROOT'/core/bin/herdr-verify '$ROOT'/core/bin/herdr-watch"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_herdr_detach.py"
 
 echo "== 다른 저장소에서는 이 프로젝트의 관문을 돌리지 않음"
-# 다른 프로젝트 저장소에서 일한 세션이 [병합완료]를 보내 자기 프로젝트의 검사 명령이 그 트리에서 돌았다(sm-analysis 2026-12-01 S-02)
-OWN="$WORK/own"; git init -q -b main "$OWN"; "$ROOT/bin/harness" init "$OWN" >/dev/null 2>&1
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="touch ..\/ran-check"/' "$OWN/.agents/harness.env"
-git -C "$OWN" add -A; git -C "$OWN" -c user.email=t@t -c user.name=t commit -q -m init
-FR="$WORK/foreign"; git init -q -b main "$FR"; "$ROOT/bin/harness" init "$FR" >/dev/null 2>&1
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="touch ..\/ran-foreign"/' "$FR/.agents/harness.env"
-git -C "$FR" add -A; git -C "$FR" -c user.email=t@t -c user.name=t commit -q -m init
-out="$(cd "$FR" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$OWN/.agents/bin/herdr-report" "[병합완료] X-01 $(git -C "$FR" rev-parse --short HEAD) x" 2>&1)"; rc=$?
-check "하네스가 따로 있는 다른 저장소의 [병합완료]는 이 프로젝트의 검사를 돌리지 않고 거절(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '자기 하네스가 있는 다른 프로젝트다' && [ ! -e '$WORK/ran-check' ]"
-out="$(cd "$FR" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$OWN/.agents/bin/herdr-check" 2>&1)"; rc=$?
-check "herdr-check도 다른 저장소에서는 검사하지 않고 거절(끝 코드 2)" "[ $rc = 2 ] && [ ! -e '$WORK/ran-check' ]"
-git -C "$OWN" worktree add -q "$OWN/docs/.worktrees/w" -b w
-(cd "$OWN/docs/.worktrees/w" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$OWN/.agents/bin/herdr-check" >/dev/null 2>&1)
-check "같은 저장소의 worktree에서는 그대로 검사" "[ -e '$OWN/docs/.worktrees/ran-check' ]"
-(cd "$FR" && HERDR_ROLE=worker-1 HERDR_PROJECT=own "$FR/.agents/bin/herdr-check" >/dev/null 2>&1)
-check "그 저장소의 herdr-check로는 그 저장소의 검사 명령을 돌림" "[ -e '$WORK/ran-foreign' ] && [ ! -e '$WORK/ran-check' ]"
-# 편집 hook의 빠른 검사가 인계 폴더·스크래치패드·다른 저장소의 파일에도 돌아, 그 자리에 없는 검사 명령 때문에 편집이 막혔다(root-auth 2026-12-04)
-OW="$OWN/docs/.worktrees/w"
-set_env "s|^HERDR_CHECK_FILE_CMD=.*|HERDR_CHECK_FILE_CMD=\"pwd -P >>$WORK/tops.log; ! grep -n BAD {files}\"|" "$OWN/.agents/harness.env"
-edit_in() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$2" | HERDR_ROLE=worker-1 "$1/.agents/hooks/check-edit.sh" 2>&1; } # 하네스 프로젝트, 고친 파일
-echo BAD >"$WORK/out-bad.txt"; echo BAD >"$FR/bad.txt"; echo BAD >"$OW/bad.txt"; echo ok >"$OWN/ok.txt"; : >"$WORK/tops.log"
-out="$(edit_in "$OWN" "$WORK/out-bad.txt")"; rc=$?
-check "편집 hook: git 저장소 밖 파일은 검사하지 않음(끝 코드 0, 출력 없음)" "[ $rc -eq 0 ] && [ -z \"\$out\" ]"
-out="$(edit_in "$OWN" "$FR/bad.txt")"; rc=$?
-check "편집 hook: 다른 저장소의 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ] && [ ! -s '$WORK/tops.log' ]"
-out="$(edit_in "$OWN" "$OW/bad.txt")"; rc=$?
-check "편집 hook: 같은 저장소 worktree의 파일은 검사(실패하면 끝 코드 2)" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
-: >"$WORK/tops.log"
-out="$(printf '{"tool_name":"apply_patch","cwd":"%s","tool_input":{"command":"*** Begin Patch\\n*** Update File: ok.txt\\n*** Update File: docs/.worktrees/w/bad.txt\\n*** End Patch"}}' "$OWN" | HERDR_ROLE=worker-1 "$OWN/.agents/hooks/check-edit.sh" 2>&1)"; rc=$?
-check "편집 hook: 한 patch가 본체와 worktree를 함께 고치면 각자의 최상위에서 검사" "[ $rc -eq 2 ] && [ \"\$(cat '$WORK/tops.log')\" = \"\$(cd '$OWN' && pwd -P; cd '$OW' && pwd -P)\" ]"
-out="$(cd "$OWN/docs" && ../.agents/bin/herdr-check --files "$OWN/ok.txt" 2>&1)"; rc=$?
-check "herdr-check --files: 상대 경로로 불러도 herdr-timeout을 찾음" "[ $rc -eq 0 ]"
-# git hook 안이나 다른 저장소를 가리키는 셸에서는 GIT_DIR·GIT_WORK_TREE를 물려받는다. 파일의 소속은 그 파일의 자리로만 가린다
-out="$(GIT_DIR="$OWN/.git" GIT_WORK_TREE="$OWN" edit_in "$OWN" "$WORK/out-bad.txt")"; rc=$?
-out2="$(GIT_DIR="$FR/.git" edit_in "$OWN" "$FR/bad.txt")"; rc2=$?
-check "편집 hook: 물려받은 GIT_DIR·GIT_WORK_TREE가 있어도 저장소 밖 파일·다른 저장소의 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ] && [ $rc2 -eq 0 ] && [ -z \"\$out2\" ]"
-out="$(GIT_DIR="$FR/.git" edit_in "$OWN" "$OW/bad.txt")"; rc=$?
-check "편집 hook: 다른 저장소를 가리키는 GIT_DIR을 물려받아도 같은 저장소 worktree의 파일은 검사" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
-mkdir -p "$OWN/sub"; echo BAD >"$OWN/sub/bad.txt" # git은 시작 폴더를 언제나 보므로 하위 폴더의 파일로 본다
-out="$(GIT_CEILING_DIRECTORIES="$OWN" edit_in "$OWN" "$OWN/sub/bad.txt")"; rc=$?
-check "편집 hook: 물려받은 GIT_CEILING_DIRECTORIES가 저장소 최상위를 가려도 이 저장소의 파일은 검사" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
-CT="$WORK/check-tmp"; mkdir -p "$CT"; chmod -x "$OWN/.agents/bin/herdr-check-files"
-out="$(TMPDIR="$CT" "$OWN/.agents/bin/herdr-check" --files "$OW/bad.txt" 2>&1)"; rc=$?; chmod +x "$OWN/.agents/bin/herdr-check-files"
-check "herdr-check --files: 볼 파일을 고르는 명령이 실행에 실패하면 통과로 끝내지 않고 끝 코드 1과 이유(임시 파일을 남기지 않음)" "[ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q 'herdr-check-files' && [ -z \"\$(ls -A '$CT')\" ]"
-out="$(TMPDIR="$CT" "$OWN/.agents/bin/herdr-check" --files "$WORK/out-bad.txt" 2>&1)"; rc=$?
-out2="$(TMPDIR="$CT" "$OWN/.agents/bin/herdr-check" --files "$OW/bad.txt" 2>&1)"; rc2=$?
-check "herdr-check --files: 볼 파일이 없으면 끝 코드 0, 검사가 실패하면 1(어느 쪽도 임시 파일을 남기지 않음)" "[ $rc -eq 0 ] && [ -z \"\$out\" ] && [ $rc2 -eq 1 ] && printf '%s' \"\$out2\" | grep -q '1:BAD' && [ -z \"\$(ls -A '$CT')\" ]"
-NG="$WORK/nogit"; mkdir -p "$NG"; cp -R "$OWN/.agents" "$NG/.agents"
-out="$(edit_in "$NG" "$WORK/out-bad.txt")"; rc=$?
-check "편집 hook: 하네스 프로젝트가 git 저장소가 아니어도 git 저장소 밖 파일은 검사하지 않음" "[ $rc -eq 0 ] && [ -z \"\$out\" ]"
-out="$(edit_in "$NG" "$FR/bad.txt")"; rc=$?
-check "편집 hook: 하네스 프로젝트가 git 저장소가 아니면 파일의 저장소를 가리지 않고 검사" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q '1:BAD'"
+py_tests "$ROOT/tests/test_foreign_repo_gate.py"
 
 echo "== 하네스 고장 보고함(herdr-harness-report)"
-HR="$P/.agents/bin/herdr-harness-report"; HI="$WORK/hr-inbox"
-f1="$(printf 'Traceback x' | HERDR_HARNESS_INBOX="$HI" HERDR_PROJECT=demo HERDR_ROLE=worker-1 "$HR" role-guard 'KeyError: x')"; r1=$?
-f2="$(HERDR_HARNESS_INBOX="$HI" HERDR_PROJECT=demo "$HR" role-guard 'KeyError: x' </dev/null)"; r2=$?
-HERDR_HARNESS_INBOX="$HI" HERDR_PROJECT=demo "$HR" role-guard 'KeyError: y' </dev/null >/dev/null
-check "보고함: 처음 남기면 프로젝트·하네스 판·역할·요약·자세한 내용을 적은 파일 하나(끝 코드 0)" "[ $r1 = 0 ] && grep -qx -- '- 프로젝트: demo' '$f1' && grep -q -- '^- 하네스 판: [0-9a-f]' '$f1' && grep -q -- '^- 역할·도구: worker-1' '$f1' && grep -qx -- '- 요약: KeyError: x' '$f1' && grep -qx 'Traceback x' '$f1' && grep -qx -- '- 처리: 접수 전' '$f1'"
-check "보고함: 같은 고장은 같은 파일에 다시 남은 시각만 더하고(끝 코드 3), 다른 고장은 새 파일" "[ $r2 = 3 ] && [ '$f1' = '$f2' ] && [ \"\$(grep -c '^- 다시 남:' '$f1')\" = 1 ] && [ \"\$(ls '$HI' | wc -l | tr -d ' ')\" = 2 ]"
-check "보고함: 인자가 모자라면 사용법(끝 코드 2)" "{ '$HR' role-guard >/dev/null 2>&1; [ \$? = 2 ]; } && { '$HR' >/dev/null 2>&1; [ \$? = 2 ]; }"
-nojq="$(mask_path "$WORK/mask-jq" jq)"
-printf '{}' | PATH="$nojq" HERDR_ROLE=worker-1 HERDR_PROJECT=demo HERDR_HARNESS_INBOX="$HI" "$P/.agents/hooks/bash-guard.sh"; bg_rc=$?
-printf '{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x"}}' | PATH="$nojq" HERDR_ROLE=worker-1 HERDR_PROJECT=demo HERDR_HARNESS_INBOX="$HI" "$P/.agents/hooks/bash-guard.sh" 2>/dev/null; bg_rc2=$?
-check "jq가 없어도 bash-guard는 빈 입력을 막지 않고 막을 명령은 막음(Python 판은 jq를 쓰지 않아 보고함에 남길 고장이 없다)" "[ $bg_rc = 0 ] && [ $bg_rc2 = 2 ] && ! ls '$HI'/demo-bash-guard-*.md >/dev/null 2>&1"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_harness_inbox.py"
 
 echo "== 소프트 신호"
 export HOME="$WORK/home"; mkdir -p "$HOME" # 이 아래의 모든 절이 쓰는 가짜 HOME
@@ -355,27 +190,10 @@ D="$HOME/.claude/herdr/handoff/demo"; mkdir -p "$D" # 뒤 절들이 쓰는 인�
 unset HERDR_ROLE HERDR_PROJECT # 이 시험을 돌린 세션의 역할을 뒤 절에 넘기지 않는다
 
 echo "== timeout 명령이 없는 기계의 시간 제한(herdr-timeout)"
-nott="$(mask_path "$WORK/mask-tt" timeout gtimeout herdr notify-send)"
-TT="$P/.agents/bin/herdr-timeout"
-# 이 시험만 쓰는 길이로 띄운다. 기계의 다른 세션이 띄운 sleep 5가 있으면 묶음이 남은 것으로 보였다
-t0=$(date +%s); PATH="$nott" "$TT" 1 /bin/sh -c 'sleep 5.0731 & sleep 6.0731; exit 0' >/dev/null 2>&1; rc=$?; el=$(($(date +%s) - t0))
-check "herdr-timeout: 제한을 넘으면 묶음째 끊고 끝 코드 124" "[ $rc -eq 124 ] && [ $el -lt 4 ] && ! pgrep -f 'sleep [56][.]0731$' >/dev/null"
-PATH="$nott" "$TT" 5 /bin/sh -c 'exit 3'; rc=$?
-check "herdr-timeout: 제한 안에 끝나면 명령의 끝 코드" "[ $rc -eq 3 ]"
-set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD="sleep 4; true"/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=1/' "$P/.agents/harness.env"
-echo x >"$P/tt.txt"; t0=$(date +%s); (cd "$P" && PATH="$nott" .agents/bin/herdr-check --files "$P/tt.txt" >/dev/null 2>&1); rc=$?; el=$(($(date +%s) - t0)); rm -f "$P/tt.txt"
-check "timeout 명령이 없어도 HERDR_CHECK_TIMEOUT이 빠른 파일 검사에 걸려 실패" "[ $rc -eq 1 ] && [ $el -ge 1 ] && [ $el -lt 4 ]"
-set_env 's/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$P/.agents/harness.env"
-set_env "s|^HERDR_NOTIFY_CMD=.*|HERDR_NOTIFY_CMD='printf \"%s\\\\n\" \"\$HERDR_NOTIFY_TITLE\" >>$WORK/push.log'|" "$P/.agents/harness.env"
-out="$(PATH="$nott" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_PROJECT=demo "$P/.agents/bin/herdr-notify" 승인 본문 2>&1)"; rc=$?
-check "timeout 명령이 없어도 HERDR_NOTIFY_CMD 알림이 나가고 끝 코드 0" "[ $rc -eq 0 ] && grep -q '승인' '$WORK/push.log' && grep -q 'cmd' '$D/notify.log'"
-set_env 's/^HERDR_NOTIFY_CMD=.*/HERDR_NOTIFY_CMD=/' "$P/.agents/harness.env"
+py_tests "$ROOT/tests/test_herdr_timeout.py"
 
 echo "== 캐시 정리의 인자"
-mkdir -p "$WORK/cache/herdr/check/demo/worker-x"
-for a in --help -n '--dry-run extra'; do XDG_CACHE_HOME="$WORK/cache" HERDR_PROJECT=demo "$P/.agents/bin/herdr-clean" $a >/dev/null 2>&1; echo $? >>"$WORK/clean.rc"; done
-check "herdr-clean: 모르는 인자는 지우지 않고 끝 코드 2" "[ \"\$(sort -u '$WORK/clean.rc')\" = 2 ] && [ -d '$WORK/cache/herdr/check/demo/worker-x' ]"
-rm -rf "$WORK/cache/herdr/check/demo/worker-x"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_clean_arguments.py"
 
 echo "== 보고와 보고 누락 방지"
 mkdir -p "$WORK/stub2"
@@ -3080,7 +2898,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_bash_guard.py|test_compact_recovery.py|test_context_signal.py|test_existing_project.py|test_guard_kill.py|test_harness_sync.py|test_lock.py|test_project_guides.py|test_role_guard.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_bash_guard.py|test_claude_assets.py|test_clean_arguments.py|test_compact_recovery.py|test_context_signal.py|test_existing_project.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_herdr_detach.py|test_herdr_timeout.py|test_lock.py|test_project_guides.py|test_role_guard.py|test_sync_adopt.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
