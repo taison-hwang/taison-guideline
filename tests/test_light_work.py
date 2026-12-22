@@ -32,10 +32,18 @@ class LightWorkTest(installed.CheckCase):
         self.assertEqual(code, 0, err)
         return head
 
-    def light_pass(self):
-        """바뀐 파일 검사만 거친 L-01의 worktree와 SHA"""
+    def refused(self):
+        """바뀐 파일 검사가 실패해 [완료]가 막힌 L-01의 (worktree, SHA, 까닭)"""
         work = self.worktree("l1")
-        return work, self.done("L-01", work, {"t.txt": "ok\n"})
+        head = self.commit(work, {"b.txt": "BAD\n"})
+        code, _, err = self.report("[완료] L-01 x", cwd=work)
+        self.assertEqual(code, 1)
+        return work, head, err
+
+    def light_pass(self):
+        """막힌 뒤 고쳐 바뀐 파일 검사만 거친 L-01의 worktree와 SHA"""
+        work, _, _ = self.refused()
+        return work, self.done("L-01", work, {"b.txt": None, "t.txt": "ok\n"})
 
     def test_settings(self):
         """harness.env에 경량 설정 칸"""
@@ -50,12 +58,9 @@ class LightWorkTest(installed.CheckCase):
 
     def test_bad_file(self):
         """경량 [완료]: 바뀐 파일 검사가 실패하면 막음"""
-        work = self.worktree("l1")
-        head = self.commit(work, {"b.txt": "BAD\n"})
-        code, _, err = self.report("[완료] L-01 x", cwd=work)
-        self.assertEqual(code, 1)
+        work, head, err = self.refused()
         self.assertIn("경량 검사가 실패해", err)
-        self.assertEqual(self.sent("t9"), [])
+        self.assert_not_sent("L-01")
         self.assertEqual(self.check_state(cwd=work), "FAIL " + head)
 
     def test_changed_files_only(self):
@@ -68,7 +73,7 @@ class LightWorkTest(installed.CheckCase):
     def test_recorded_as_light(self):
         """경량 검사도 흐름 기록에 LIGHT로 남김"""
         _, head = self.light_pass()
-        self.assertEqual([row[4:6] for row in self.ledger("checks")[1:]], [[head, "LIGHT"]])
+        self.assertEqual([row[4:6] for row in self.ledger("checks")[2:]], [[head, "LIGHT"]])
 
     def test_too_many_lines(self):
         """경량이라도 바뀐 줄이 상한을 넘으면 전체 검사"""
@@ -86,6 +91,7 @@ class LightWorkTest(installed.CheckCase):
         """일반 작업은 작아도 전체 검사"""
         head = self.done("L-09", self.worktree("l9"), {"n.txt": "n\n"})
         self.assert_sent("t9", "[완료] L-09 x · 검사 PASS " + head)
+        self.assert_not_sent("가벼운")
         self.assertTrue(self.full_log.exists())
 
     def merge(self):

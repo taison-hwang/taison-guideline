@@ -226,7 +226,8 @@ class CheckCase(HarnessCase):
         shutil.copytree(str(project / ".agents"), str(self.project / ".agents"), symlinks=True)
         git(self.tmp, "init", "-q", str(self.project))  # 없으면 임시 폴더를 품은 저장소를 프로젝트로 본다
         # 시작 가드는 켜 두되 기계의 부하·메모리에 걸리지 않게 한다. auto면 다른 일로 바쁜 기계에서 시험이 끝나지 않는다
-        self.settings(HERDR_VERIFY_CODE="0", HERDR_HEAVY_MIN_MEM_GB="0.001", HERDR_HEAVY_MAX_LOAD="100000")
+        self.settings(HERDR_VERIFY_CODE="0", HERDR_HEAVY_MIN_MEM_GB="0.001", HERDR_HEAVY_MAX_LOAD="100000", HERDR_CHECK_CMD="",
+                      HERDR_CHECK_HEAVY_CMD="", HERDR_CHECK_FILE_CMD="", HERDR_CHECK_AFFECTED_CMD="", HERDR_CHECK_SKIP_PATHS="")
         self.hc_log = self.write("hc.log", "")
         self.env = isolated_env(self.tmp / "home", HERDR_ROLE=self.ROLE, HERDR_PROJECT="demo", HC_TERMINAL_ID=self.TERMINAL,
                                 XDG_CACHE_HOME=self.tmp / "cache",
@@ -306,6 +307,10 @@ class CheckCase(HarnessCase):
         """그 글로 시작하는 보고(뒤에는 보낸 세션의 꼬리표가 붙는다)가 한 번 갔다"""
         found = [text for text in self.sent(address) if re.match(re.escape(message) + r" \(%s " % self.ROLE, text)]
         self.assertEqual(len(found), 1, read(self.hc_log))
+
+    def assert_not_sent(self, text):
+        """그 글이 든 것을 어느 터미널로도 보내지 않았다"""
+        self.assertNotIn(text, read(self.hc_log))
 
     def ledger(self, name):
         """장부의 줄들. 첫 줄은 머리글이다"""

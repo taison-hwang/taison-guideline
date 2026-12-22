@@ -70,7 +70,7 @@ class BackgroundCheckTest(installed.CheckCase):
         head = self.commit(self.work, {"s1.txt": "s1\n"})
         self.hold_check_folder()
         out = self.background_report("[완료] S-01 x")
-        self.assertEqual(self.sent("t9", "[완료] S-01"), [])
+        self.assert_not_sent("[완료] S-01")
         self.commit(self.work, {"fail.flag": ""})
         return head, out
 
@@ -102,7 +102,7 @@ class BackgroundCheckTest(installed.CheckCase):
         head = self.fail()
         self.assertEqual(len(self.sent("t77", "[검사 FAIL] S-02 커밋 " + head[:12])), 1)
         self.assertEqual(len(self.sent("t9", "[진행] S-02 커밋 %s 검사 FAIL" % head[:12])), 1)
-        self.assertEqual(self.sent("t9", "[완료] S-02"), [])
+        self.assert_not_sent("[완료] S-02")
 
     def test_failure_log(self):
         """실패 로그는 SHA별로 남김"""
@@ -113,7 +113,7 @@ class BackgroundCheckTest(installed.CheckCase):
         code, _, err = self.report("--bg", "[진행] S-03 x", cwd=self.work)
         self.assertEqual(code, 2)
         self.assertIn("--bg는 워커의 [완료]에만 쓴다", err)
-        self.assertEqual(self.sent("t9"), [])
+        self.assert_not_sent("S-03")
 
     def test_passed_commit(self):
         """이미 통과한 SHA면 --bg도 바로 [완료]"""
@@ -121,7 +121,7 @@ class BackgroundCheckTest(installed.CheckCase):
         self.assertEqual(self.check(cwd=self.work)[0], 0)
         self.background_report("[완료] S-03 x")
         self.assert_sent("t9", "[완료] S-03 x · 검사 PASS " + head)
-        self.assertEqual(self.sent("t9", "[진행] S-03"), [])
+        self.assert_not_sent("[진행] S-03")
 
     def test_automatic_report_is_not_of_the_turn(self):
         """뒤 검사의 자동 보고는 그사이 시작한 턴의 보고로 세지 않음"""

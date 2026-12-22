@@ -31,17 +31,26 @@ class AffectedCheckTest(installed.CheckCase):
         self.settings(HERDR_CHECK_CMD='"echo full >>%s"' % self.full_log, HERDR_CHECK_AFFECTED_CMD='"%s {files}"' % script)
         self.commit(self.repo, {"old.txt": "o\n", "keep.txt": "k\n"})
 
-    def done(self, task, branch, files, *options):
+    def done(self, task, work, files, *options):
         """그 파일을 커밋해 [완료]를 보내고 (worktree, SHA)를 낸다"""
-        work = self.worktree(branch)
         head = self.commit(work, files)
         code, _, err = self.report(*options, "[완료] %s x" % task, cwd=work)
         self.assertEqual(code, 0, err)
         return work, head
 
+    def refused(self):
+        """영향 검사가 실패해 [완료]가 막힌 AF-01의 (worktree, 까닭)"""
+        work = self.worktree("a1")
+        self.commit(work, {"y.txt": "BAD\n"})
+        code, _, err = self.report("[완료] AF-01 x", cwd=work)
+        self.assertEqual(code, 1)
+        return work, err
+
     def affected_pass(self):
-        """파일 하나를 지우고 하나를 더해 영향 검사만 거친 AF-01"""
-        return self.done("AF-01", "a1", {"old.txt": None, "x.txt": "x\n"})
+        """막힌 뒤 그 파일을 없애고, 파일 하나를 지우고 하나를 더해 영향 검사만 거친 AF-01"""
+        work, _ = self.refused()
+        self.affected_log.unlink()
+        return self.done("AF-01", work, {"y.txt": None, "old.txt": None, "x.txt": "x\n"})
 
     def test_setting(self):
         """harness.env에 영향 검사 설정 칸"""
@@ -49,12 +58,9 @@ class AffectedCheckTest(installed.CheckCase):
 
     def test_failure(self):
         """영향 검사가 실패하면 [완료]를 막음"""
-        work = self.worktree("a1")
-        self.commit(work, {"y.txt": "BAD\n"})
-        code, _, err = self.report("[완료] AF-01 x", cwd=work)
-        self.assertEqual(code, 1)
+        _, err = self.refused()
         self.assertIn("검사가 실패해 [완료]를 보내지 않았다", err)
-        self.assertEqual(self.sent("t9"), [])
+        self.assert_not_sent("AF-01")
 
     def test_affected_only(self):
         """일반 [완료]는 영향 검사만 돌리고 영향 검사 PASS를 붙임"""
@@ -70,13 +76,13 @@ class AffectedCheckTest(installed.CheckCase):
 
     def test_unknown_scope(self):
         """영향 범위를 정할 수 없으면(끝 코드 4) 전체 검사"""
-        _, head = self.done("AF-02", "a2", {"cfg.lock": "l\n"})
+        _, head = self.done("AF-02", self.worktree("a2"), {"cfg.lock": "l\n"})
         self.assert_sent("t9", "[완료] AF-02 x · 검사 PASS " + head)
         self.assertTrue(self.full_log.exists())
 
     def test_background(self):
         """--bg도 영향 검사로 [완료]를 보냄"""
-        _, head = self.done("AF-03", "a3", {"z.txt": "z\n"}, "--bg")
+        _, head = self.done("AF-03", self.worktree("a3"), {"z.txt": "z\n"}, "--bg")
         wait_until("영향 검사의 [완료]", lambda: self.sent("t9", "AF-03 x · 영향 검사 PASS"))
         self.background_done()
         self.assert_sent("t9", "[완료] AF-03 x · 영향 검사 PASS " + head)
