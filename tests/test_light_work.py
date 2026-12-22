@@ -96,8 +96,9 @@ class LightWorkTest(installed.CheckCase):
         self.assertTrue(self.full_log.exists())
 
     def merge(self):
-        """L-01을 기본 브랜치에 넣고 [병합완료]를 보낸다. 병합한 SHA를 낸다"""
+        """L-01을 기본 브랜치에 넣고 [병합완료]를 보낸다. 가장 늦은 검사 기록은 다른 커밋의 전체 검사 PASS다. 병합한 SHA를 낸다"""
         _, head = self.light_pass()
+        self.done("L-09", self.worktree("l9"), {"n.txt": "n\n"})
         git(self.repo, "merge", "-q", "--ff-only", "l1")
         code, _, err = self.report("[병합완료] L-01 %s x" % head[:12])
         self.assertEqual(code, 0, err)
