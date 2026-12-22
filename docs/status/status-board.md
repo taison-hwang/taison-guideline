@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-22T20:58:00+09:00
+갱신: 2026-12-22T22:10:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -43,13 +43,20 @@
 | SMOKE-PY-02 | smoke-py | worker-1·t4g | 완료(원격 main 37ec4ce) | SMOKE-PY-01 | 잠금·되풀이 오류 세기·role-guard 절을 `tests/test_lock.py`·`test_usage_errors.py`·`test_role_guard.py`로 옮기고 `py_tests`의 실패 줄 줄바꿈을 고침. 항목 수 31 → 31(15·4·12), 뮤테이션 30가지 중 28가지 옛·새 일치, 2가지는 옛 절의 연쇄 실패(독립 검증이 확인). macOS 전체 smoke 통과 1012·실패 0(827초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(616초), 독립 검증 PASS. 12-22 16:54 일반 push `b6f4297..37ec4ce`. [기록](../progress/2026-12-22T16-25-09+0900--smoke-python-port.md) |
 | SMOKE-PY-03 | smoke-py | worker-1·t4g | 완료(원격 main b791d7f) | SMOKE-PY-02 | 넓은 패턴 kill 막기·소프트 신호·compact 복구 절을 `tests/test_guard_kill.py`·`test_context_signal.py`·`test_compact_recovery.py`로 옮기고 설치본 고르는 코드를 `tests/installed_project.py`로 뺌. 항목 수 48 → 48(21·13·14), 뮤테이션 54가지 중 51가지 옛·새 일치(1가지는 옛 절의 연쇄 실패, 2가지는 늘 참이던 옛 검사를 새 시험이 잡음). macOS 전체 smoke 통과 1012·실패 0(824초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(621초), 독립 검증 PASS. 12-22 19:03 일반 push `37ec4ce..b791d7f`. [기록](../progress/2026-12-22T17-08-30+0900--smoke-python-port.md) |
 | SMOKE-PY-04 | smoke-py | worker-1·t4g | 완료(원격 main bf54b34) | SMOKE-PY-03 | 설치기 묶음 여덟 절(sync의 프로젝트 내용 보존·새 설정 칸·어긋난 표시·판 번호·설명 묶음·hook 합침, 기존 프로젝트 보호, 프로젝트 지침 장치)을 `tests/test_harness_sync.py`·`test_existing_project.py`·`test_project_guides.py`로 옮기고 `tests/installed_project.py`에 도우미를 더함. "설치" 절과 뒤 절이 받는 `$P` 준비는 셸에 남김. 항목 수 63 → 63(4·6·2·2·1·9·12·27), 뮤테이션 80가지 중 72가지 옛·새 일치(8가지는 새 시험만 더 잡음, 옛 검사만 잡은 것 0. 워커 보고). 독립 검증 1번째(17dede3) ISSUES(새 시험 3개가 옛 검사보다 좁음) → bf54b34에서 고쳐 2번째 PASS. macOS 전체 smoke 통과 1012·실패 0(836초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(647초). 12-22 20:52 일반 push `b791d7f..bf54b34`. [기록](../progress/2026-12-22T19-22-00+0900--smoke-python-port.md) |
-| SMOKE-PY-05 | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-04 | 설치기 주변 절 이식: sync --adopt(168행~), .claude 겹침(228행~), herdr-detach(255행~), 다른 저장소 관문(281행~), 하네스 고장 보고함(335행~), herdr-timeout(357행~), 캐시 정리의 인자(374행~ 379행) |
+| SMOKE-PY-05 | smoke-py | worker-1·t4g | 완료(원격 main a0d0fa2) | SMOKE-PY-04 | 설치기 주변 일곱 절(sync --adopt, .claude 겹침, herdr-detach, 다른 저장소 관문, 하네스 고장 보고함, herdr-timeout, 캐시 정리의 인자)을 `tests/test_sync_adopt.py`·`test_claude_assets.py`·`test_herdr_detach.py`·`test_foreign_repo_gate.py`·`test_harness_inbox.py`·`test_herdr_timeout.py`·`test_clean_arguments.py`로 옮김(남긴 절 없음). 항목 수 55 → 55(18·9·3·16·4·4·1), 뮤테이션 macOS 75가지에서 옛 검사만 잡은 고장 0(53 일치, 8은 옛 절의 연쇄 실패, 14는 새 시험만 더 잡음. 워커 보고). 독립 검증 PASS(1번째). macOS 전체 smoke 통과 1012·실패 0, Ubuntu 24.04 컨테이너 통과 1017·실패 0(681초). 12-22 22:05 일반 push `bf54b34..a0d0fa2`. [기록](../progress/2026-12-22T21-45-00+0900--smoke-python-port.md) |
+| SMOKE-PY-06 | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-05 | 사용량 기록과 집계(493행~), 흐름 측정(1896행~), 워커 정원(1922행~), 실행기(1949행~), Orchestrator 기본 모델 두 절(1997행~ 2062행), 문서(2712행~), 작업별 호출 계약(2729행~ 2749행) 이식. 가짜 hc는 셸과 Python이 한 벌을 함께 씀 |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| SMOKE-PY-05 | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-22 21:00 | SMOKE-PY-05 `[완료]` | 12-23 00:30 (예측 2시간 20분: 4단계가 배정 19:04부터 [완료] 20:51까지 1시간 47분이고 검증 한 번을 더 돌았다. 3단계는 2시간 2분) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
+| SMOKE-PY-06 | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-22 22:12 | SMOKE-PY-06 `[완료]` | 12-23 01:30 (예측 2시간 10분: 5단계가 배정 20:54부터 [완료] 22:04까지 1시간 10분, 4단계가 1시간 47분. 이번은 가짜 hc 도우미가 더해져 길게 잡음) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
+
+## 후속 제안(배정하지 않음)
+
+- `core/bin/herdr-timeout:72`의 `os.setpgid(0, 0)`이 macOS에서 드물게 PermissionError로 죽는다(SMOKE-PY-05 워커가 부하를 걸어 1,778번 중 2번 재현). 전체 smoke가 드물게 거짓 실패할 수 있다. 12-22 22:07 Commander에 알림.
+- `core/bin/herdr-check:352`가 `herdr-check-files`를 실행할 수 없으면 안내 대신 Traceback을 낸다(같은 알림).
+- 시험 쪽: `test_herdr_detach`의 "입력은 비움"은 시험의 표준 입력이 이미 비어 있으면 잡지 못한다. `test_herdr_timeout`은 앞에서 도는 sleep을 보지 않는다(SMOKE-PY-05 독립 검증의 막지 않는 제안). `test_no_project_guide`는 함께 쓰는 설치본의 instructions.md를 옮겼다 되돌린다(SMOKE-PY-03).
 
 ## 알림 요청
 
