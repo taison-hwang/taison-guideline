@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import signal
+import sys
 import time
 import unittest
 
@@ -170,6 +171,11 @@ class LimitTest(QueueCase):
 
     def guarded(self):
         """부하 기준이 아주 낮아 자리를 얻고도 시작하지 못하는 실행"""
+        if os.getloadavg()[0] == 0:  # 한가한 Linux의 1분 부하는 정확히 0이라 어떤 기준으로도 막히지 않는다
+            busy = self.spawn(sys.executable, "-c", "import time; end = time.time() + %d\nwhile time.time() < end: pass" % installed.WAIT_SECONDS)
+            wait_until("1분 부하가 0보다 커짐", lambda: os.getloadavg()[0] > 0)
+            busy.process.kill()
+            busy.process.wait()
         run = self.run_shell("g", "true", HERDR_HEAVY_FORCE_MAX_LOAD="0.0001")
         wait_until("시작을 미룬다고 알림", lambda: "시작을 미룬다" in run.err)
         return run
