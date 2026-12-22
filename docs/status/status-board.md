@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-23T01:05:00+09:00
+갱신: 2026-12-23T09:00:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -45,13 +45,14 @@
 | SMOKE-PY-04 | smoke-py | worker-1·t4g | 완료(원격 main bf54b34) | SMOKE-PY-03 | 설치기 묶음 여덟 절(sync의 프로젝트 내용 보존·새 설정 칸·어긋난 표시·판 번호·설명 묶음·hook 합침, 기존 프로젝트 보호, 프로젝트 지침 장치)을 `tests/test_harness_sync.py`·`test_existing_project.py`·`test_project_guides.py`로 옮기고 `tests/installed_project.py`에 도우미를 더함. "설치" 절과 뒤 절이 받는 `$P` 준비는 셸에 남김. 항목 수 63 → 63(4·6·2·2·1·9·12·27), 뮤테이션 80가지 중 72가지 옛·새 일치(8가지는 새 시험만 더 잡음, 옛 검사만 잡은 것 0. 워커 보고). 독립 검증 1번째(17dede3) ISSUES(새 시험 3개가 옛 검사보다 좁음) → bf54b34에서 고쳐 2번째 PASS. macOS 전체 smoke 통과 1012·실패 0(836초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(647초). 12-22 20:52 일반 push `b791d7f..bf54b34`. [기록](../progress/2026-12-22T19-22-00+0900--smoke-python-port.md) |
 | SMOKE-PY-05 | smoke-py | worker-1·t4g | 완료(원격 main a0d0fa2) | SMOKE-PY-04 | 설치기 주변 일곱 절(sync --adopt, .claude 겹침, herdr-detach, 다른 저장소 관문, 하네스 고장 보고함, herdr-timeout, 캐시 정리의 인자)을 `tests/test_sync_adopt.py`·`test_claude_assets.py`·`test_herdr_detach.py`·`test_foreign_repo_gate.py`·`test_harness_inbox.py`·`test_herdr_timeout.py`·`test_clean_arguments.py`로 옮김(남긴 절 없음). 항목 수 55 → 55(18·9·3·16·4·4·1), 뮤테이션 macOS 75가지에서 옛 검사만 잡은 고장 0(53 일치, 8은 옛 절의 연쇄 실패, 14는 새 시험만 더 잡음. 워커 보고). 독립 검증 PASS(1번째). macOS 전체 smoke 통과 1012·실패 0, Ubuntu 24.04 컨테이너 통과 1017·실패 0(681초). 12-22 22:05 일반 push `bf54b34..a0d0fa2`. [기록](../progress/2026-12-22T21-45-00+0900--smoke-python-port.md) |
 | SMOKE-PY-06 | smoke-py | worker-1·t4g | 완료(원격 main 288ffc1) | SMOKE-PY-05 | 여덟 절(사용량 기록과 집계, 흐름 측정, 워커 정원, 실행기, Codex·Claude Orchestrator 기본 모델, 문서, 작업별 호출 계약)을 `tests/test_usage_ledger.py`·`test_flow_report.py`·`test_worker_quota.py`·`test_session_launcher.py`·`test_codex_limit.py`·`test_claude_limit.py`·`test_role_guides.py`·`test_call_contract.py`로 옮김(남긴 절 없음). 가짜 hc는 `tests/fakes/hc` 한 벌을 셸과 Python이 함께 씀. 항목 수 121 = 121(26·10·7·40·15·10·10·3, Ubuntu는 herdr가 없어 마지막이 2). 뮤테이션 macOS 117가지에서 옛 검사만 잡는 고장 0(옛=새 90, 새 시험만 26, 옛 절의 연쇄 실패 1. 워커 보고). 독립 검증 1번째(1e43782) ISSUES 3건 → e9fa691에서 고쳐 2번째(288ffc1) PASS. macOS 전체 smoke 통과 1012·실패 0(905초), Ubuntu 24.04 컨테이너 통과 1017·실패 0. 호출 계약 절은 옛 검사와 같이 실제 hc·herdr의 조회 호출 9개를 부름. 가짜 HOME의 flow 장부·codex 기록 하나는 뒤 절이 읽지 않아 남기지 않음(수용). 12-23 00:58 일반 push `a0d0fa2..288ffc1`. [기록](../progress/2026-12-22T23-35-23+0900--smoke-python-port.md) |
-| SMOKE-PY-07 | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-06 | 검사 계열 여섯 절(검사 결과 이어받기 495행~, 공용 검사 대기열, 가벼운 검사와 무거운 검사, 뒤에서 도는 검사와 쌓기, 경량 작업, 영향 검사와 병합 뒤 전체 검사 ~754행), 보고 대상이 둘일 때(1818행~), 변수 이름·awk 규칙(156행~ 160행) 이식 |
+| SMOKE-PY-07 | smoke-py | worker-1·t4g | 완료(원격 main 933a06c) | SMOKE-PY-06 | 여덟 절(검사 결과 이어받기, 공용 검사 대기열, 가벼운 검사와 무거운 검사, 뒤에서 도는 검사와 쌓기, 경량 작업, 영향 검사와 병합 뒤 전체 검사, 보고 대상이 둘일 때, 셸 코드의 한글 두 절)을 `tests/test_check_inherit.py`·`test_heavy_queue.py`·`test_check_stages.py`·`test_background_check.py`·`test_light_work.py`·`test_affected_check.py`·`test_report_target.py`·`test_korean_in_shell.py`로 옮김(남긴 절 없음). `tests/installed_project.py`에 CheckCase·기다리는 도우미 추가, 가짜 `tests/fakes/hc-two-orchestrators`. `tests/smoke.sh` 2,672 → 2,407줄. 항목 수 76 = 76(11·26·7·8·11·10·1·2, 두 OS 같음). 뮤테이션 macOS 104가지를 새 시험이 모두 잡음(옛=새 78, 번짐을 끊으면 같음 3, 새 시험만 23). Ubuntu 24가지(옛=새 17, 새 시험만 5, 번짐 1, 옛 시간 항목의 흔들림 1). 워커 기록, 2번째 검증이 수를 대조. 독립 검증 1번째(13b58dd) ISSUES 4건(옛 검사만 잡는 고장) → 28b1852에서 고치고, core/bin 세 명령의 기계적 변형 1,782개를 훑어 여섯 가지를 더 고침 → 2번째(933a06c) PASS. 마지막 코드 커밋 dce77ae에서 macOS 전체 smoke 통과 1012·실패 0, Ubuntu 24.04 컨테이너 통과 1017·실패 0. 미확인: `timeout` 명령이 없는 macOS에서는 이어받기 절이 옛 10·새 11개(이 기계로는 못 잼). 12-23 08:52 일반 push `288ffc1..933a06c`. [기록](../progress/2026-12-23T03-05-35+0900--smoke-python-port.md) |
+| SMOKE-PY-08 | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-07 | 보고 사슬 네 절(보고와 보고 누락 방지 183행~, 검사 관문 333행~, 읽는 쪽이 먼저 닫은 출력 파이프 398행~470행, 받은 지시와 판정 기록 1538행~1563행) 이식 |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| SMOKE-PY-07 | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-23 01:08 | SMOKE-PY-07 `[완료]` | 12-23 05:30 (예측 2시간 50분: 6단계가 배정 22:07부터 [완료] 00:57까지 2시간 50분이었다. 검증 두 번과 전체 smoke 세 번 포함) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
+| SMOKE-PY-08 | 세션: worker-1(t4g) 구현·변형 훑기·두 OS 전체 smoke·독립 검증 | 12-23 09:05 | SMOKE-PY-08 `[완료]` | 12-23 16:00 (예측 7시간: 7단계가 배정 00:59부터 [완료] 08:51까지 7시간 52분이었다. 검증 두 번과 변형 훑기 약 4시간 포함. 이번은 훑는 명령이 둘이다) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
 
 ## 후속 제안(배정하지 않음)
 
