@@ -216,7 +216,8 @@ class Running:
 class CheckCase(HarnessCase):
     """설치본의 .agents를 옮긴 프로젝트 demo의 명령을, 하네스가 없는 저장소 repo에서 역할 ROLE로 부른다. 기록·캐시·대기열은 임시
     폴더에만 남고 hc 자리에는 fake_hc를 둔다. 코드 변경의 독립 검증은 끈다. 쓰는 쪽은 `setUpModule = installed.setUpModule`을 둔다"""
-    ROLE, TERMINAL = "worker-1", "t1"
+    ROLE = "worker-1"
+    TERMINAL = CACHE = None  # HC_TERMINAL_ID와, XDG_CACHE_HOME으로 줄 임시 폴더의 이름. None이면 그 변수를 주지 않는다
 
     def setUp(self):
         super().setUp()
@@ -229,9 +230,12 @@ class CheckCase(HarnessCase):
         self.settings(HERDR_VERIFY_CODE="0", HERDR_HEAVY_MIN_MEM_GB="0.001", HERDR_HEAVY_MAX_LOAD="100000", HERDR_CHECK_CMD="",
                       HERDR_CHECK_HEAVY_CMD="", HERDR_CHECK_FILE_CMD="", HERDR_CHECK_AFFECTED_CMD="", HERDR_CHECK_SKIP_PATHS="")
         self.hc_log = self.write("hc.log", "")
-        self.env = isolated_env(self.tmp / "home", HERDR_ROLE=self.ROLE, HERDR_PROJECT="demo", HC_TERMINAL_ID=self.TERMINAL,
-                                XDG_CACHE_HOME=self.tmp / "cache",
+        self.env = isolated_env(self.tmp / "home", HERDR_ROLE=self.ROLE, HERDR_PROJECT="demo",
                                 PATH="%s:%s" % (fake_hc(self.tmp / "stub", self.hc_log).parent, os.environ["PATH"]))
+        if self.TERMINAL:
+            self.env["HC_TERMINAL_ID"] = self.TERMINAL
+        if self.CACHE:
+            self.env["XDG_CACHE_HOME"] = str(self.tmp / self.CACHE)
         self.handoff = self.tmp / "home/.claude/herdr/handoff/demo"
         self.repo = self.repository("repo/main")
 

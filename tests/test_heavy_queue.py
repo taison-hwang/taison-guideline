@@ -162,6 +162,7 @@ class LimitTest(QueueCase):
         while self.kill(pid, 0):
             self.assertLess(time.monotonic(), deadline, "명령이 띄운 자식이 남았다")
             time.sleep(0.05)
+        self.assertEqual(self.run_shell("k", "sleep 60", "--timeout", 1).finish(), 124, "가장 짧은 제한")
 
     def kill(self, pid, sign=signal.SIGKILL):
         try:

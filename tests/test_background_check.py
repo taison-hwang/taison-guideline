@@ -33,6 +33,7 @@ h.unlock(path)
 class BackgroundCheckTest(installed.CheckCase):
     """뒤에서 도는 검사와 쌓기. 검사는 fail.flag가 있는 커밋에서 실패한다"""
     ROLE, TERMINAL = "worker-9", "t77"
+    CACHE = "cache"
 
     def setUp(self):
         super().setUp()

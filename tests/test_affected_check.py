@@ -22,6 +22,7 @@ exit 0
 class AffectedCheckTest(installed.CheckCase):
     """영향 검사와 병합 뒤 전체 검사. 영향 검사는 받은 파일을 affected.log에, 전체 검사는 돈 것을 full.log에 남긴다"""
     ROLE, TERMINAL = "worker-12", "t12"
+    CACHE = "cache"
 
     def setUp(self):
         super().setUp()

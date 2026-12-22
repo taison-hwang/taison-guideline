@@ -15,6 +15,7 @@ setUpModule = installed.setUpModule
 class LightWorkTest(installed.CheckCase):
     """경량 작업. 전체 검사는 작업 트리의 윗폴더에 full.log를 남기고 t.txt가 있으면 실패한다. 빠른 검사는 BAD가 든 파일에서 실패한다"""
     ROLE, TERMINAL = "worker-5", "t55"
+    CACHE = "cache"
 
     def setUp(self):
         super().setUp()
