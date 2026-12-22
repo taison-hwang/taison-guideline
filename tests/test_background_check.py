@@ -5,7 +5,6 @@
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
 import re
-import subprocess
 import sys
 import time
 import unittest
@@ -15,7 +14,7 @@ from installed_project import ROOT, read, wait_until
 
 setUpModule = installed.setUpModule
 
-# 잠금을 쥐고 held를 만든 뒤, release가 생기거나 부모가 끝날 때까지 쥔다: <core/bin> <잠금 경로> <held> <release>
+# 잠금을 쥐고 held를 만든 뒤, release가 생기거나 띄운 시험이 끝날 때까지 쥔다: <core/bin> <잠금 경로> <held> <release>
 HOLD_LOCK = """
 import os, sys, time
 sys.dont_write_bytecode = True
@@ -62,9 +61,7 @@ class BackgroundCheckTest(installed.CheckCase):
         """뒤 검사가 쓰는 검사 폴더의 잠금을 다른 프로세스가 쥐어, release를 만들 때까지 검사가 시작하지 못하게 한다"""
         held, folder = self.tmp / "held", self.tmp / "cache/herdr/check/demo/worker-9"
         folder.parent.mkdir(parents=True, exist_ok=True)
-        holder = subprocess.Popen([sys.executable, "-c", HOLD_LOCK, str(ROOT / "core/bin"), str(folder), str(held), str(self.release)])
-        self.addCleanup(holder.wait)
-        self.addCleanup(self.release.touch)
+        self.spawn(sys.executable, "-c", HOLD_LOCK, ROOT / "core/bin", folder, held, self.release)
         wait_until("검사 폴더의 잠금을 쥠", held.exists)
 
     def report_and_stack(self):

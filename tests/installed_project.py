@@ -263,10 +263,13 @@ class CheckCase(HarnessCase):
         git(folder, "commit", "-q", "-m", "change")
         return git(folder, "rev-parse", "HEAD").strip()
 
-    def start(self, command, *args, cwd=None, stdin="", **env):
+    def start(self, command, *args, **options):
         """설치본의 명령(.agents 아래 경로)을 뒤에서 띄운다"""
-        command = [str(self.project / ".agents" / command), *map(str, args)]
-        run = Running(self.tmp / "runs" / str(len(self.runs)), command, stdin, cwd=str(cwd or self.repo),
+        return self.spawn(self.project / ".agents" / command, *args, **options)
+
+    def spawn(self, *command, cwd=None, stdin="", **env):
+        """명령을 뒤에서 띄운다. 시험이 끝날 때 남아 있으면 끝낸다"""
+        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(word) for word in command], stdin, cwd=str(cwd or self.repo),
                       env=dict(self.env, **{k: str(v) for k, v in env.items()}))
         self.runs.append(run)
         return run
@@ -328,6 +331,8 @@ class CheckCase(HarnessCase):
             if not left:
                 return
             late = time.monotonic() > deadline
+            if time.monotonic() > deadline + 20:
+                raise AssertionError("끝내지 못한 프로세스: %s" % left)
             for pid in left if late else set(left) - told:
                 try:
                     os.kill(pid, signal.SIGKILL if late else signal.SIGTERM)
