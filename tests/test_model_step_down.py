@@ -121,7 +121,8 @@ class HookTest(StepDownCase):
 
     def wait_sent(self):
         deadline = time.monotonic() + 30
-        while not self.sent():
+        # 뒤에서 도는 전환의 마지막 일은 전환 알림이다. 그 전에 시험을 끝내면 HOME을 지우는 중에 파일이 생긴다(macOS Python은 캐시를 HOME에 쓴다)
+        while not (self.sent() and any(c[0] == "모델 전환" for c in self.calls("herdr-notify"))):
             self.assertLess(time.monotonic(), deadline, "이어 가라는 메시지가 오지 않았다")
             time.sleep(0.02)
 
