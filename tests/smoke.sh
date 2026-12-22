@@ -139,24 +139,9 @@ set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
 
 echo "== 잠금(flock 없이 mkdir)"
 py_tests "$ROOT/tests/test_lock.py"
-# pylock hold <잠금 경로> <초> <파일>: 다른 프로세스가 잠금을 쥐고 파일에 번호를 적은 뒤 그 시간만큼 있다가 푼다
-pylock() { python3 -c '
-import os, sys, time
-sys.dont_write_bytecode = True
-sys.path.insert(0, sys.argv[1])
-import herdr_lib as h
-op, p = sys.argv[2], sys.argv[3]
-if op == "hold":
-    h.lock(p)
-    open(sys.argv[5], "w").write("%d\n" % os.getpid())
-    time.sleep(float(sys.argv[4]))
-    h.unlock(p)
-' "$ROOT/core/bin" "$@"; }
 
-echo "== 변수 이름 뒤에 한글이 붙지 않음(bash 3.2·UTF-8에서 변수 이름으로 읽힌다)"
-check "\$이름한글 꼴 없음" "! LC_ALL=en_US.UTF-8 grep -nE '\\\$[A-Za-z_][A-Za-z0-9_]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness'"
-echo "== 한글을 비교하는 awk는 LC_ALL=C로 돎(macOS awk는 en_US.UTF-8에서 서로 다른 한글 문자열을 같다고 본다)"
-check "한글 비교 awk에 LC_ALL=C" "! LC_ALL=en_US.UTF-8 grep -nE 'awk .*(==|!=) *\"[^\"]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness' | grep -qv 'LC_ALL=C awk'"
+echo "== 셸 코드의 한글(bash 3.2의 변수 이름, macOS awk의 비교)"
+py_tests "$ROOT/tests/test_korean_in_shell.py"
 
 echo "== 기존 프로젝트 보호"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_existing_project.py"
@@ -493,264 +478,25 @@ start verifier-1 codex cx1 null startup ""; start orchestrator claude s-gone "\"
 printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\n1794189600\tx\tworker-1\ts-claude\t완료\tA-01\t\n' >"$D/reports.tsv"
 
 echo "== 검사 결과 이어받기"
-C="$P/.agents/bin/herdr-check"; D="$HOME/.claude/herdr/handoff/demo"
-F="$WORK/flowrepo"; git init -q -b main "$F"; mkdir -p "$F/docs"
-fcommit() { git -C "$F" add -A && git -C "$F" -c user.email=t@t -c user.name=t commit -q -m "$1"; }
-echo count.log >"$F/.gitignore"; echo a >"$F/a.txt"; fcommit code
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="echo run >>count.log"/; s/^HERDR_CHECK_SKIP_PATHS=.*/HERDR_CHECK_SKIP_PATHS="docs\/* *.md"/' "$P/.agents/harness.env"
-export HERDR_ROLE=worker-7 HERDR_PROJECT=demo
-rm -f "$D/.worker-7.check" "$D/checks.tsv"; cd "$F"
-"$C" >/dev/null 2>&1; base="$(git rev-parse HEAD)"
-check "검사 기록 머리글" "head -n 1 '$D/checks.tsv' | grep -q '^epoch	time	role	session_id	sha	result	seconds'"
-check "검사마다 기록" "tail -n 1 '$D/checks.tsv' | awk -F'\t' '\$3==\"worker-7\" && \$5==\"$base\" && \$6==\"PASS\"' | grep -q ."
-echo d >docs/x.md; echo r >README.md; fcommit docs
-check "건너뛸 경로만 바뀌면 PASS를 이어받음" "[ \"\$('$C' --status)\" = \"PASS \$(git rev-parse HEAD) 이어받음 ${base:0:12}\" ]"
-"$C" >/dev/null 2>&1
-check "이어받으면 검사를 다시 돌리지 않음" "[ \"\$(wc -l <count.log | tr -d ' ')\" = 1 ]"
-check "이어받음도 검사 기록에 남김" "grep -q '	INHERIT	' '$D/checks.tsv'"
-echo b >b.txt; fcommit code2
-check "코드가 바뀌면 이어받지 않음" "[ \"\$('$C' --status)\" = NONE ]"
-"$C" >/dev/null 2>&1; base="$(git rev-parse HEAD)"
-git mv -k b.txt docs/b.txt; fcommit move
-check "코드를 건너뛸 경로로 옮겨도 이어받지 않음" "[ \"\$('$C' --status)\" = NONE ]"
-"$C" >/dev/null 2>&1
-echo w >docs/w.md; fcommit docs-w; echo z >docs/z.md
-check "커밋 안 된 변경이 있으면 이어받지 않음" "[ \"\$('$C' --status)\" = NONE ]"
-rm docs/z.md
-set_env 's/^HERDR_CHECK_SKIP_PATHS=.*/HERDR_CHECK_SKIP_PATHS=/' "$P/.agents/harness.env"
-echo y >docs/y.md; fcommit docs2
-check "건너뛸 경로가 비면 이어받지 않음" "[ \"\$('$C' --status)\" = NONE ]"
-check "검사 시간 제한 기본값은 넉넉하게" "grep -q '^HERDR_CHECK_TIMEOUT=3600' '$P/.agents/harness.env' && grep -Eq 'HERDR_CHECK_TIMEOUT(=|\": \")3600' '$C'"
-if command -v timeout >/dev/null; then
-  set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="sleep 3"/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=1/' "$P/.agents/harness.env"
-  echo t >t.txt; fcommit slow; out="$("$C" 2>&1)"
-  check "시간 초과면 지난 PASS 중 가장 긴 검사 시간을 알림" "printf '%s' \"\$out\" | grep -q '시간 초과' && printf '%s' \"\$out\" | grep -q '지난 PASS 중 가장 긴 검사'"
-  set_env 's/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$P/.agents/harness.env"
-fi
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/' "$P/.agents/harness.env"
-cd "$ROOT"; unset HERDR_ROLE HERDR_PROJECT
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_check_inherit.py"
 
 echo "== 공용 검사 대기열"
-export HERDR_HEAVY_DIR="$WORK/heavy" HERDR_HEAVY_POLL=0.1 HERDR_PROJECT=demo
-Q="$P/.agents/bin/herdr-queue"; ORD="$WORK/order.log"; : >"$ORD"
-check "빈 대기열" "[ \"\$('$Q' ahead)\" = 0 ] && '$Q' | grep -q '대기열이 비었다'"
-"$Q" run --role a --sha aaa -- bash -c "echo a-start >>'$ORD'; sleep 1.5; echo a-end >>'$ORD'" &
-wait_for a-start "$ORD"
-"$Q" run --role b --sha bbb -- bash -c "echo b-start >>'$ORD'" 2>"$WORK/qb.err" &
-sleep 0.5
-check "대기열 표에 실행과 대기" "'$Q' | grep -E '^- +실행 +demo/a' >/dev/null && '$Q' | grep -E '^1 +대기 +demo/b' >/dev/null && [ \"\$('$Q' ahead)\" = 2 ]"
-wait
-check "무거운 검사는 하나씩" "[ \"\$(tr '\n' ' ' <'$ORD')\" = 'a-start a-end b-start ' ]"
-check "기다리는 동안 순번과 앞 검사를 알림" "grep -q '1번째로 기다린다 · 앞: demo/a 실행' '$WORK/qb.err'"
-check "순번과 앞 검사가 그대로면 대기 안내를 되풀이하지 않음" "[ \"\$(grep -c '번째로 기다린다' '$WORK/qb.err')\" = 1 ]"
-: >"$ORD"
-"$Q" run --role h -- bash -c "echo h >>'$ORD'; sleep 1.5" & wait_for '^h' "$ORD"
-"$Q" run --role n1 -- bash -c "echo n1 >>'$ORD'" 2>/dev/null & sleep 0.3
-"$Q" run --role n2 -- bash -c "echo n2 >>'$ORD'" 2>/dev/null & sleep 0.3
-check "급함 표시" "'$Q' urgent n2 | grep -q '1건을 맨 앞으로'"
-wait
-check "급한 검사가 먼저 들어온 검사를 앞지름" "[ \"\$(tr '\n' ' ' <'$ORD')\" = 'h n2 n1 ' ]"
-"$Q" urgent u1 >/dev/null
-check "대기 중인 검사가 없으면 다음 검사에 급함 예약" "'$Q' | grep -q '다음 검사 급함 예약: demo/u1'"
-: >"$ORD"
-"$Q" run --role h -- bash -c "echo h >>'$ORD'; sleep 1.5" & wait_for '^h' "$ORD"
-"$Q" run --role n1 -- bash -c "echo n1 >>'$ORD'" 2>/dev/null & sleep 0.3
-"$Q" run --role u1 -- bash -c "echo u1 >>'$ORD'" 2>/dev/null & sleep 0.3
-wait
-check "예약한 역할의 다음 검사는 맨 앞에 섬" "[ \"\$(tr '\n' ' ' <'$ORD')\" = 'h u1 n1 ' ]"
-check "예약은 한 번 쓰면 없어짐" "! '$Q' | grep -q '급함 예약'"
-mkdir -p "$HERDR_HEAVY_DIR/tickets"
-printf '{"id":"dead","project":"x","role":"r","sha":"","pid":999999,"prio":5,"created":1,"state":"run","started":1}' >"$HERDR_HEAVY_DIR/tickets/dead.json"
-TO10=""; command -v timeout >/dev/null && TO10="timeout 10" # 기본 macOS에는 timeout이 없다
-check "죽은 프로세스의 자리는 치움" "$TO10 '$Q' run --role c -- true 2>/dev/null && [ ! -e '$HERDR_HEAVY_DIR/tickets/dead.json' ]"
-rm -f "$HERDR_HEAVY_DIR/tickets/dead.json" # 위가 실패해도 뒤 검사가 멈추지 않게
-"$Q" run --role h -- sleep 2 & sleep 0.3
-check "시간 제한은 실행 시간에만(대기는 세지 않음)" "'$Q' run --role t --timeout 1 --wait-file '$WORK/qw' -- sleep 0.2 2>/dev/null && [ \"\$(cat '$WORK/qw')\" -ge 1 ]"
-wait
-"$Q" run --role k --timeout 1 -- bash -c "sleep 30 & echo \$! >'$WORK/qk.pid'; wait" 2>"$WORK/qk.err"; rc=$?
-check "시간 초과면 124와 함께 프로세스 묶음째 끝냄" "[ $rc -eq 124 ] && sleep 0.5 && ! kill -0 \$(cat '$WORK/qk.pid') 2>/dev/null && grep -q '대기 시간은 세지 않았다' '$WORK/qk.err'"
-HERDR_HEAVY_FORCE_MAX_LOAD=0.0001 "$Q" run --role g -- true 2>"$WORK/qg.err" & gpid=$!
-wait_for '시작을 미룬다' "$WORK/qg.err"
-check "시작 가드를 넘지 못하면 자리를 쥐고 기다림" "grep -q '1분 부하' '$WORK/qg.err' && '$Q' | grep -qE '실행 +demo/g'"
-kill "$gpid"; wait "$gpid" 2>/dev/null
-check "중단되면 자리를 내놓음" "[ \"\$('$Q' ahead)\" = 0 ]"
-# 메모리 상한: 직접 부른 herdr-queue도 옆의 harness.env 값을 herdr-scope에 넘긴다(herdr-check를 거치지 않는 뮤테이션 등)
-QM="$WORK/qm"; mkdir -p "$QM/bin"; cp "$Q" "$QM/bin/herdr-queue"
-printf '#!/bin/bash\necho "$2" >"%s/max"; shift 3; exec "$@"\n' "$QM" >"$QM/bin/herdr-scope"; chmod +x "$QM/bin/herdr-scope"
-# 바깥 값(herdr-check가 이 저장소의 harness.env에서 넘긴 값)에 기대지 않게 이 변수들을 지우고 부른다
-qm_max() { rm -f "$QM/max"; env -u HERDR_HEAVY_MEM_MAX -u HERDR_HEAVY_FORCE_MEM_MAX -u HERDR_HEAVY_ENV_FILE "$@" "$QM/bin/herdr-queue" run --role m -- true 2>/dev/null; cat "$QM/max" 2>/dev/null; }
-check "메모리 상한: 설정이 없으면 50%" "[ \"\$(qm_max)\" = 50% ]"
-check "메모리 상한: 환경 변수 값(herdr-check가 넘긴 값)" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=3G)\" = 3G ]"
-check "메모리 상한: 빈 환경 변수는 전처럼 상한 없음(herdr-check가 넘긴 빈 값)" "[ -z \"\$(qm_max HERDR_HEAVY_MEM_MAX=)\" ] && [ -f '$QM/max' ]"
-echo 'HERDR_HEAVY_MEM_MAX=4G # 고정값' >"$QM/harness.env"
-check "메모리 상한: 직접 불러도 harness.env 값" "[ \"\$(qm_max)\" = 4G ]"
-check "메모리 상한: harness.env가 환경 변수보다 앞" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=3G)\" = 4G ]"
-check "메모리 상한: HERDR_HEAVY_FORCE_MEM_MAX가 가장 앞" "[ \"\$(qm_max HERDR_HEAVY_FORCE_MEM_MAX=2G)\" = 2G ]"
-echo 'HERDR_HEAVY_MEM_MAX=30%' >"$QM/harness.env"
-check "메모리 상한: 퍼센트 값" "[ \"\$(qm_max)\" = 30% ]"
-echo 'HERDR_HEAVY_MEM_MAX=4G; export HERDR_HEAVY_MEM_MAX' >"$QM/harness.env"
-check "메모리 상한: 뒤에 명령이 붙은 값은 환경 변수로" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=3G)\" = 3G ]"
-echo 'HERDR_HEAVY_MEM_MAX=0' >"$QM/harness.env"
-check "메모리 상한: 0은 그대로 넘김(상한 없음)" "[ \"\$(qm_max)\" = 0 ]"
-echo 'HERDR_HEAVY_MEM_MAX=${BIG:-4G}' >"$QM/harness.env"
-check "메모리 상한: 셸 문법이 든 값은 herdr-check가 풀어 넘긴 환경 변수로" "[ \"\$(qm_max HERDR_HEAVY_MEM_MAX=4G)\" = 4G ] && [ \"\$(qm_max)\" = 50% ]"
-echo 'HERDR_HEAVY_MEM_MAX=' >"$QM/harness.env"
-check "메모리 상한: 빈 값은 없는 것으로 봄" "[ \"\$(qm_max)\" = 50% ]"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_heavy_queue.py"
 
 echo "== 가벼운 검사와 무거운 검사"
-export HERDR_ROLE=worker-8; cd "$F"; rm -f count.log "$D/.worker-8.check"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="echo light >>count.log"/; s/^HERDR_CHECK_HEAVY_CMD=.*/HERDR_CHECK_HEAVY_CMD="echo heavy >>count.log"/' "$P/.agents/harness.env"
-echo h1 >h1.txt; fcommit heavy1; "$C" >/dev/null 2>&1
-check "가벼운 단계 다음 무거운 단계" "[ \"\$(tr '\n' ' ' <count.log)\" = 'light heavy ' ]"
-check "검사 기록에 대기열 시간" "tail -n 1 '$D/checks.tsv' | awk -F'\t' 'NF == 8 && \$6 == \"PASS\" && \$8 ~ /^[0-9]+\$/' | grep -q ."
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="echo light >>count.log; false"/' "$P/.agents/harness.env"
-rm -f count.log; echo h2 >h2.txt; fcommit heavy2
-check "가벼운 단계가 실패하면 무거운 단계는 돌지 않음" "! '$C' >/dev/null 2>&1 && [ \"\$(tr '\n' ' ' <count.log)\" = 'light ' ]"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_HEAVY_CMD=.*/HERDR_CHECK_HEAVY_CMD="sleep 0.3"/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=2/' "$P/.agents/harness.env"
-"$Q" run --role other -- sleep 3 & sleep 0.3
-echo h3 >h3.txt; fcommit heavy3
-check "무거운 단계만 있어도 검사, 대기열 대기는 시간 제한·실행 시간에 넣지 않음" "[ \"\$('$C' --status)\" = NONE ] && '$C' >/dev/null 2>&1 && tail -n 1 '$D/checks.tsv' | awk -F'\t' '\$6 == \"PASS\" && \$8 >= 2 && \$7 < 2' | grep -q ."
-wait
-set_env 's/^HERDR_CHECK_HEAVY_CMD=.*/HERDR_CHECK_HEAVY_CMD=/; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$P/.agents/harness.env"
-# 같은 역할·같은 SHA의 전체 검사가 이미 돌면 새로 넣지 않고 그 결과를 함께 씀
-export HERDR_ROLE=worker-14; cd "$F"; rm -f count.log "$D/.worker-14.check"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_HEAVY_CMD=.*/HERDR_CHECK_HEAVY_CMD="echo run >>count.log; sleep 1.5"/' "$P/.agents/harness.env"
-echo d1 >d1.txt; fcommit dup1
-"$C" >"$WORK/dup1.out" 2>&1 & dpid1=$!; sleep 0.5
-"$C" >"$WORK/dup2.out" 2>&1; drc2=$?; wait $dpid1; drc1=$?
-check "같은 SHA 검사가 돌고 있으면 두 번째는 새로 돌지 않고 그 결과(PASS)를 씀" "[ $drc1 -eq 0 ] && [ $drc2 -eq 0 ] && [ \"\$(wc -l <count.log)\" -eq 1 ] && grep -q '같은 SHA.*이미 돌고 있다' '$WORK/dup2.out' && grep -q '앞서 돈 같은 SHA의 검사 결과를 씀' '$WORK/dup2.out' && [ \"\$(grep -c worker-14 '$D/checks.tsv')\" -eq 1 ]"
-rm -f count.log "$D/.worker-14.check"
-set_env 's/^HERDR_CHECK_HEAVY_CMD=.*/HERDR_CHECK_HEAVY_CMD="echo run >>count.log; sleep 1.5; false"/' "$P/.agents/harness.env"
-echo d2 >d2.txt; fcommit dup2
-"$C" >"$WORK/dup1.out" 2>&1 & dpid1=$!; sleep 0.5
-"$C" >"$WORK/dup2.out" 2>&1; drc2=$?; wait $dpid1; drc1=$?
-check "앞 검사가 FAIL이면 기다린 검사도 그 FAIL을 쓰고 다시 돌지 않음" "[ $drc1 -eq 1 ] && [ $drc2 -eq 1 ] && [ \"\$(wc -l <count.log)\" -eq 1 ]"
-set_env 's/^HERDR_CHECK_HEAVY_CMD=.*/HERDR_CHECK_HEAVY_CMD=true/' "$P/.agents/harness.env"
-echo d3 >d3.txt; fcommit dup3; "$C" >/dev/null 2>&1; rm -f count.log
-check "이미 PASS 기록이 있는 SHA는 다시 돌지 않음" "'$C' 2>&1 | grep -q '이미 통과했다' && [ ! -e count.log ]"
-set_env 's/^HERDR_CHECK_HEAVY_CMD=.*/HERDR_CHECK_HEAVY_CMD=/' "$P/.agents/harness.env"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_check_stages.py"
 
 echo "== 뒤에서 도는 검사와 쌓기"
-export HERDR_ROLE=worker-9 HC_TERMINAL_ID=t77 XDG_CACHE_HOME="$WORK/cache"; oldpath="$PATH"; export PATH="$WORK/stub2:$PATH"
-R="$P/.agents/bin/herdr-report"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="sleep 1; test ! -e fail.flag"/' "$P/.agents/harness.env"
-git -C "$F" worktree add -q "$WORK/bgwt" -b stack; cd "$WORK/bgwt"
-fcommit_wt() { git add -A && git -c user.email=t@t -c user.name=t commit -q -m "$1"; }
-echo s0 >s0.txt; fcommit_wt s0; "$R" --bg "[완료] S-00 x" >/dev/null 2>&1; wait_for "S-00 x · 검사 PASS" "$WORK/hc.log"
-echo s1 >s1.txt; fcommit_wt s1; s1="$(git rev-parse HEAD)"
-# 검사용 worktree를 다시 쓸 때도 보고한 SHA를 검사하는지 보려고, 뒤 검사가 시작하기 전에 위 커밋을 쌓는다
-rm -f "$WORK/bglk.held"; pylock hold "$XDG_CACHE_HOME/herdr/check/demo/worker-9" 1.5 "$WORK/bglk.held" & wait_for . "$WORK/bglk.held"
-: >"$WORK/hc.log"; out="$("$R" --bg "[완료] S-01 x" 2>&1)"
-check "--bg는 곧바로 [진행]과 예상 시간을 보냄" "grep -q \"send t9 \\[진행\\] S-01 커밋 ${s1:0:12} 검사 중(뒤에서) 예상 최대 .*대기열\" '$WORK/hc.log' && printf '%s' \"\$out\" | grep -q '뒤에서 돌린다'"
-touch fail.flag; fcommit_wt s2-stacked; s2="$(git rev-parse HEAD)"
-wait_for "S-01 x · 검사 PASS" "$WORK/hc.log"
-check "위에 쌓아도 뒤 검사는 보고한 SHA를 검사해 [완료]를 보냄" "grep -q \"send t9 \\[완료\\] S-01 x · 검사 PASS $s1\" '$WORK/hc.log'"
-: >"$WORK/hc.log"; "$R" --bg "[완료] S-02 x" >/dev/null 2>&1
-wait_for "S-02 커밋 ${s2:0:12} 검사 FAIL" "$WORK/hc.log"
-check "뒤 검사가 실패하면 이 세션에 알리고 [완료]는 보내지 않음" "grep -q 'send t77 \\[검사 FAIL\\] S-02 커밋 ${s2:0:12}' '$WORK/hc.log' && grep -q 'send t9 \\[진행\\] S-02 커밋 ${s2:0:12} 검사 FAIL' '$WORK/hc.log' && ! grep -q '\\[완료\\] S-02' '$WORK/hc.log'"
-check "실패 로그는 SHA별로 남김" "[ -e '$D/.worker-9.check-${s2:0:12}.log' ]"
-check "--bg는 [완료]에만" "! '$R' --bg '[진행] S-03 x' >/dev/null 2>&1"
-git rm -q fail.flag; fcommit_wt s3; "$P/.agents/bin/herdr-check" >/dev/null 2>&1; : >"$WORK/hc.log"
-check "이미 통과한 SHA면 --bg도 바로 [완료]" "'$R' --bg '[완료] S-03 x' >/dev/null 2>&1 && grep -q '\\[완료\\] S-03 x · 검사 PASS' '$WORK/hc.log' && ! grep -q '\\[진행\\] S-03' '$WORK/hc.log'"
-echo s4 >s4.txt; fcommit_wt s4
-rm -f "$WORK/bglk.held"; pylock hold "$XDG_CACHE_HOME/herdr/check/demo/worker-9" 1.5 "$WORK/bglk.held" & wait_for . "$WORK/bglk.held"
-"$R" --bg "[완료] S-04 x" >/dev/null 2>&1; sleep_until_next_second; echo '{}' | "$P/.agents/hooks/worker-turn.sh" start
-wait_for "S-04 x · 검사 PASS" "$WORK/hc.log"
-check "뒤 검사의 자동 보고는 그사이 시작한 턴의 보고로 세지 않음" "echo '{}' | '$P/.agents/hooks/worker-turn.sh' stop | jq -e '.decision == \"block\"' >/dev/null"
-check "턴 종료 hook은 승인 대기와 실제 차단을 구분해 안내" "echo '{}' | '$P/.agents/hooks/worker-turn.sh' stop | jq -r .reason | grep -q '병합완료.*답변.*승인요청.*차단'"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/' "$P/.agents/harness.env"
-cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME HERDR_HEAVY_DIR HERDR_HEAVY_POLL
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_background_check.py"
 
 echo "== 경량 작업"
-export HERDR_ROLE=worker-5 HERDR_PROJECT=demo HC_TERMINAL_ID=t55 XDG_CACHE_HOME="$WORK/cache"; oldpath="$PATH"; export PATH="$WORK/stub2:$PATH"
-R="$P/.agents/bin/herdr-report"; C="$P/.agents/bin/herdr-check"; TURN="$P/.agents/hooks/worker-turn.sh"
-check "harness.env에 경량 설정 칸" "grep -q '^HERDR_LIGHT_MAX_LINES=' '$P/.agents/harness.env' && grep -q '^HERDR_LIGHT_DENY_PATHS=' '$P/.agents/harness.env'"
-# 전체 검사는 t.txt(경량 작업이 만든 파일)가 있으면 실패한다. 병합 뒤 전체 검사 FAIL 알림을 보려는 것이다
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="echo full >>..\/lfull.log; test ! -e t.txt"/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD="! grep -n BAD {files}"/; s/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=5/; s/^HERDR_LIGHT_DENY_PATHS=.*/HERDR_LIGHT_DENY_PATHS="secret\/*"/' "$P/.agents/harness.env"
-L="$WORK/light/repo"; mkdir -p "$WORK/light"; git init -q -b main "$L"; git -C "$L" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
-lcommit() { git add -A && git -c user.email=t@t -c user.name=t commit -q -m "$1"; }
-for t in L-01 L-02 L-03; do printf '{"prompt":"<hc from=\\"t1\\">[배정] %s 등급: 경량 — 문구"}' "$t" | "$TURN" start; done
-printf '{"prompt":"[배정] L-09 — 계산 로직"}' | "$TURN" start
-check "[배정]의 등급을 기록(없으면 일반)" "awk -F'\t' '\$3==\"worker-5\" && \$6==\"L-01\" && \$7==\"경량\"' '$D/received.tsv' | grep -q . && awk -F'\t' '\$6==\"L-09\" && \$7==\"일반\"' '$D/received.tsv' | grep -q ."
-# 경량 [완료]: 바뀐 파일만 빠른 검사, 전체 검사는 돌지 않음
-git -C "$L" worktree add -q "$WORK/light/l1" -b l1; cd "$WORK/light/l1"; rm -f "$WORK/light/lfull.log"
-echo BAD >b.txt; lcommit bad; : >"$WORK/hc.log"
-check "경량 [완료]: 바뀐 파일 검사가 실패하면 막음" "! '$R' '[완료] L-01 x' >/dev/null 2>&1 && ! grep -q 'L-01' '$WORK/hc.log' && '$C' --status | grep -q '^FAIL '"
-git rm -q b.txt; echo ok >t.txt; lcommit ok; l1="$(git rev-parse HEAD)"; : >"$WORK/hc.log"
-"$R" "[완료] L-01 x" >/dev/null 2>&1
-check "경량 [완료]: 바뀐 파일만 검사하고 가벼운 검사 PASS를 붙임" "grep -q \"send t9 \\[완료\\] L-01 x · 가벼운 검사 PASS $l1(경량)\" '$WORK/hc.log' && [ ! -e '$WORK/light/lfull.log' ] && [ \"\$('$C' --status)\" = \"LIGHT $l1\" ]"
-check "경량 검사도 흐름 기록에 LIGHT로 남김" "grep -q '	LIGHT	' '$D/checks.tsv'"
-# 경량 기준을 넘으면 일반 관문
-git -C "$L" worktree add -q "$WORK/light/l2" -b l2 main; cd "$WORK/light/l2"; rm -f "$WORK/light/lfull.log"
-seq 1 10 >big.txt; lcommit big; : >"$WORK/hc.log"
-"$R" "[완료] L-02 x" >/dev/null 2>&1
-check "경량이라도 바뀐 줄이 상한을 넘으면 전체 검사" "grep -q 'send t9 \\[완료\\] L-02 x · 경량 기준 초과(바뀐 줄 10줄 > HERDR_LIGHT_MAX_LINES 5) · 검사 PASS' '$WORK/hc.log' && [ -e '$WORK/light/lfull.log' ]"
-git -C "$L" worktree add -q "$WORK/light/l3" -b l3 main; cd "$WORK/light/l3"; rm -f "$WORK/light/lfull.log"
-mkdir secret; echo k >secret/k.txt; lcommit secret; : >"$WORK/hc.log"
-"$R" "[완료] L-03 x" >/dev/null 2>&1
-check "경량이라도 금지 경로를 바꾸면 전체 검사" "grep -q 'send t9 \\[완료\\] L-03 x · 경량 기준 초과(경량 금지 경로 secret/k.txt' '$WORK/hc.log' && [ -e '$WORK/light/lfull.log' ]"
-# 일반 작업은 작아도 전체 검사
-git -C "$L" worktree add -q "$WORK/light/l9" -b l9 main; cd "$WORK/light/l9"; rm -f "$WORK/light/lfull.log"
-echo n >n.txt; lcommit n; : >"$WORK/hc.log"
-"$R" "[완료] L-09 x" >/dev/null 2>&1
-check "일반 작업은 작아도 전체 검사" "grep -q 'send t9 \\[완료\\] L-09 x · 검사 PASS' '$WORK/hc.log' && ! grep -q '가벼운' '$WORK/hc.log' && [ -e '$WORK/light/lfull.log' ]"
-# 경량 [병합완료]: 곧바로 보내고, 병합한 SHA의 전체 검사를 뒤에서 돌려 실패하면 알림
-cd "$L"; git merge -q --ff-only l1; : >"$WORK/hc.log"
-out="$("$R" "[병합완료] L-01 ${l1:0:12} x" 2>&1)"; rc=$?
-check "경량 [병합완료]는 전체 검사를 기다리지 않고 보냄" "[ $rc -eq 0 ] && grep -q \"send t9 \\[병합완료\\] L-01 ${l1:0:12} x · 가벼운 검사 PASS $l1(경량) · 전체 검사는 뒤에서\" '$WORK/hc.log'"
-wait_for "L-01 병합 뒤 전체 검사 FAIL" "$WORK/hc.log"
-check "병합 뒤 전체 검사가 실패하면 Orchestrator에 알림" "grep -q \"send t9 \\[진행\\] L-01 병합 뒤 전체 검사 FAIL ${l1:0:12}\" '$WORK/hc.log'"
-rm -f "$WORK/light/lfull.log"; cd "$WORK/light/l1"
-check "경량 기록은 전체 검사 PASS가 아님(전체 검사를 부르면 돈다)" "! '$C' >/dev/null 2>&1 && [ -e '$WORK/light/lfull.log' ]"
-cd "$L"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_FILE_CMD=.*/HERDR_CHECK_FILE_CMD=/; s/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=150/; s/^HERDR_LIGHT_DENY_PATHS=.*/HERDR_LIGHT_DENY_PATHS=/' "$P/.agents/harness.env"
-cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_light_work.py"
 
 echo "== 영향 검사와 병합 뒤 전체 검사"
-export HERDR_ROLE=worker-12 HERDR_PROJECT=demo HC_TERMINAL_ID=t12 XDG_CACHE_HOME="$WORK/cache"; oldpath="$PATH"; export PATH="$WORK/stub2:$PATH"
-R="$P/.agents/bin/herdr-report"; C="$P/.agents/bin/herdr-check"
-check "harness.env에 영향 검사 설정 칸" "grep -q '^HERDR_CHECK_AFFECTED_CMD=' '$P/.agents/harness.env'"
-A="$WORK/aff"; mkdir -p "$A"
-# 영향 검사: 받은 파일을 적고, cfg.lock이 있으면 범위를 정할 수 없다(4), BAD가 든 파일이 있으면 실패
-cat >"$A/aff.sh" <<'AFF'
-#!/usr/bin/env bash
-printf '%s\n' "$@" >>"$(dirname "$0")/aff.log"
-for f; do [ "$f" = cfg.lock ] && exit 4; [ -f "$f" ] && grep -q BAD "$f" && exit 1; done
-exit 0
-AFF
-chmod +x "$A/aff.sh"
-set_env "s|^HERDR_CHECK_CMD=.*|HERDR_CHECK_CMD=\"echo full >>$A/full.log; test ! -e broken.txt\"|; s|^HERDR_CHECK_AFFECTED_CMD=.*|HERDR_CHECK_AFFECTED_CMD=\"$A/aff.sh {files}\"|" "$P/.agents/harness.env"
-AG="$A/repo"; git init -q -b main "$AG"; echo o >"$AG/old.txt"; echo k >"$AG/keep.txt"
-git -C "$AG" add -A; git -C "$AG" -c user.email=t@t -c user.name=t commit -q -m init
-acommit() { git add -A && git -c user.email=t@t -c user.name=t commit -q -m "$1"; }
-git -C "$AG" worktree add -q "$A/a1" -b a1; cd "$A/a1"
-echo BAD >y.txt; acommit bad; : >"$WORK/hc.log"
-check "영향 검사가 실패하면 [완료]를 막음" "! '$R' '[완료] AF-01 x' >/dev/null 2>&1 && ! grep -q 'AF-01' '$WORK/hc.log'"
-git rm -q y.txt old.txt; echo x >x.txt; acommit ok; a1="$(git rev-parse HEAD)"; rm -f "$A/aff.log" "$A/full.log"; : >"$WORK/hc.log"
-"$R" "[완료] AF-01 x" >/dev/null 2>&1
-check "일반 [완료]는 영향 검사만 돌리고 영향 검사 PASS를 붙임" "grep -q \"send t9 \\[완료\\] AF-01 x · 영향 검사 PASS $a1\" '$WORK/hc.log' && [ ! -e '$A/full.log' ] && [ \"\$('$C' --status)\" = \"AFFECTED $a1\" ]"
-check "영향 검사에는 기본 브랜치와 갈라진 뒤 바뀐 파일만, 지운 파일도 넘김" "sort -u '$A/aff.log' | tr '\n' ' ' | grep -qx 'old.txt x.txt '"
-git -C "$AG" worktree add -q "$A/a2" -b a2 main; cd "$A/a2"
-echo l >cfg.lock; acommit lock; rm -f "$A/full.log"; : >"$WORK/hc.log"
-"$R" "[완료] AF-02 x" >/dev/null 2>&1
-check "영향 범위를 정할 수 없으면(끝 코드 4) 전체 검사" "grep -q 'send t9 \\[완료\\] AF-02 x · 검사 PASS' '$WORK/hc.log' && [ -e '$A/full.log' ]"
-git -C "$AG" worktree add -q "$A/a3" -b a3 main; cd "$A/a3"
-echo z >z.txt; acommit z; rm -f "$A/full.log"; : >"$WORK/hc.log"
-"$R" --bg "[완료] AF-03 x" >/dev/null 2>&1; wait_for "AF-03 x · 영향 검사 PASS" "$WORK/hc.log"
-check "--bg도 영향 검사로 [완료]를 보냄" "grep -q 'send t9 \\[완료\\] AF-03 x · 영향 검사 PASS' '$WORK/hc.log' && [ ! -e '$A/full.log' ]"
-# 병합 뒤 전체 검사: 차례가 오면 기본 브랜치 HEAD를 검사하고, 이미 검사한 HEAD는 다시 돌지 않는다
-cd "$AG"; git merge -q --ff-only a1; echo m >m2.txt; git add m2.txt; git -c user.email=t@t -c user.name=t commit -q -m m2; mhead="$(git rev-parse HEAD)"
-rm -f "$A/full.log"; : >"$WORK/hc.log"
-"$R" "[병합완료] AF-01 ${a1:0:12} x" >/dev/null 2>&1
-check "영향 검사만 거친 SHA의 [병합완료]는 곧바로 보냄" "grep -q \"send t9 \\[병합완료\\] AF-01 ${a1:0:12} x · 영향 검사 PASS $a1 · 전체 검사는 뒤에서\" '$WORK/hc.log'"
-wait_for "PASS $mhead" "$D/.merged.check"
-check "병합 뒤 전체 검사는 그때의 기본 브랜치 HEAD를 검사(역할 merged에 기록)" "grep -q \"^PASS $mhead \" '$D/.merged.check' && ! grep -q \" $a1 \" '$D/.merged.check' && [ \"\$(wc -l <'$A/full.log')\" -eq 1 ]"
-check "다른 역할도 기본 브랜치 SHA의 전체 검사 기록을 조회" "[ \"\$(HERDR_ROLE=orchestrator '$C' --status-of $mhead)\" = \"PASS $mhead\" ]"
-"$R" "[병합완료] AF-01 ${a1:0:12} again" >/dev/null 2>&1
-wait_for "생략" "$D/.worker-12.merged-${a1:0:12}.out"
-check "이미 전체 검사한 기본 브랜치 HEAD는 검사용 worktree도 맞추지 않고 생략" "[ \"\$(wc -l <'$A/full.log')\" -eq 1 ] && grep -q '병합 뒤 전체 검사 생략' '$D/.worker-12.merged-${a1:0:12}.out'"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_CHECK_AFFECTED_CMD=.*/HERDR_CHECK_AFFECTED_CMD=/' "$P/.agents/harness.env"
-cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_affected_check.py"
+# 뒤 절들이 받는 검사 기록: 진행 알림의 검사 예상은 1초 이상 걸린 지난 PASS로 만든다
+printf 'epoch\ttime\trole\tsession_id\tsha\tresult\tseconds\tqueue_s\n1794189600\tx\tworker-9\t\t%040d\tPASS\t1\t0\n' 0 >"$D/checks.tsv"
+unset HC_TERMINAL_ID XDG_CACHE_HOME HERDR_HEAVY_DIR HERDR_HEAVY_POLL # 이 시험을 돌린 세션의 값을 뒤 절에 넘기지 않는다
 
 echo "== 독립 검증 서브에이전트"
 export HERDR_ROLE=worker-13 HERDR_PROJECT=demo HC_TERMINAL_ID=t13 XDG_CACHE_HOME="$WORK/cache" HERDR_TOOL=codex; oldpath="$PATH" # 워커 세션 도구(내장 Agent 시험만 claude)
@@ -1816,18 +1562,7 @@ $long
 check "긴 [배정] 원문(>20000바이트)도 끝 항목까지 전부 저장" "[ \$(wc -c <'$D/assign/worker-7/B-04.txt') -gt 22000 ] && tail -n 1 '$D/assign/worker-7/B-04.txt' | grep -q 'ZZ-LAST' && awk -F'\t' '\$6==\"B-04\" && \$8==\"필요\"' '$D/received.tsv' | grep -q ."
 
 echo "== 보고 대상이 둘일 때"
-mkdir -p "$WORK/stub3"
-cat >"$WORK/stub3/hc" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >>"$WORK/hc3.log"
-case "\$1" in
-  ls) case "\$*" in *role=orchestrator*) echo '{"terminals":[{"address":"t8"},{"address":"t9"}]}' ;; *) echo '{"terminals":[]}' ;; esac ;;
-  get) case "\$2" in t8) echo '{"created_ms":100}' ;; t9) echo '{"created_ms":200}' ;; *) echo '{}' ;; esac ;;
-esac
-EOF
-chmod +x "$WORK/stub3/hc"; : >"$WORK/hc3.log"
-PATH="$WORK/stub3:$PATH" HERDR_ROLE=worker-6 HERDR_PROJECT=demo "$P/.agents/bin/herdr-report" "[진행] Z-01 x" >/dev/null 2>&1
-check "Orchestrator가 둘이면(교체 중) 가장 최근 세션에 보고" "grep -q '^send t9 \\[진행\\] Z-01' '$WORK/hc3.log' && ! grep -q '^send t8' '$WORK/hc3.log'"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_report_target.py"
 
 echo "== 흐름 측정"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_flow_report.py"
@@ -2662,7 +2397,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_bash_guard.py|test_call_contract.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_herdr_detach.py|test_herdr_timeout.py|test_lock.py|test_project_guides.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_project_guides.py|test_report_target.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

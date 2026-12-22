@@ -4,18 +4,22 @@ HERDR_TEST_PROJECT가 있으면 그 설치본을 쓰고(tests/smoke.sh), 없으�
 쓰는 쪽은 `setUpModule = installed.setUpModule`을 두고, 시험 안에서 `installed.project`로 읽는다.
 설치·갱신 자체를 보는 시험은 HarnessCase로 자기 임시 폴더에 깐 프로젝트를 쓴다.
 설정을 바꿔 가며 herdr-session을 부르는 시험은 LauncherCase로 설치본의 사본을 쓴다.
+검사·대기열·보고 명령을 부르는 시험은 CheckCase로 설치본의 사본과 커밋이 있는 저장소를 쓴다.
 """
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+WAIT_SECONDS = 120  # 조건을 기다리는 한도. 부하가 걸린 기계에서도 넉넉해야 하므로, 넘기면 끝나지 않는 고장으로 본다
 project = None
 
 
@@ -183,11 +187,186 @@ class LauncherCase(HarnessCase):
         return command, said
 
 
-def fake_hc(folder, log):
-    """받은 인자를 log에 적고 Orchestrator(t9)만 있다고 답하는 hc를 folder에 둔다. 내용은 tests/smoke.sh의 stub2/hc와 같은 파일이다"""
+class Running:
+    """뒤에서 도는 명령. 출력은 파일로 받는다(파이프면 뒤에 남은 자식이 쥐고 있어 끝난 것을 알 수 없다)"""
+
+    def __init__(self, folder, command, stdin="", **options):
+        folder.mkdir(parents=True)
+        self.command, self._out, self._err = command, folder / "out", folder / "err"
+        (folder / "in").write_text(stdin, encoding="utf-8")
+        with open(str(folder / "in")) as given, open(str(self._out), "w") as out, open(str(self._err), "w") as err:
+            self.process = subprocess.Popen(command, stdin=given, stdout=out, stderr=err, **options)
+
+    @property
+    def out(self):
+        return read(self._out)
+
+    @property
+    def err(self):
+        return read(self._err)
+
+    def finish(self):
+        """끝나기를 기다려 끝 코드를 낸다"""
+        try:
+            return self.process.wait(timeout=WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("%d초 안에 끝나지 않았다: %s\n%s%s" % (WAIT_SECONDS, self.command, self.out, self.err))
+
+
+class CheckCase(HarnessCase):
+    """설치본의 .agents를 옮긴 프로젝트 demo의 명령을, 하네스가 없는 저장소 repo에서 역할 ROLE로 부른다. 기록·캐시·대기열은 임시
+    폴더에만 남고 hc 자리에는 fake_hc를 둔다. 코드 변경의 독립 검증은 끈다. 쓰는 쪽은 `setUpModule = installed.setUpModule`을 둔다"""
+    ROLE, TERMINAL = "worker-1", "t1"
+
+    def setUp(self):
+        super().setUp()
+        self.runs = []
+        self.addCleanup(self.stop_background)
+        self.project = self.tmp / "demo"
+        shutil.copytree(str(project / ".agents"), str(self.project / ".agents"), symlinks=True)
+        git(self.tmp, "init", "-q", str(self.project))  # 없으면 임시 폴더를 품은 저장소를 프로젝트로 본다
+        # 시작 가드는 켜 두되 기계의 부하·메모리에 걸리지 않게 한다. auto면 다른 일로 바쁜 기계에서 시험이 끝나지 않는다
+        self.settings(HERDR_VERIFY_CODE="0", HERDR_HEAVY_MIN_MEM_GB="0.001", HERDR_HEAVY_MAX_LOAD="100000")
+        self.hc_log = self.write("hc.log", "")
+        self.env = isolated_env(self.tmp / "home", HERDR_ROLE=self.ROLE, HERDR_PROJECT="demo", HC_TERMINAL_ID=self.TERMINAL,
+                                XDG_CACHE_HOME=self.tmp / "cache",
+                                PATH="%s:%s" % (fake_hc(self.tmp / "stub", self.hc_log).parent, os.environ["PATH"]))
+        self.handoff = self.tmp / "home/.claude/herdr/handoff/demo"
+        self.repo = self.repository("repo/main")
+
+    def settings(self, **values):
+        for name, value in values.items():
+            set_setting(self.project, name, value)
+
+    def repository(self, name):
+        folder = self.tmp / name
+        git(self.tmp, "init", "-q", "-b", "main", str(folder))
+        git(folder, "commit", "-q", "--allow-empty", "-m", "init")
+        return folder
+
+    def worktree(self, name, start="main"):
+        """repo 옆에 브랜치 name의 worktree를 만든다"""
+        folder = self.repo.parent / name
+        git(self.repo, "worktree", "add", "-q", str(folder), "-b", name, start)
+        return folder
+
+    def commit(self, folder, files):
+        """파일(이름 → 내용. None이면 지운다)을 고치고 커밋되지 않은 것을 모두 커밋해 그 SHA를 낸다"""
+        for name, text in files.items():
+            path = folder / name
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+        git(folder, "add", "-A")
+        git(folder, "commit", "-q", "-m", "change")
+        return git(folder, "rev-parse", "HEAD").strip()
+
+    def start(self, command, *args, cwd=None, stdin="", **env):
+        """설치본의 명령(.agents 아래 경로)을 뒤에서 띄운다"""
+        command = [str(self.project / ".agents" / command), *map(str, args)]
+        run = Running(self.tmp / "runs" / str(len(self.runs)), command, stdin, cwd=str(cwd or self.repo),
+                      env=dict(self.env, **{k: str(v) for k, v in env.items()}))
+        self.runs.append(run)
+        return run
+
+    def call(self, command, *args, **options):
+        """명령이 끝나기를 기다려 (끝 코드, 표준 출력, 표준 오류)를 낸다"""
+        run = self.start(command, *args, **options)
+        return run.finish(), run.out, run.err
+
+    def check(self, *args, **options):
+        return self.call("bin/herdr-check", *args, **options)
+
+    def check_state(self, *args, **options):
+        """지금 HEAD(또는 --status-of로 준 커밋)의 검사 기록"""
+        code, out, err = self.check(*(args or ["--status"]), **options)
+        self.assertEqual((code, err), (0, ""), out)
+        return out.rstrip("\n")
+
+    def report(self, *args, **options):
+        return self.call("bin/herdr-report", *args, **options)
+
+    def turn(self, step, prompt="", **options):
+        """턴의 시작(start)·끝(stop) hook이 낸 JSON. 아무것도 내지 않으면 None"""
+        code, out, err = self.call("hooks/worker-turn.sh", step, stdin=json.dumps({"prompt": prompt} if prompt else {}), **options)
+        self.assertEqual((code, err), (0, ""), out)
+        return json.loads(out) if out else None
+
+    def sent(self, address, text=""):
+        """가짜 hc가 그 터미널로 보낸 글 가운데 그 글이 든 것"""
+        head = "send %s " % address
+        return [line[len(head):] for line in lines(self.hc_log) if line.startswith(head) and text in line]
+
+    def assert_sent(self, address, message):
+        """그 글로 시작하는 보고(뒤에는 보낸 세션의 꼬리표가 붙는다)가 한 번 갔다"""
+        found = [text for text in self.sent(address) if re.match(re.escape(message) + r" \(%s " % self.ROLE, text)]
+        self.assertEqual(len(found), 1, read(self.hc_log))
+
+    def ledger(self, name):
+        """장부의 줄들. 첫 줄은 머리글이다"""
+        path = self.handoff / (name + ".tsv")
+        return [line.split("\t") for line in read(path).splitlines()] if path.exists() else []
+
+    def background(self):
+        """이 시험의 임시 폴더를 부르는, 살아 있는 프로세스"""
+        for run in self.runs:
+            run.process.poll()  # 끝난 자식을 거둔다
+        listed = subprocess.run(["ps", "-axww", "-o", "pid=,args="], stdout=subprocess.PIPE, encoding="utf-8", errors="replace", check=True)
+        return [int(line.split(None, 1)[0]) for line in listed.stdout.splitlines() if str(self.tmp) in line]
+
+    def background_done(self):
+        """뒤에서 도는 실행이 모두 끝나기를 기다린다. 보내지 않은 것을 볼 때 쓴다"""
+        wait_until("뒤 실행이 끝남", lambda: not self.background())
+
+    def stop_background(self):
+        """남은 실행을 끝낸다. 하네스의 명령은 TERM을 받으면 자기가 띄운 명령까지 끝낸다"""
+        told, deadline = set(), time.monotonic() + 20
+        while True:
+            left = self.background()
+            if not left:
+                return
+            late = time.monotonic() > deadline
+            for pid in left if late else set(left) - told:
+                try:
+                    os.kill(pid, signal.SIGKILL if late else signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            told.update(left)
+            time.sleep(0.05)
+
+
+def wait_until(what, condition):
+    """condition()이 참이 되기를 기다려 그 값을 낸다. 한도를 넘기면 what을 알리며 실패한다"""
+    deadline = time.monotonic() + WAIT_SECONDS
+    while True:
+        value = condition()
+        if value:
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError("%d초 안에 되지 않았다: %s" % (WAIT_SECONDS, what))
+        time.sleep(0.05)
+
+
+def until_exists(path):
+    """그 파일이 생길 때까지 도는 셸 명령. 시험이 도중에 죽어도 끝나게 한도를 둔다"""
+    return "for _ in $(seq %d); do [ ! -e '%s' ] || break; sleep 0.1; done" % (WAIT_SECONDS * 20, path)
+
+
+def git(folder, *args):
+    """성공해야 하는 git 명령의 출력"""
+    identity = ["-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["git", "-C", str(folder), *identity, *args], check=True, env=env, stdout=subprocess.PIPE, encoding="utf-8").stdout
+
+
+def fake_hc(folder, log, source="hc"):
+    """받은 인자를 log에 적는 hc를 folder에 둔다. 내용은 tests/fakes/<source>다. 기본은 Orchestrator(t9)만 있다고 답하는
+    tests/smoke.sh의 stub2/hc와 같은 파일이다"""
     path = Path(folder) / "hc"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(read(ROOT / "tests/fakes/hc").replace("@LOG@", str(log)), encoding="utf-8")
+    path.write_text(read(ROOT / "tests/fakes" / source).replace("@LOG@", str(log)), encoding="utf-8")
     path.chmod(0o755)
     return path
 
