@@ -28,7 +28,8 @@ class AffectedCheckTest(installed.CheckCase):
         script = self.write("affected.sh", AFFECTED)
         script.chmod(0o755)
         self.affected_log, self.full_log = self.tmp / "affected.log", self.tmp / "full.log"
-        self.settings(HERDR_CHECK_CMD='"echo full >>%s"' % self.full_log, HERDR_CHECK_AFFECTED_CMD='"%s {files}"' % script)
+        self.full_check = '"echo full >>%s"' % self.full_log
+        self.settings(HERDR_CHECK_CMD=self.full_check, HERDR_CHECK_AFFECTED_CMD='"%s {files}"' % script)
         self.commit(self.repo, {"old.txt": "o\n", "keep.txt": "k\n"})
 
     def done(self, task, work, files, *options):
@@ -101,13 +102,16 @@ class AffectedCheckTest(installed.CheckCase):
         self.assertEqual(code, 0, err)
 
     def merged_records(self):
-        path = self.handoff / ".merged.check"
-        return [line.split()[:2] for line in read(path).splitlines()] if path.exists() else []
+        """병합 뒤 검사의 기록(결과, SHA). 앞서 있던 다른 저장소의 기록은 뺀다"""
+        return [line.split()[:2] for line in read(self.handoff / ".merged.check").splitlines()][1:]
 
     def merge_and_check(self):
-        """병합 뒤 전체 검사까지 끝낸다. 검사 폴더에는 다른 저장소의 worktree가 남아 있다"""
+        """병합 뒤 전체 검사까지 끝낸다. 검사 폴더에는 다른 저장소의 worktree가, 기록에는 그 저장소의 FAIL이 남아 있다"""
         other, folder = self.repository("other"), self.tmp / "cache/herdr/check/demo/_merged"
         git(other, "worktree", "add", "-q", "--detach", str(folder), "HEAD")
+        self.settings(HERDR_CHECK_CMD="false")
+        self.assertEqual(self.check(cwd=other, HERDR_ROLE="merged")[0], 1)
+        self.settings(HERDR_CHECK_CMD=self.full_check)
         merged, head = self.merge()
         wait_until("병합 뒤 전체 검사의 기록", self.merged_records)
         self.background_done()

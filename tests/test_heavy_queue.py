@@ -99,6 +99,7 @@ class OrderTest(QueueCase):
         """급함 표시"""
         runs = self.hold("h"), self.wait_in_line("n1", 1), self.wait_in_line("n2", 2)
         self.assertIn("1건을 맨 앞으로", self.queue("urgent", "n2"))
+        self.assertNotIn("급함 예약", self.queue())
         self.release(*runs)
 
     def test_urgent_goes_first(self):
