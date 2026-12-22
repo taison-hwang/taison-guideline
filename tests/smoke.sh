@@ -126,78 +126,16 @@ check "graft 파일 ignore" "grep -qxF /graft/ '$P/.gitignore' && grep -qxF /.ig
 check "설정 JSON" "jq -e .hooks.PreCompact '$P/.claude/settings.json' >/dev/null && jq -e .hooks.SessionStart '$P/.codex/hooks.json' >/dev/null"
 check "내장 Agent 검증: 에이전트 정의와 hook(Agent 가로채기·SubagentStop) 설치" "[ -f '$P/.claude/agents/herdr-verifier.md' ] && grep -q '^name: herdr-verifier' '$P/.claude/agents/herdr-verifier.md' && jq -e '[.hooks.PreToolUse[] | select(.matcher | test(\"Agent\")) | .hooks[].command | select(contains(\"verify-agent.py pre\"))] | length > 0' '$P/.claude/settings.json' >/dev/null && jq -e '[.hooks.SubagentStop[].hooks[].command | select(contains(\"verify-agent.py stop\"))] | length > 0' '$P/.claude/settings.json' >/dev/null"
 
-echo "== 갱신은 프로젝트 내용을 보존"
+echo "== 갱신(sync): 프로젝트 내용 보존, 새 설정 칸, 어긋난 표시, 판 번호, hook 합침"
+py_tests "$ROOT/tests/test_harness_sync.py"
+# 뒤 절이 받는 설치본: 프로젝트가 더한 글·값·스킬이 있고, 빠졌던 설정 칸을 sync가 끝에 붙인 모양
 echo '- 고유 규칙 ABC' >>"$P/AGENTS.md"
 echo 'HERDR_MAX_WORKERS=9' >>"$P/.agents/harness.env"
 mkdir -p "$P/.agents/skills/my-own"; echo x >"$P/.agents/skills/my-own/SKILL.md"
+set_env '/^HERDR_VERIFY_MAX_ROUNDS=/d; /^HERDR_CHECK_SKIP_PATHS=/d' "$P/.agents/harness.env"
 "$ROOT/bin/harness" sync "$P" >/dev/null
-"$ROOT/bin/harness" sync "$P" >/dev/null
-check "고유 규칙 유지" "grep -q '고유 규칙 ABC' '$P/AGENTS.md'"
-check "블록 중복 없음" "[ \"\$(grep -c '하네스 기본 규칙' '$P/AGENTS.md')\" = 1 ]"
-check "환경 값 유지" "grep -q 'HERDR_MAX_WORKERS=9' '$P/.agents/harness.env'"
-check "전용 스킬 유지" "[ -f '$P/.agents/skills/my-own/SKILL.md' ]"
-
-echo "== 새 설정 칸은 sync가 끝에 추가"
-E="$P/.agents/harness.env"
-set_env '/^HERDR_VERIFY_MAX_ROUNDS=/d; /^HERDR_CHECK_SKIP_PATHS=/d; s/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=1800/' "$E"
-echo 'HERDR_MAX_VERIFIERS=1' >>"$E"
-out="$("$ROOT/bin/harness" sync "$P")"
-"$ROOT/bin/harness" sync "$P" >/dev/null
-check "빠진 설정을 기본값으로 추가" "grep -qx 'HERDR_VERIFY_MAX_ROUNDS=3' '$E' && grep -qx 'HERDR_CHECK_SKIP_PATHS=' '$E'"
-check "추가한 설정의 설명도 함께" "grep -B1 -x 'HERDR_VERIFY_MAX_ROUNDS=3' '$E' | grep -q '같은 작업을 검증할 수 있는 횟수' && grep -B1 -x 'HERDR_CHECK_SKIP_PATHS=' '$E' | grep -q '예: HERDR_CHECK_SKIP_PATHS'"
-check "있는 값은 바꾸지 않음" "grep -qx 'HERDR_CHECK_TIMEOUT=1800' '$E' && [ \"\$(grep -c '^HERDR_CHECK_TIMEOUT=' '$E')\" = 1 ]"
-check "다시 sync해도 중복 없음" "[ \"\$(grep -c '^HERDR_VERIFY_MAX_ROUNDS=' '$E')\" = 1 ] && [ \"\$(grep -c '^HERDR_CHECK_SKIP_PATHS=' '$E')\" = 1 ]"
-check "추가한 칸을 알림" "printf '%s' \"\$out\" | grep -q 'harness.env에 새 설정 추가: HERDR_VERIFY_MAX_ROUNDS HERDR_CHECK_SKIP_PATHS'"
-check "더 쓰지 않는 설정은 알리기만 하고 지우지 않음" "printf '%s' \"\$out\" | grep -q '더 쓰지 않는 설정: HERDR_MAX_VERIFIERS' && grep -qx 'HERDR_MAX_VERIFIERS=1' '$E'"
-set_env '/^HERDR_MAX_VERIFIERS=/d' "$E"
-set_env 's/^HERDR_CHECK_TIMEOUT=.*/HERDR_CHECK_TIMEOUT=3600/' "$E"
 # 관문 시험은 검증자 없이 .txt를 바꾸므로 코드 변경 검증(HERDR_VERIFY_CODE)을 끄고, 독립 검증 절에서만 켠다
-set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$E"
-
-echo "== AGENTS.md 표시가 어긋나면 sync가 멈추고 글을 지우지 않음"
-H3="$WORK/h3"; "$ROOT/bin/harness" init "$H3" >/dev/null
-printf '머리\n<!-- harness:end -->\n가운데\n<!-- harness:begin -->\n꼬리 글 KEEP\n' >"$H3/AGENTS.md"; cp "$H3/AGENTS.md" "$WORK/h3.before"
-"$ROOT/bin/harness" sync "$H3" >/dev/null 2>&1; rc=$?
-check "표시 순서가 뒤집혀 있으면 sync가 실패하고 AGENTS.md를 그대로 둠" "[ $rc -ne 0 ] && cmp -s '$WORK/h3.before' '$H3/AGENTS.md'"
-printf '머리\n<!-- harness:begin -->\n<!-- harness:end -->\n가운데 KEEP\n<!-- harness:begin -->\n꼬리 KEEP\n<!-- harness:end -->\n' >"$H3/AGENTS.md"; cp "$H3/AGENTS.md" "$WORK/h3.before"
-"$ROOT/bin/harness" sync "$H3" >/dev/null 2>&1; rc=$?
-check "표시가 두 번 나오면 sync가 실패하고 AGENTS.md를 그대로 둠" "[ $rc -ne 0 ] && cmp -s '$WORK/h3.before' '$H3/AGENTS.md'"
-echo "== 하네스 판 번호"
-HC="$WORK/harness-copy"; mkdir -p "$HC"; (cd "$ROOT" && git ls-files -z bin core templates | xargs -0 tar -cf - ) | tar -xf - -C "$HC"
-git -C "$HC" init -q; git -C "$HC" add -A; git -C "$HC" -c user.email=t@t -c user.name=t commit -q -m c
-"$HC/bin/harness" init "$WORK/hv1" >/dev/null; echo '# 고치는 중' >>"$HC/core/bin/herdr-notify"; "$HC/bin/harness" init "$WORK/hv2" >/dev/null
-check "하네스 원본에 커밋 안 된 변경이 있으면 판 번호에 +dirty" "grep -qx \"\$(git -C '$HC' rev-parse --short HEAD)\" '$WORK/hv1/.agents/harness.version' && grep -qx \"\$(git -C '$HC' rev-parse --short HEAD)+dirty\" '$WORK/hv2/.agents/harness.version'"
-mkdir -p "$HC/core/bin/__pycache__"; : >"$HC/core/bin/__pycache__/herdr_lib.cpython-39.pyc"; "$HC/bin/harness" init "$WORK/hv3" >/dev/null
-check "설치는 core/bin의 바이트코드 캐시를 옮기지 않음" "[ ! -e '$WORK/hv3/.agents/bin/__pycache__' ] && [ -f '$WORK/hv3/.agents/bin/herdr_lib.py' ]"
-echo "== 한 설명 묶음 아래 연달아 있는 새 칸도 설명과 함께"
-H5="$WORK/h5"; "$ROOT/bin/harness" init "$H5" >/dev/null
-set_env '/^HERDR_CHECK_FILE_CMD=/d' "$H5/.agents/harness.env"; "$ROOT/bin/harness" sync "$H5" >/dev/null
-check "묶음 둘째 칸(HERDR_CHECK_FILE_CMD)을 붙일 때도 그 묶음의 설명을 함께" "awk '/^HERDR_CHECK_FILE_CMD=/ { print prev } { prev = \$0 }' '$H5/.agents/harness.env' | grep -q '^#' && [ \"\$(grep -c 'HERDR_CHECK_FILE_CMD: 편집 직후' '$H5/.agents/harness.env')\" = 2 ]"
-
-echo "== 이미 있는 hook 설정에는 빠진 hook만 합침"
-R="$WORK/has-settings"; mkdir -p "$R/.claude" "$R/.codex"
-printf '%s' '{"permissions":{"deny":["Read(.env)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine.sh"}]}],"PostToolUse":[{"matcher":"Edit|Write|MultiEdit|NotebookEdit","hooks":[{"type":"command","command":"[ -z \"${HERDR_ROLE:-}\" ] || exec \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/check-edit.sh"}]}]}}' >"$R/.claude/settings.json"
-echo '{bad' >"$R/.codex/hooks.json"
-printf '.serena/' >"$R/.gitignore"
-out="$("$ROOT/bin/harness" init "$R")"
-check ".gitignore 끝에 줄바꿈이 없어도 덧붙인 줄이 이어 붙지 않음" "grep -qxF .serena/ '$R/.gitignore' && grep -qxF /docs/.worktrees/ '$R/.gitignore'"
-cmds() { jq -r '[.hooks[][].hooks[].command] | .[]' "$1"; }
-check "hook 합침: 하네스 hook이 모두 들어감" "[ \"\$(cmds '$R/.claude/settings.json' | grep -c '.agents/hooks/')\" = \"\$(cmds '$ROOT/core/config/claude-settings.json' | wc -l | tr -d ' ')\" ]"
-check "hook 합침: 프로젝트 설정·hook 유지" "jq -e '.permissions.deny[0] == \"Read(.env)\"' '$R/.claude/settings.json' >/dev/null && cmds '$R/.claude/settings.json' | grep -qx mine.sh"
-check "hook 합침: 감싼 명령은 이미 있는 것으로 봄" "[ \"\$(cmds '$R/.claude/settings.json' | grep -c 'check-edit.sh')\" = 1 ]"
-cp "$R/.claude/settings.json" "$WORK/settings.before"
-"$ROOT/bin/harness" sync "$R" >/dev/null
-check "hook 합침: 다시 sync해도 그대로" "cmp -s '$WORK/settings.before' '$R/.claude/settings.json'"
-check "hook 합침: 이미 있는 설정에도 내장 Agent 검증 hook을 덧붙이고 에이전트 정의를 놓음" "cmds '$R/.claude/settings.json' | grep -q 'verify-agent.py pre' && cmds '$R/.claude/settings.json' | grep -q 'verify-agent.py stop' && [ -f '$R/.claude/agents/herdr-verifier.md' ]"
-printf 'mine\n' >"$R/.claude/agents/herdr-verifier.md"; out2="$("$ROOT/bin/harness" sync "$R")"
-check "sync는 사용자가 고친 에이전트 정의를 덮어쓰지 않고 알림" "grep -qx mine '$R/.claude/agents/herdr-verifier.md' && printf '%s' \"\$out2\" | grep -q 'herdr-verifier.md'"
-# 하네스 원본의 이력이 없는 사본(얕은 복제, 내보낸 폴더)에서는 옛 판을 꺼낼 수 없어 건너뛴다
-old_agent="$(git -C "$ROOT" log --format=%H -- core/agents/herdr-verifier.md 2>/dev/null | sed -n 2p)"
-if [ -n "$old_agent" ]; then
-  git -C "$ROOT" show "${old_agent}:core/agents/herdr-verifier.md" >"$R/.claude/agents/herdr-verifier.md"; out2="$("$ROOT/bin/harness" sync "$R")"
-  check "sync는 옛 하네스 판 그대로인 에이전트 정의를 새 판으로 바꿈" "cmp -s '$R/.claude/agents/herdr-verifier.md' '$ROOT/core/agents/herdr-verifier.md' && printf '%s' \"\$out2\" | grep -q '갱신: .claude/agents/herdr-verifier.md'"
-fi
-check "hook 합침: JSON이 아니면 건드리지 않고 알림" "grep -qx '{bad' '$R/.codex/hooks.json' && printf '%s' \"\$out\" | grep -q 'codex/hooks.json를 JSON으로 읽지 못해'"
+set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
 
 echo "== 잠금(flock 없이 mkdir)"
 py_tests "$ROOT/tests/test_lock.py"
@@ -221,79 +159,11 @@ echo "== 한글을 비교하는 awk는 LC_ALL=C로 돎(macOS awk는 en_US.UTF-8�
 check "한글 비교 awk에 LC_ALL=C" "! LC_ALL=en_US.UTF-8 grep -nE 'awk .*(==|!=) *\"[^\"]*[가-힣]' '$ROOT'/core/bin/* '$ROOT'/core/hooks/* '$ROOT/bin/harness' | grep -qv 'LC_ALL=C awk'"
 
 echo "== 기존 프로젝트 보호"
-Q="$WORK/existing"; mkdir -p "$Q/.agents/skills/writing-project-docs"; echo mine >"$Q/.agents/skills/writing-project-docs/SKILL.md"
-check "같은 이름 스킬이면 init 중단" "! '$ROOT/bin/harness' init '$Q' >/dev/null 2>&1"
-check "그 스킬을 덮어쓰지 않음" "grep -qx mine '$Q/.agents/skills/writing-project-docs/SKILL.md'"
-check "미설치 폴더 sync 거부" "! '$ROOT/bin/harness' sync '$Q' >/dev/null 2>&1"
-A="$WORK/has-agents"; mkdir -p "$A"; printf '# 기존 규칙\n- 우리 규칙' >"$A/AGENTS.md"; printf '# 기존 Claude 규칙\n' >"$A/CLAUDE.md"
-mkdir -p "$A/sub" "$A/node_modules/x"; echo r >"$A/sub/CLAUDE.md"; echo n >"$A/node_modules/x/AGENTS.md"; echo '{"scripts":{"test":"t","dev":"d"}}' >"$A/package.json"
-out="$("$ROOT/bin/harness" init "$A" 2>&1)"; core_first="$(grep -m1 . "$ROOT/core/AGENTS.core.md")"; AD="$A/docs/status/adopt-instructions.md"
-check "기존 지침: 통합 절차 파일에 하네스 전부터 있던 지침만 적음(node_modules 제외)" "grep -qx -- '- \`AGENTS.md\`' '$AD' && grep -qx -- '- \`CLAUDE.md\`' '$AD' && grep -qx -- '- \`sub/CLAUDE.md\`' '$AD' && ! grep -q node_modules '$AD'"
-check "기존 지침: 검사 명령 후보를 알리고 파일에도 적음" "printf '%s' \"\$out\" | grep -q '검사 명령 후보: npm run test' && grep -qx 'npm run test' '$AD'"
-check "기존 지침: 검사 명령 후보는 프로젝트 지침 파일에 적으라고 안내" "printf '%s' \"\$out\" | grep '검사 명령 후보' | grep -q '\.agents/project/instructions\.md'"
-check "새 프로젝트에는 통합 절차 파일이 없음" "[ ! -e '$P/docs/status/adopt-instructions.md' ]"
-check "표시 없는 기존 AGENTS.md: init이 끝까지 설치" "[ -f '$A/.agents/harness.version' ]"
-check "표시 없는 기존 AGENTS.md: 기존 내용을 두고 끝에 하네스 규칙을 넣음" "grep -qx -- '- 우리 규칙' '$A/AGENTS.md' && grep -qxF \"\$core_first\" '$A/AGENTS.md'"
-check "기존 CLAUDE.md는 그대로 두고 AGENTS.md를 안 불러오면 알림" "grep -qx '# 기존 Claude 규칙' '$A/CLAUDE.md' && printf '%s' \"\$out\" | grep -q 'CLAUDE.md가 AGENTS.md를 불러오지 않는다'"
-echo '@AGENTS.md' >>"$A/CLAUDE.md"; out="$("$ROOT/bin/harness" sync "$A" 2>&1)"
-check "CLAUDE.md가 AGENTS.md를 불러오면 알리지 않고, sync해도 규칙 자리는 하나" "! printf '%s' \"\$out\" | grep -q 'CLAUDE.md가' && [ \"\$(grep -c 'harness:begin' '$A/AGENTS.md')\" = 1 ]"
-B="$WORK/half-marker"; mkdir -p "$B"; printf '<!-- harness:begin -->\n' >"$B/AGENTS.md"
-check "AGENTS.md에 표시가 한 줄만 있으면 스킬을 복사하기 전에 init 중단" "! '$ROOT/bin/harness' init '$B' >/dev/null 2>&1 && [ ! -e '$B/.agents/skills' ]"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_existing_project.py"
 
 echo "== 프로젝트 지침 장치(.agents/project)"
-PI="$P/.agents/project/instructions.md"
-check "init이 프로젝트 지침 파일을 만든다(이름 치환, 채울 항목)" "grep -q '프로젝트 지침 — demo' '$PI' && grep -q '^- 검사 명령: <' '$PI'"
-check "새 지침 파일의 권한은 umask를 따른다(mktemp의 0600이 아니다)" "[ \"\$(stat -c %a '$PI' 2>/dev/null || stat -f %Lp '$PI')\" = \"\$(printf '%o' \$((0666 & ~0\$(umask))))\" ]"
-check "하네스 블록이 프로젝트 지침 폴더를 가리킨다" "grep -q '^- 프로젝트 지침: .*\.agents/project/instructions\.md' '$P/AGENTS.md'"
-check "새 프로젝트의 AGENTS.md에는 프로젝트 규칙을 채우는 칸이 없다(한 곳에만 둔다)" "! grep -q '^- 검사 명령: <' '$P/AGENTS.md'"
-printf '# 우리 지침\n- 고유 규칙 XYZ\n' >"$PI"; echo '- 워커 전용' >"$P/.agents/project/worker.md"; echo '- 검증 전용' >"$P/.agents/project/verifier.md"
-mkdir -p "$P/.agents/project/notes"; echo n >"$P/.agents/project/notes/x.md"
-cp -R "$P/.agents/project" "$WORK/project.before"; cp "$P/AGENTS.md" "$WORK/agents.before"
-out="$("$ROOT/bin/harness" sync "$P")"; "$ROOT/bin/harness" sync "$P" >/dev/null
-check "sync는 프로젝트 지침 폴더를 고치지 않는다(공통·역할별·그 밖의 파일)" "diff -r '$WORK/project.before' '$P/.agents/project' >/dev/null"
-check "장치가 이미 있으면 AGENTS.md의 표시 밖 글을 옮기지 않는다" "cmp -s '$WORK/agents.before' '$P/AGENTS.md' && ! printf '%s' \"\$out\" | grep -q '옮김'"
-rm -rf "$P/.agents/project/notes" "$P/.agents/project/worker.md" "$P/.agents/project/verifier.md"
-# 옛 판으로 설치한 프로젝트: 장치가 없고 AGENTS.md '프로젝트 규칙' 절에 지침을 적어 둔 모양. 코드 블록 안의 '# '과 하위 제목은 그 절의 일부다
-PO="$WORK/proj-old"; "$ROOT/bin/harness" init "$PO" >/dev/null; rm -rf "$PO/.agents/project"; POI="$PO/.agents/project/instructions.md"
-printf '# 에이전트 지침 — proj-old\n\n머리말 한 줄\n\n<!-- harness:begin -->\n<!-- harness:end -->\n\n## 프로젝트 규칙\n\n- 주업무: 결제 API\n- 검사 명령: make check\n\n```bash\n# 통합 테스트\nmake it\n```\n\n### 배포\n- 금요일 배포 금지\n\n## 연락처\n- 담당: 플랫폼팀\n' >"$PO/AGENTS.md"
-out="$("$ROOT/bin/harness" sync "$PO")"
-check "옛 설치: sync가 '프로젝트 규칙' 절을 장치로 옮긴다(코드 블록·하위 제목 포함, 순서 유지)" "[ \"\$(grep -e '^- 주업무: 결제 API\$' -e '^# 통합 테스트\$' -e '^### 배포\$' -e '^- 금요일 배포 금지\$' '$POI' | tr '\n' '|')\" = '- 주업무: 결제 API|# 통합 테스트|### 배포|- 금요일 배포 금지|' ] && grep -q '프로젝트 지침 — proj-old' '$POI'"
-check "옛 설치: 옮긴 파일에 채울 항목 틀을 겹쳐 넣지 않는다" "! grep -q '^- 주업무: <' '$POI' && [ \"\$(grep -c '^- 검사 명령:' '$POI')\" = 1 ]"
-check "옛 설치: 다음 절과 머리말은 옮기지 않고 AGENTS.md에 그대로" "! grep -q '플랫폼팀' '$POI' && grep -qx -- '- 담당: 플랫폼팀' '$PO/AGENTS.md' && grep -qx '머리말 한 줄' '$PO/AGENTS.md'"
-check "옛 설치: AGENTS.md의 절에는 옮긴 곳을 가리키는 줄만 남는다" "! grep -q -e '결제 API' -e '금요일 배포 금지' -e 'make it' '$PO/AGENTS.md' && sed -n '/^## 프로젝트 규칙\$/,/^## 연락처\$/p' '$PO/AGENTS.md' | grep -q '\.agents/project/instructions\.md'"
-check "옛 설치: 하네스 블록은 그대로 하나" "[ \"\$(grep -c 'harness:begin' '$PO/AGENTS.md')\" = 1 ] && grep -q '하네스 기본 규칙' '$PO/AGENTS.md'"
-check "옛 설치: 옮긴 것을 알린다" "printf '%s' \"\$out\" | grep -q '옮김: AGENTS.md'"
-cp "$PO/AGENTS.md" "$WORK/po.agents"; cp "$POI" "$WORK/po.inst"; out="$("$ROOT/bin/harness" sync "$PO")"
-check "옛 설치: 다시 sync해도 더 옮기거나 고치지 않는다" "cmp -s '$WORK/po.agents' '$PO/AGENTS.md' && cmp -s '$WORK/po.inst' '$POI' && ! printf '%s' \"\$out\" | grep -q '옮김'"
-rm "$POI"; out="$("$ROOT/bin/harness" sync "$PO")"
-check "옛 설치: 옮긴 뒤 장치 파일을 지우고 sync하면 가리키는 줄을 지침으로 옮기지 않고 틀을 다시 만든다" "grep -q '^- 검사 명령: <' '$POI' && ! grep -q '로 옮겼다' '$POI' && cmp -s '$WORK/po.agents' '$PO/AGENTS.md' && ! printf '%s' \"\$out\" | grep -q '옮김'"
-PB="$WORK/proj-before"; mkdir -p "$PB"; printf '# 지침\n\n## 프로젝트 규칙\n- 앞에 둔 규칙\n<!-- harness:begin -->\n<!-- harness:end -->\n꼬리 글\n' >"$PB/AGENTS.md"
-"$ROOT/bin/harness" init "$PB" >/dev/null 2>&1
-check "기존 프로젝트 init: 표시 블록 앞의 '프로젝트 규칙' 절도 옮기고 블록과 뒤 글은 그대로" "grep -qx -- '- 앞에 둔 규칙' '$PB/.agents/project/instructions.md' && ! grep -q '앞에 둔 규칙' '$PB/AGENTS.md' && grep -q '하네스 기본 규칙' '$PB/AGENTS.md' && grep -qx '꼬리 글' '$PB/AGENTS.md' && ! grep -q -e '하네스 기본 규칙' -e 'harness:begin' '$PB/.agents/project/instructions.md' && [ \"\$(grep -c 'harness:begin' '$PB/AGENTS.md')\" = 1 ]"
-check "'프로젝트 규칙' 절이 없으면 틀만 만들고 기존 글은 그대로" "grep -q '^- 검사 명령: <' '$A/.agents/project/instructions.md' && grep -qx -- '- 우리 규칙' '$A/AGENTS.md'"
-PE="$WORK/proj-empty"; mkdir -p "$PE"; printf '# 지침\n\n## 프로젝트 규칙\n\n  \n\n## 다음\n- x\n' >"$PE/AGENTS.md"; cp "$PE/AGENTS.md" "$WORK/pe.before"
-out="$("$ROOT/bin/harness" init "$PE" 2>&1)"
-PF="$WORK/proj-fence"; mkdir -p "$PF"
-printf '# 지침\n\n예시:\n```md\n## 프로젝트 규칙\n- 예시 규칙\n```\n\n## 진짜\n- 진짜 글\n\n## 프로젝트 규칙\n- 목록 안 코드:\n  ```sh\n# 주석 줄\n  make it\n  ```\n- 이어짐 [설계](docs/design/index.md) [위](#x) [웹](https://e.x/a) [절대](/abs) `[코드](docs/x.md)`\n- 네 칸 코드:\n````md\n```\n# 안쪽 줄\n````\n- 제목 붙은 [링크](docs/t.md \"제목\") 자동 [웹2](<https://e.x/b>) ``[코드2](docs/y.md)``\n##\t탭 제목\n- 탭 뒤 글\n\n## 끝\n' >"$PF/AGENTS.md"
-"$ROOT/bin/harness" init "$PF" >/dev/null 2>&1; PFI="$PF/.agents/project/instructions.md"
-check "코드 블록 안의 '프로젝트 규칙' 줄은 절로 보지 않고, 들여쓴 코드 블록 안의 '# '도 제목이 아니다" "grep -qx -- '- 이어짐 .*' '$PFI' && grep -qx '# 주석 줄' '$PFI' && ! grep -q -e '예시 규칙' -e '진짜 글' '$PFI' && grep -qx -- '- 예시 규칙' '$PF/AGENTS.md' && grep -qx -- '- 진짜 글' '$PF/AGENTS.md' && ! grep -q '이어짐' '$PF/AGENTS.md'"
-check "옮긴 본문의 저장소 안 상대 링크는 새 위치에 맞추고, 앵커·웹·절대 경로·코드 안 글은 그대로" "grep -qF '[설계](../../docs/design/index.md) [위](#x) [웹](https://e.x/a) [절대](/abs) \`[코드](docs/x.md)\`' '$PFI'"
-check "펜스는 연 문자·길이로 닫고(네 칸 펜스 안의 세 칸은 닫지 않음), 탭으로 띄운 '##'도 절의 끝" "grep -qx '# 안쪽 줄' '$PFI' && ! grep -q '탭 뒤 글' '$PFI' && grep -qx -- '- 탭 뒤 글' '$PF/AGENTS.md'"
-check "제목 붙은 상대 링크도 맞추고, <…> 링크·두 칸 코드 조각은 그대로" "grep -qF '[링크](../../docs/t.md \"제목\") 자동 [웹2](<https://e.x/b>) \`\`[코드2](docs/y.md)\`\`' '$PFI'"
-PG="$WORK/proj-edge"; mkdir -p "$PG"
-printf '# 지침\n\n## 프로젝트 규칙\n- 시작\n```sh\n```~\n# 안쪽\n```\n- 링크 [s](<docs/spec notes.md>) [q](docs/q.md '"'"'q'"'"')\n  ## 연락처\n- 들여쓴 제목 뒤\n' >"$PG/AGENTS.md"; chmod 640 "$PG/AGENTS.md"
-(umask 077; "$ROOT/bin/harness" init "$PG" >/dev/null 2>&1); PGI="$PG/.agents/project/instructions.md"
-check "닫는 펜스는 연 문자만(\`\`\`~는 닫지 않음), 세 칸까지 들여쓴 '##'도 절의 끝" "grep -qx '# 안쪽' '$PGI' && ! grep -q '들여쓴 제목 뒤' '$PGI' && grep -qx -- '- 들여쓴 제목 뒤' '$PG/AGENTS.md'"
-check "<…> 꼴과 작은따옴표 제목 붙은 상대 링크도 새 위치에 맞춤" "grep -qF \"[s](<../../docs/spec notes.md>) [q](../../docs/q.md 'q')\" '$PGI'"
-check "새 지침 파일은 umask를 따르고, 옮긴 뒤 AGENTS.md의 권한은 그대로" "[ \"\$(stat -c %a '$PGI' 2>/dev/null || stat -f %Lp '$PGI')\" = 600 ] && [ \"\$(stat -c %a '$PG/AGENTS.md' 2>/dev/null || stat -f %Lp '$PG/AGENTS.md')\" = 640 ]"
-PL="$WORK/proj-link"; mkdir -p "$PL"; printf '# 지침\n\n## 프로젝트 규칙\n- 링크 쪽 규칙\n' >"$WORK/real-agents.md"; ln -s "$WORK/real-agents.md" "$PL/AGENTS.md"
-"$ROOT/bin/harness" init "$PL" >/dev/null 2>&1
-check "AGENTS.md가 심볼릭 링크면 링크는 두고 링크 대상의 절을 옮김" "[ -L '$PL/AGENTS.md' ] && ! grep -q '링크 쪽 규칙' '$WORK/real-agents.md' && grep -qx -- '- 링크 쪽 규칙' '$PL/.agents/project/instructions.md'"
-HC="$WORK/harness-notpl"; mkdir -p "$HC"; cp -R "$ROOT/bin" "$ROOT/core" "$ROOT/templates" "$HC/"; rm "$HC/templates/project/instructions.md"; PT="$WORK/proj-notpl"; mkdir -p "$PT"
-check "지침 틀을 못 읽으면 실패로 끝내고 빈 지침 파일을 남기지 않는다" "! '$HC/bin/harness' init '$PT' >/dev/null 2>&1 && [ ! -e '$PT/.agents/project/instructions.md' ] && [ -z \"\$(ls -A '$PT/.agents/project' 2>/dev/null)\" ]"
-PS="$WORK/R&D\\1"; mkdir -p "$PS"; "$ROOT/bin/harness" init "$PS" >/dev/null 2>&1
-check "폴더 이름에 &·역슬래시가 있어도 지침 틀의 이름을 그대로 넣는다" "grep -qF '프로젝트 지침 — R&D\\1' '$PS/.agents/project/instructions.md'"
-check "빈 줄·공백뿐인 '프로젝트 규칙' 절은 옮기지 않는다(틀만 만든다)" "grep -q '^- 검사 명령: <' '$PE/.agents/project/instructions.md' && ! printf '%s' \"\$out\" | grep -q '옮김' && [ \"\$(sed -n '1,/^## 다음\$/p' '$PE/AGENTS.md')\" = \"\$(sed -n '1,/^## 다음\$/p' '$WORK/pe.before')\" ]"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_project_guides.py"
+printf '# 우리 지침\n- 고유 규칙 XYZ\n' >"$P/.agents/project/instructions.md" # 뒤 절이 받는 설치본은 지침을 채운 모양이다
 
 echo "== 프로젝트 고유 지침을 LLM으로 정리(sync --adopt)"
 AD="$WORK/adopt"; mkdir -p "$AD"; git -C "$AD" init -q
@@ -3210,7 +3080,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_bash_guard.py|test_compact_recovery.py|test_context_signal.py|test_guard_kill.py|test_lock.py|test_role_guard.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_bash_guard.py|test_compact_recovery.py|test_context_signal.py|test_existing_project.py|test_guard_kill.py|test_harness_sync.py|test_lock.py|test_project_guides.py|test_role_guard.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
