@@ -105,7 +105,9 @@ class AffectedCheckTest(installed.CheckCase):
         return [line.split()[:2] for line in read(path).splitlines()] if path.exists() else []
 
     def merge_and_check(self):
-        """병합 뒤 전체 검사까지 끝낸다"""
+        """병합 뒤 전체 검사까지 끝낸다. 검사 폴더에는 다른 저장소의 worktree가 남아 있다"""
+        other, folder = self.repository("other"), self.tmp / "cache/herdr/check/demo/_merged"
+        git(other, "worktree", "add", "-q", "--detach", str(folder), "HEAD")
         merged, head = self.merge()
         wait_until("병합 뒤 전체 검사의 기록", self.merged_records)
         self.background_done()
