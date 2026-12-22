@@ -1,43 +1,29 @@
 """설치된 프로젝트의 셸 명령 hook(bash-guard.sh·guard-kill.py)과 herdr-timeout이 막을 것만 막는지 확인한다.
 
 실행: python3 -B tests/test_bash_guard.py
-HERDR_TEST_PROJECT가 있으면 그 설치본을 부르고(tests/smoke.sh), 없으면 임시 폴더에 새로 깐다.
+부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다).
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+import installed_project as installed
+
 CLAUDE_TRANSCRIPT = "/home/u/.claude/projects/p/s.jsonl"
 CODEX_TRANSCRIPT = "/home/u/.codex/sessions/s.jsonl"
 IDEOGRAPHIC_SPACE, NO_BREAK_SPACE = "\u3000", "\u00a0"
-project = None
-
-
-def setUpModule():
-    global project
-    given = os.environ.get("HERDR_TEST_PROJECT")
-    if given:
-        project = Path(given)
-        return
-    tmp = tempfile.TemporaryDirectory()
-    unittest.addModuleCleanup(tmp.cleanup)
-    os.environ["HERDR_HARNESS_INBOX"] = str(Path(tmp.name) / "inbox")  # 고장 보고가 실제 보고함에 가지 않게
-    project = Path(tmp.name) / "demo"
-    subprocess.run([sys.executable, "-B", str(ROOT / "bin/harness"), "init", str(project)], check=True,
-                   stdout=subprocess.DEVNULL)
+setUpModule = installed.setUpModule
 
 
 def run_hook(name, payload, **env):
     """env의 값이 None이면 그 변수를 지운다"""
     merged = {k: v for k, v in dict(os.environ, **env).items() if v is not None}
-    return subprocess.run([str(project / ".agents/hooks" / name)], input=json.dumps(payload, ensure_ascii=False), env=merged,
+    return subprocess.run([str(installed.project / ".agents/hooks" / name)], input=json.dumps(payload, ensure_ascii=False), env=merged,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
 
 
@@ -196,8 +182,8 @@ class ShellCommandTest(GuardCase):
 
     def test_registered_in_both_tools(self):
         """Claude·Codex 설정에 PreToolUse 등록"""
-        claude = json.loads((project / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
-        codex = json.loads((project / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        claude = json.loads((installed.project / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        codex = json.loads((installed.project / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
         for entries in ([e for e in claude if e.get("matcher") == "Bash"], codex):
             commands = [hook["command"] for entry in entries for hook in entry["hooks"]]
             self.assertTrue([c for c in commands if c.endswith("bash-guard.sh")], commands)
@@ -262,7 +248,7 @@ class MisjudgedCommandTest(GuardCase):
     """셸 명령 hook의 잘못 막기·못 막기"""
 
     def guard_kill(self, command):
-        return run_hook("guard-kill.py", {"tool_name": "Bash", "cwd": str(project), "tool_input": {"command": command}},
+        return run_hook("guard-kill.py", {"tool_name": "Bash", "cwd": str(installed.project), "tool_input": {"command": command}},
                         HERDR_ROLE="worker-1").returncode
 
     def test_multiline_quotes(self):
@@ -323,7 +309,7 @@ class ReviewFindingTest(GuardCase):
     def test_timeout_units(self):
         """herdr-timeout: 0초는 제한 없음, 30s·1m 같은 단위를 받음"""
         for limit in ("0", "30s", "1m"):
-            done = subprocess.run([str(project / ".agents/bin/herdr-timeout"), limit, "true"])
+            done = subprocess.run([str(installed.project / ".agents/bin/herdr-timeout"), limit, "true"])
             self.assertEqual(done.returncode, 0, limit)
 
 

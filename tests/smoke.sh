@@ -476,60 +476,13 @@ printf '{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x
 check "jq가 없어도 bash-guard는 빈 입력을 막지 않고 막을 명령은 막음(Python 판은 jq를 쓰지 않아 보고함에 남길 고장이 없다)" "[ $bg_rc = 0 ] && [ $bg_rc2 = 2 ] && ! ls '$HI'/demo-bash-guard-*.md >/dev/null 2>&1"
 
 echo "== 소프트 신호"
-export HOME="$WORK/home"; mkdir -p "$HOME"
-H="$P/.agents/hooks/context-signal.sh"
-T="$WORK/t.jsonl"
-usage() { printf '{"type":"assistant","message":{"usage":{"input_tokens":%s,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n' "$1" >"$T"; }
-fire() { printf '{"session_id":"s1","transcript_path":"%s","hook_event_name":"PostToolUse"}' "$T" | HERDR_ROLE="${1:-worker-1}" "$H"; }
-usage 299000; check "임계 미만 무출력" "[ -z \"\$(fire)\" ]"
-usage 300000; out="$(fire)"
-check "임계에서 알림" "printf '%s' \"\$out\" | jq -e '.hookSpecificOutput.additionalContext | test(\"소프트 신호 300k\")' >/dev/null"
-check "워커에 계속 진행 안내" "printf '%s' \"\$out\" | grep -q '수용 기준까지 계속한다'"
-check "워커에 /clear 요청 금지 안내" "printf '%s' \"\$out\" | grep -q '/clear를 요청하지 않는다'"
-check "워커에 마무리 지시 없음" "! printf '%s' \"\$out\" | grep -q '커밋 가능한 지점'"
-check "워커 신호로 새 작업을 막지 않음" "! printf '%s' \"\$out\" | grep -q '새 작업'"
-usage 350000; check "간격 안에서 재알림 없음" "[ -z \"\$(fire)\" ]"
-usage 400000; check "간격을 넘으면 재알림" "[ -n \"\$(fire)\" ]"
-usage 100000; fire >/dev/null; usage 310000
-check "compact로 내려간 뒤 다시 알림" "[ -n \"\$(fire)\" ]"
-rm -f "$HOME/.claude/herdr/ctx-signal/s1"; usage 300000
-orch="$(fire orchestrator)"
-check "Orchestrator 문구" "printf '%s' \"\$orch\" | grep -q 'CLEAR 요청'"
-check "Orchestrator는 정리 대기 중에도 같은 묶음 배정을 계속" "printf '%s' \"\$orch\" | grep -q '같은 묶음의 배정과 \[병합\] 지시는 계속한다'"
-check "role 없으면 무출력" "[ -z \"\$(printf '{\"session_id\":\"s2\",\"transcript_path\":\"$T\"}' | env -u HERDR_ROLE '$H')\" ]"
-# advisor 같은 서버 도구를 부른 메시지의 usage는 여러 호출(iterations)의 합이다. 맥락 크기는 마지막 본 호출이다(root-auth 2026-12-03 309k↔163k)
-rm -f "$HOME/.claude/herdr/ctx-signal/s1"
-printf '%s\n' '{"type":"assistant","message":{"usage":{"input_tokens":4,"cache_read_input_tokens":306396,"cache_creation_input_tokens":2798,"iterations":[{"type":"message","input_tokens":2,"cache_read_input_tokens":141214,"cache_creation_input_tokens":12524},{"type":"advisor_message","input_tokens":0,"cache_read_input_tokens":150583,"cache_creation_input_tokens":0},{"type":"message","input_tokens":2,"cache_read_input_tokens":154599,"cache_creation_input_tokens":857}]}}}' >"$T"
-check "advisor 호출이 섞인 메시지는 마지막 본 호출 크기로 재고 알리지 않음" "[ -z \"\$(HERDR_PROJECT=demo fire)\" ] && [ \"\$(cat '$HOME/.claude/herdr/handoff/demo/.worker-1.ctx')\" = 155458 ]"
+export HOME="$WORK/home"; mkdir -p "$HOME" # 이 아래의 모든 절이 쓰는 가짜 HOME
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_context_signal.py"
 
 echo "== compact 복구"
-export HERDR_ROLE=worker-1 HERDR_PROJECT=demo
-D="$HOME/.claude/herdr/handoff/demo"; mkdir -p "$D"
-seq 1 100 | sed 's/^/상태 /' >"$D/worker-1.md"
-pre="$(printf '{"cwd":"%s"}' "$P" | "$P/.agents/hooks/pre-compact.sh")"
-check "요약 지시 출력" "printf '%s' \"\$pre\" | grep -q '수용 기준'"
-check "스냅샷 저장" "grep -q '브랜치:' '$D/worker-1.snapshot.md'"
-res="$(echo '{"source":"compact"}' | "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-check "복구 주입" "printf '%s' \"\$res\" | grep -q 'compact 복구' && printf '%s' \"\$res\" | grep -q '상태 40'"
-check "compact 복구가 새 작업이나 정리를 지시하지 않음" "! printf '%s' \"\$res\" | grep -qE '새 작업|CLEAR 요청'"
-check "상태 길이 제한" "! printf '%s' \"\$res\" | grep -q '상태 41'"
-check "compact 횟수 누적" "[ \"\$(cat '$D/.worker-1.compacts')\" = 1 ]"
-boot="$(echo '{"source":"clear"}' | "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-check "clear 뒤 역할과 경로 주입" "printf '%s' \"\$boot\" | grep -q 'references/worker.md' && printf '%s' \"\$boot\" | grep -q 'operating-herdr-sessions'"
-check "clear 뒤에는 상태 파일을 넣지 않음" "! printf '%s' \"\$boot\" | grep -q '상태 1'"
-check "clear로 compact 횟수 초기화" "[ ! -f '$D/.worker-1.compacts' ]"
-check "Orchestrator 역할 파일 안내" "echo '{\"source\":\"startup\"}' | HERDR_ROLE=orchestrator '$P/.agents/hooks/session-start.sh' | grep -q 'references/orchestrator.md'"
-PJ="$P/.agents/project"; echo '- 워커 전용' >"$PJ/worker.md"; echo '- 지휘 전용' >"$PJ/commander.md"
-boot="$(echo '{"source":"startup"}' | HERDR_HOME="$P" "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-check "세션 시작: 프로젝트 공통 지침과 자기 역할 지침의 경로를 주입" "printf '%s' \"\$boot\" | grep -F '[프로젝트 지침]' | grep -F '$PJ/instructions.md' | grep -qF '$PJ/worker.md'"
-check "세션 시작: 다른 역할의 지침과 없는 역할 파일은 주입하지 않음" "echo '{\"source\":\"startup\"}' | HERDR_HOME='$P' HERDR_ROLE=orchestrator '$P/.agents/hooks/session-start.sh' | jq -r '.hookSpecificOutput.additionalContext' | grep -F '[프로젝트 지침]' | grep -F '$PJ/instructions.md' | grep -qv -e worker.md -e commander.md -e orchestrator.md"
-mv "$PJ/instructions.md" "$WORK/inst.keep"; rm "$PJ/worker.md" "$PJ/commander.md"
-check "세션 시작: 프로젝트 지침 파일이 없으면 그 줄을 넣지 않음" "! echo '{\"source\":\"startup\"}' | HERDR_HOME='$P' '$P/.agents/hooks/session-start.sh' | jq -r '.hookSpecificOutput.additionalContext' | grep -qF '[프로젝트 지침]'"
-mv "$WORK/inst.keep" "$PJ/instructions.md"
-rm "$D/worker-1.md"
-res="$(echo '{"source":"compact"}' | "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-check "상태 파일 없을 때 안내" "printf '%s' \"\$res\" | grep -q '상태 파일 없음'"
-unset HERDR_ROLE HERDR_PROJECT
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_compact_recovery.py"
+D="$HOME/.claude/herdr/handoff/demo"; mkdir -p "$D" # 뒤 절들이 쓰는 인계 폴더
+unset HERDR_ROLE HERDR_PROJECT # 이 시험을 돌린 세션의 역할을 뒤 절에 넘기지 않는다
 
 echo "== timeout 명령이 없는 기계의 시간 제한(herdr-timeout)"
 nott="$(mask_path "$WORK/mask-tt" timeout gtimeout herdr notify-send)"
@@ -2624,47 +2577,8 @@ check "상태 조회: 사용자 입력 hook을 Claude·Codex에 등록" "jq -e '
 rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; unset PD PLOG
 
 echo "== 넓은 패턴 kill 막기"
-GK="$P/.agents/hooks/guard-kill.py"; GM="$WORK/gk-main"; git init -q -b main "$GM"; git -C "$GM" -c user.email=t@t -c user.name=t commit -q --allow-empty -m i
-git -C "$GM" worktree add -q "$WORK/gk-wt" -b gkwt
-gk() { # 작업 위치 명령 → hook 끝 코드(HERDR_ROLE=worker-1)
-  jq -n --arg c "$2" --arg d "$1" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | HERDR_ROLE=worker-1 "$GK" >"$WORK/gk.err" 2>&1
-}
-blocked() { gk "$1" "$2"; [ $? -eq 2 ]; }
-passes() { gk "$1" "$2"; [ $? -eq 0 ]; }
-check "막음: 패턴으로 대기열 실행 전체를 죽이는 pkill(실제 사고)" "blocked '$GM' 'pkill -f \"herdr-queue run --role\"' && grep -q '막음' '$WORK/gk.err' && grep -q 'herdr-queue cancel' '$WORK/gk.err'"
-check "막음: linked worktree에서도 경로 없는 패턴" "blocked '$WORK/gk-wt' 'cd app && pkill -f \"make app-it\"'"
-check "막음: killall, pkill -u, pkill 이름" "blocked '$GM' 'killall node' && blocked '$GM' 'pkill -9 -u \$USER' && blocked '$GM' 'sleep 1; pkill chrome'"
-check "막음: pgrep·ps 결과를 kill에 넘김" "blocked '$GM' 'kill \$(pgrep -f vite)' && blocked '$GM' 'pgrep -f vite | xargs kill -9' && blocked '$GM' 'ps aux | grep vite | awk \"{print \\\$2}\" | xargs kill'"
-check "막음: 메인 체크아웃 경로로 좁혀도(세션의 명령줄에 들어 있다)" "blocked '$GM' 'pkill -f \"$GM/frontend\"' && blocked '$GM' 'pkill -f \"$GM\"'"
-check "막음: worktree 최상위 경로만(자기 세션 명령줄에도 맞는다)" "blocked '$WORK/gk-wt' 'pkill -f \"$WORK/gk-wt\"'"
-check "통과: PID로 죽이는 kill" "passes '$GM' 'kill 12345' && passes '$GM' 'sleep 100 & kill -9 \$!' && passes '$GM' 'kill -TERM \$pid; wait \$pid'"
-check "통과: 자기 worktree 경로로 좁힌 pkill·pgrep" "passes '$WORK/gk-wt' 'pkill -f \"$WORK/gk-wt/node_modules/.bin/vite\"' && passes '$WORK/gk-wt' 'pkill -f \"\$PWD/app/build\"' && passes '$WORK/gk-wt' 'kill \$(pgrep -f \"$WORK/gk-wt/server\")'"
-check "통과: pkill -P <PID>(그 PID의 자식만)와 명령 안의 글자" "passes '$GM' 'pkill -P 4242' && passes '$GM' 'git commit -m \"pkill -f x 금지\"' && passes '$GM' 'grep -n pkill README.md' && passes '$GM' 'echo killall'"
-check "통과: 따옴표·heredoc 안의 글자(커밋 메시지, 검색어)" "passes '$GM' 'git commit -m \"stop; pkill -f vite\"' && passes '$GM' 'grep -rn \"kill \$(pgrep\" docs/' && passes '$GM' \"\$(printf 'git commit -F - <<EOF\\npkill -f x\\nEOF')\""
-check "막음: 래퍼·sh -c·kill -1·for 루프 우회" "blocked '$GM' 'timeout 5 pkill -f vite' && blocked '$GM' \"bash -c 'pkill -f vite'\" && blocked '$GM' 'kill -9 -1' && blocked '$GM' 'for p in \$(pgrep vite); do kill \$p; done'"
-check "역할이 없는 세션에는 적용하지 않음" "jq -n '{tool_name:\"Bash\",cwd:\"$GM\",tool_input:{command:\"pkill -f x\"}}' | env -u HERDR_ROLE '$GK'"
-check "Bash가 아니면(명령 없음) 보고 없이 넘어감" "echo '{}' | HERDR_ROLE=worker-1 '$GK' && [ -z \"\$(ls '$HERDR_HARNESS_INBOX' 2>/dev/null | grep guard-kill)\" ]"
-echo 'not json' | HERDR_ROLE=worker-1 HERDR_PROJECT=demo "$GK" 2>"$WORK/gk.err"; gk_rc=$?
-echo 'not json; pkill -f vite' | HERDR_ROLE=worker-1 HERDR_PROJECT=demo "$GK" 2>"$WORK/gk2.err"; gk2_rc=$?
-check "고장(입력을 못 읽음): 하네스 보고함에 남기고 kill 없는 명령은 통과" "[ $gk_rc = 0 ] && grep -l 'not json' '$HERDR_HARNESS_INBOX'/demo-guard-kill-*.md >/dev/null && grep -q '^# 하네스 고장: guard-kill' '$HERDR_HARNESS_INBOX'/demo-guard-kill-*.md"
-check "고장(입력을 못 읽음): kill이 든 명령은 막고 보고함을 알려 줌" "[ $gk2_rc = 2 ] && grep -q 'guard-kill hook이 고장' '$WORK/gk2.err'"
-check "hook 설정: Claude Bash 사전 hook" "jq -e '.hooks.PreToolUse[] | select(.matcher == \"Bash\") | .hooks[] | select(.command | endswith(\"guard-kill.py\"))' '$P/.claude/settings.json' >/dev/null"
-check "hook 설정: Codex Bash 사전 hook" "jq -e '.hooks.PreToolUse[] | select(.matcher == \"^Bash\$\") | .hooks[] | select(.command | endswith(\"guard-kill.py\"))' '$P/.codex/hooks.json' >/dev/null"
-# herdr-queue cancel: 부른 세션의 프로젝트·역할 표만 멈춘다(가짜 프로세스, 시험 전용 대기열 디렉터리)
-export HERDR_HEAVY_DIR="$WORK/heavy-cancel" HERDR_HEAVY_POLL=0.1 HERDR_PROJECT=demo
-Q="$P/.agents/bin/herdr-queue"; mkdir -p "$HERDR_HEAVY_DIR"
-"$Q" run --role ra --sha aaa -- sleep 30 2>/dev/null & qa=$!; sleep 0.5
-"$Q" run --project other --role ra --sha bbb -- sleep 30 2>/dev/null & qo=$!; sleep 0.3
-"$Q" run --role rb --sha ccc -- sleep 30 2>/dev/null & qb=$!; sleep 0.3
-"$Q" run --role ra --sha ddd -- sleep 30 2>/dev/null & qw=$!; sleep 0.3
-out="$(HERDR_PROJECT=demo HERDR_ROLE=ra "$Q" cancel 2>&1)"; sleep 1
-check "cancel: 부른 세션의 프로젝트·역할 표(실행과 대기)만 멈춘다" "! kill -0 $qa 2>/dev/null && ! kill -0 $qw 2>/dev/null && kill -0 $qo 2>/dev/null && kill -0 $qb 2>/dev/null && printf '%s' \"\$out\" | grep -q '취소: demo/ra'"
-check "cancel: 멈춘 실행의 자식(명령)도 함께 끝나고 다른 역할·프로젝트의 표는 그대로" "! pgrep -f 'sleep 30' | grep -q '^\$' || [ \"\$(HERDR_PROJECT=demo '$Q' | grep -cE 'ra|rb')\" -ge 2 ]"
-kill $qo $qb 2>/dev/null; wait 2>/dev/null
-out="$(HERDR_PROJECT=demo HERDR_ROLE=ra "$Q" cancel 2>&1)"
-check "cancel: 취소할 것이 없으면 그렇게 알림" "printf '%s' \"\$out\" | grep -q '취소할 검사가 없다'"
-check "cancel: 프로젝트·역할을 모르는 세션은 거부" "! env -u HERDR_ROLE -u HERDR_PROJECT '$Q' cancel >/dev/null 2>&1"
-unset HERDR_HEAVY_DIR HERDR_HEAVY_POLL HERDR_PROJECT HERDR_ROLE
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_guard_kill.py"
+
 echo "== 보기 패널"
 check "--here는 사용자 패널을 기준으로 넘김" "env -u HC_TERMINAL_ID HERDR_PANE_ID=w9:p1 '$S' --dry-run --here commander codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
 check "자식 세션에 기준 패널 전달" "HERDR_VIEW_ANCHOR=w9:p1 HERDR_PANE_ID=w0:p0 '$S' --dry-run worker-1 codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
@@ -3296,7 +3210,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_bash_guard.py|test_lock.py|test_role_guard.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_bash_guard.py|test_compact_recovery.py|test_context_signal.py|test_guard_kill.py|test_lock.py|test_role_guard.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

@@ -1,7 +1,7 @@
 """설치된 role-guard hook이 Orchestrator에게 워커의 일(편집, 검사, 병합·이력 변경)만 막는지 확인한다.
 
 실행: python3 -B tests/test_role_guard.py
-설치본은 test_bash_guard와 같은 방법으로 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다).
+부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다).
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
 import json
@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 
-import test_bash_guard as installed
+import installed_project as installed
 
 setUpModule = installed.setUpModule
 

@@ -1,7 +1,7 @@
 """설치된 herdr-usage --errors가 여러 세션에서 되풀이된 도구 오류를 모양으로 묶어 세는지 확인한다.
 
 실행: python3 -B tests/test_usage_errors.py
-설치본은 test_bash_guard와 같은 방법으로 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다).
+부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다).
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
 import json
@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-import test_bash_guard as installed
+import installed_project as installed
 
 setUpModule = installed.setUpModule
 SESSIONS = (
