@@ -252,6 +252,8 @@ class MergeHooksTest(installed.HarnessCase):
     def test_unreadable_json(self):
         """hook 합침: JSON이 아니면 건드리지 않고 알림"""
         self.assertEqual(read(self.codex), "{bad\n")
+        self.harness("sync", self.project)
+        self.assertEqual(read(self.codex), "{bad\n")
         self.assertIn("codex/hooks.json를 JSON으로 읽지 못해", self.said)
 
 

@@ -64,13 +64,14 @@ class FilledGuidesTest(installed.HarnessCase):
             self.write("demo/.agents/project/" + name, text)
 
     def guides(self):
+        """그 폴더 아래 파일의 내용과 하위 폴더(None)"""
         folder = self.project / ".agents/project"
-        return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+        return {str(path.relative_to(folder)): None if path.is_dir() else path.read_bytes() for path in folder.rglob("*")}
 
     def test_sync_leaves_guides_alone(self):
         """sync는 프로젝트 지침 폴더를 고치지 않는다(공통·역할별·그 밖의 파일)"""
         before = self.guides()
-        self.assertEqual(len(before), 4)
+        self.assertEqual(sorted(before), ["instructions.md", "notes", "notes/x.md", "verifier.md", "worker.md"])
         for _ in range(2):
             self.harness("sync", self.project)
         self.assertEqual(self.guides(), before)
@@ -122,6 +123,8 @@ class OldInstallTest(installed.HarnessCase):
         left = [line for line in section.split("\n") if line]
         self.assertEqual(len(left), 1, left)
         self.assertIn(GUIDE, left[0])
+        for moved in ("결제 API", "금요일 배포 금지", "make it"):
+            self.assertNotIn(moved, read(self.agents))
 
     def test_single_block(self):
         """옛 설치: 하네스 블록은 그대로 하나"""
@@ -171,8 +174,10 @@ class MoveOnInitTest(installed.HarnessCase):
     def test_no_section(self):
         """'프로젝트 규칙' 절이 없으면 틀만 만들고 기존 글은 그대로"""
         guide, agents, _ = self.init("# 기존 규칙\n- 우리 규칙")
-        self.assertTrue(has_empty_slot(guide))
-        self.assertTrue(read(agents).startswith("# 기존 규칙\n- 우리 규칙\n"))
+        for _ in range(2):
+            self.assertTrue(has_empty_slot(guide))
+            self.assertTrue(read(agents).startswith("# 기존 규칙\n- 우리 규칙\n"))
+            self.harness("sync", agents.parent)
 
     def test_blank_section(self):
         """빈 줄·공백뿐인 '프로젝트 규칙' 절은 옮기지 않는다(틀만 만든다)"""
@@ -281,7 +286,7 @@ class MoveOnInitTest(installed.HarnessCase):
         source, project = self.harness_copy(), self.tmp / "proj"
         (source / "templates/project/instructions.md").unlink()
         self.assert_refused("템플릿을 읽지 못했다", "init", project, source=source)
-        self.assertEqual(list((project / ".agents/project").iterdir()), [])
+        self.assertEqual(list(project.glob(".agents/project/*")), [])
 
     def test_special_folder_name(self):
         """폴더 이름에 &·역슬래시가 있어도 지침 틀의 이름을 그대로 넣는다"""
