@@ -3,6 +3,7 @@
 HERDR_TEST_PROJECT가 있으면 그 설치본을 쓰고(tests/smoke.sh), 없으면 임시 폴더에 새로 깐다.
 쓰는 쪽은 `setUpModule = installed.setUpModule`을 두고, 시험 안에서 `installed.project`로 읽는다.
 설치·갱신 자체를 보는 시험은 HarnessCase로 자기 임시 폴더에 깐 프로젝트를 쓴다.
+설정을 바꿔 가며 herdr-session을 부르는 시험은 LauncherCase로 설치본의 사본을 쓴다.
 """
 import json
 import os
@@ -91,6 +92,98 @@ class AdoptCase(HarnessCase):
         done = subprocess.run([str(part) for part in command], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               encoding="utf-8")
         return done.returncode, done.stdout
+
+
+# 정해 둔 터미널(terminals.json: 주소 → 라벨)을 --label로 걸러 주소만 내고(실제 hc ls도 라벨을 내지 않는다), run에는 새 주소를 낸다
+LISTING_HC = '''#!/usr/bin/env python3
+import json, os, sys
+here, args = os.path.dirname(os.path.abspath(__file__)), sys.argv[1:]
+with open(os.path.join(here, "hc.log"), "a", encoding="utf-8") as log:
+    log.write(" ".join(args) + "\\n")
+if args[0] == "run":
+    print(json.dumps({"address": "t99"}))
+elif args[0] == "ls":
+    wanted = [args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--label"]
+    with open(os.path.join(here, "terminals.json"), encoding="utf-8") as terminals:
+        found = [a for a, labels in json.load(terminals).items() if all(labels.get(k) == v for k, v in wanted)]
+    print(json.dumps({"terminals": [{"address": a} for a in found]}))
+else:
+    sys.exit("쓰지 말아야 할 hc 명령: " + args[0])
+'''
+
+
+class LauncherCase(HarnessCase):
+    """설치본의 .agents를 옮긴, 역할 설정이 빈 프로젝트 demo에서 herdr-session을 부른다. hc 자리에는 LISTING_HC를 두고,
+    codex(CODEX_HOME은 임시 폴더의 codex)·claude 한도 기록은 없는 상태에서 시작한다. 쓰는 쪽은 `setUpModule = installed.setUpModule`을 둔다"""
+
+    def setUp(self):
+        super().setUp()
+        self.project = self.tmp / "demo"
+        shutil.copytree(str(project / ".agents"), str(self.project / ".agents"), symlinks=True)
+        self.clear_roles()
+        self.hc = self.write("stub/hc", LISTING_HC)
+        self.hc.chmod(0o755)
+        self.terminals()
+        self.env = isolated_env(self.tmp / "home", CODEX_HOME=self.tmp / "codex",
+                                PATH="%s:%s" % (self.hc.parent, os.environ["PATH"]))
+
+    def clear_roles(self):
+        env = self.project / ".agents/harness.env"
+        env.write_text(re.sub(r"(?m)^(HERDR_[A-Z_]*_(?:TOOL|MODEL|EFFORT))=.*$", r"\1=", read(env)), encoding="utf-8")
+
+    def settings(self, **values):
+        for name, value in values.items():
+            set_setting(self.project, name, value)
+
+    def terminals(self, *roles):
+        """떠 있는 세션을 그 역할들로 정한다. 주소는 t1부터다"""
+        kinds = {role: "verifier" if role.startswith("verifier") else "worker" for role in roles}
+        kinds.update(orchestrator="orchestrator", commander="commander")
+        labels = {"t%d" % n: {"project": "demo", "role": role, "kind": kinds[role]} for n, role in enumerate(roles, 1)}
+        (self.hc.parent / "terminals.json").write_text(json.dumps(labels), encoding="utf-8")
+
+    def launches(self):
+        """가짜 hc가 받은 run"""
+        log = self.hc.parent / "hc.log"
+        return [line for line in lines(log) if line.startswith("run ")] if log.exists() else []
+
+    def session(self, *args, program=None, cwd=None, **env):
+        return subprocess.run([str(program or self.project / ".agents/bin/herdr-session"), *args], cwd=str(cwd or self.tmp),
+                              env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+
+    def dry_run(self, *args, **options):
+        """성공해야 하는 --dry-run이 낸 명령 줄과 알린 글"""
+        done = self.session("--dry-run", *args, **options)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.launches(), [])
+        return done.stdout, done.stderr
+
+    def assert_refused_launch(self, code, reason, *args, **options):
+        """까닭을 알리고 그 끝 코드로 끝나며, 명령 줄을 내지도 세션을 띄우지도 않는다"""
+        done = self.session(*args, **options)
+        self.assertEqual((done.returncode, done.stdout), (code, ""), done.stderr)
+        self.assertRegex(done.stderr, reason)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(self.launches(), [])
+
+    def assert_agent(self, tool, model, effort, *args, **options):
+        """그 도구·모델·effort로 띄우는 명령을 낸다. 명령 줄과 알린 글을 돌려준다"""
+        command, said = self.dry_run(*args, **options)
+        words = command.split()
+        agent = words[min(words.index(name) for name in ("codex", "claude") if name in words):]
+        flags = ("-m", "-c") if agent[0] == "codex" else ("--model", "--effort")
+        found = [agent[agent.index(flag) + 1] for flag in flags]
+        self.assertEqual([agent[0], *found], [tool, model, 'model_reasoning_effort="%s"' % effort if tool == "codex" else effort])
+        return command, said
+
+
+def fake_hc(folder, log):
+    """받은 인자를 log에 적고 Orchestrator(t9)만 있다고 답하는 hc를 folder에 둔다. 내용은 tests/smoke.sh의 stub2/hc와 같은 파일이다"""
+    path = Path(folder) / "hc"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(read(ROOT / "tests/fakes/hc").replace("@LOG@", str(log)), encoding="utf-8")
+    path.chmod(0o755)
+    return path
 
 
 def isolated_env(home, **extra):

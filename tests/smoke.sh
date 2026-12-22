@@ -197,14 +197,7 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_clean_arguments.py"
 
 echo "== 보고와 보고 누락 방지"
 mkdir -p "$WORK/stub2"
-cat >"$WORK/stub2/hc" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >>"$WORK/hc.log"
-case "\$1" in
-  ls) case "\$*" in *role=orchestrator*) echo '{"terminals":[{"address":"t9"}]}' ;; *) echo '{"terminals":[]}' ;; esac ;;
-  get) echo '{}' ;;
-esac
-EOF
+sed "s#@LOG@#$WORK/hc.log#" "$ROOT/tests/fakes/hc" >"$WORK/stub2/hc" # tests/installed_project.py의 fake_hc도 이 파일을 쓴다
 chmod +x "$WORK/stub2/hc"
 export HERDR_ROLE=worker-1 HERDR_PROJECT=demo
 oldpath="$PATH"; export PATH="$WORK/stub2:$PATH"
@@ -491,70 +484,13 @@ rm -f "$D/.worker-1.check" "$D/.worker-1.check.log"
 export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT
 
 echo "== 사용량 기록과 집계"
-D="$HOME/.claude/herdr/handoff/demo"; SS="$P/.agents/hooks/session-start.sh"; U="$P/.agents/bin/herdr-usage"
-rm -f "$D/sessions.tsv" "$D/reports.tsv"
-CL="$WORK/cl"; mkdir -p "$CL/s-claude/subagents"
-# Claude: 응답 하나가 content block마다 같은 usage를 반복 기록한다(m1 두 줄).
-cl_line() { printf '{"type":"assistant","timestamp":"%s","sessionId":"s-claude","message":{"id":"%s","model":"%s","usage":{"input_tokens":%s,"output_tokens":%s,"cache_creation_input_tokens":%s,"cache_creation":{"ephemeral_5m_input_tokens":%s,"ephemeral_1h_input_tokens":%s},"cache_read_input_tokens":%s}}}\n' "$@"; }
-{
-  cl_line 2026-11-09T01:00:00.000Z m1 claude-opus-5-5 10 100 1000 0 1000 5000
-  cl_line 2026-11-09T01:00:00.000Z m1 claude-opus-5-5 10 100 1000 0 1000 5000
-  echo '{"type":"user","timestamp":"2026-11-09T01:05:00.000Z","message":{"content":"x"}}'
-  cl_line 2026-11-09T03:00:00.000Z m2 claude-opus-5-5 1 50 0 0 0 2000
-} >"$CL/s-claude.jsonl"
-cl_line 2026-11-09T01:30:00.000Z m3 claude-sonnet-5-5 2 20 300 300 0 100 >"$CL/s-claude/subagents/agent-a.jsonl"
-# Codex: rollout 이름 끝이 session_id다. usage 레코드에는 모델이 없어 turn_context에서 읽는다.
-CX="$HOME/.codex/sessions/2026/11/09"; mkdir -p "$CX"
-cx_line() { printf '{"timestamp":"%s","type":"token_usage_record","payload":{"session_id":"cx1","response_id":"%s","usage":{"input_tokens":%s,"cached_input_tokens":%s,"cache_write_input_tokens":0,"output_tokens":%s,"reasoning_output_tokens":0,"total_tokens":0}}}\n' "$@"; }
-{
-  echo '{"timestamp":"2026-11-09T01:00:00.000Z","type":"session_meta","payload":{"id":"cx1","cwd":"/x"}}'
-  echo '{"timestamp":"2026-11-09T01:00:01.000Z","type":"turn_context","payload":{"model":"gpt-6.1-sol"}}'
-  cx_line 2026-11-09T01:10:00.000Z r1 1000 800 30
-  cx_line 2026-11-09T01:10:00.000Z r1 1000 800 30
-  cx_line 2026-11-09T02:00:00.000Z r2 500 400 10
-} >"$CX/rollout-2026-11-09T10-00-00-cx1.jsonl"
-start() { printf '{"session_id":"%s","transcript_path":%s,"source":"%s","model":"m"}' "$3" "$4" "$5" | HC_TERMINAL_ID="${6-t5}" HERDR_ROLE="$1" HERDR_TOOL="$2" HERDR_PROJECT=demo "$SS"; } # …, 터미널(기본 t5)
-out="$(start worker-1 claude s-claude "\"$CL/s-claude.jsonl\"" startup)"
-check "장부를 남겨도 hook 출력은 JSON" "printf '%s' \"\$out\" | jq -e .hookSpecificOutput.additionalContext >/dev/null"
-start worker-1 claude s-claude "\"$CL/s-claude.jsonl\"" compact >/dev/null
-start verifier-1 codex cx1 null startup "" >/dev/null
-start orchestrator claude s-gone "\"$WORK/none.jsonl\"" startup >/dev/null
-printf '{"source":"startup"}' | HERDR_ROLE=worker-2 HERDR_PROJECT=demo "$SS" >/dev/null
-check "세션 장부 머리글(터미널 칸은 끝에)" "head -n 1 '$D/sessions.tsv' | grep -qx 'epoch	time	role	tool	model	session_id	source	transcript	terminal'"
-check "세션 장부의 끝 칸은 그 세션이 도는 터미널(HC_TERMINAL_ID), hc 밖에서 뜬 세션은 빈 칸" "grep -q '	worker-1	claude	m	s-claude	compact	$CL/s-claude.jsonl	t5\$' '$D/sessions.tsv' && grep -q '	verifier-1	codex	m	cx1	startup		\$' '$D/sessions.tsv'"
-check "세션 시작·compact마다 장부에 한 줄" "[ \"\$(grep -c '	s-claude	' '$D/sessions.tsv')\" = 2 ] && grep -q '	worker-1	claude	m	s-claude	compact	' '$D/sessions.tsv'"
-check "session_id가 없으면 장부에 남기지 않음" "! grep -q 'worker-2' '$D/sessions.tsv'"
-check "역할의 현재 세션 기록" "[ \"\$(cat '$D/.worker-1.session')\" = s-claude ]"
-export HERDR_ROLE=worker-1 HERDR_PROJECT=demo; oldpath="$PATH"; export PATH="$WORK/stub2:$PATH"
-cd "$G"; "$R" "[완료] A-07 요약" >/dev/null 2>&1; cd "$ROOT"
-export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT
-check "보고마다 작업 경계 기록" "tail -n 1 '$D/reports.tsv' | awk -F'\t' '\$3==\"worker-1\" && \$4==\"s-claude\" && \$5==\"완료\" && \$6==\"A-07\"' | grep -q ."
-check "작업 경계 머리글" "head -n 1 '$D/reports.tsv' | grep -q '^epoch	time	role	session_id	tag	task	sha'"
-# 작업 대응 시험용으로 경계를 고정한다: worker-1이 2026-11-09T02:00Z에 A-01을 보고했다.
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_usage_ledger.py"
+# 뒤 절들이 이어 쓰는 장부: 세션 네 번의 시작 기록과 worker-1의 보고 하나
+D="$HOME/.claude/herdr/handoff/demo"; rm -f "$D/sessions.tsv" "$D/reports.tsv"
+start() { printf '{"session_id":"%s","transcript_path":%s,"source":"%s","model":"m"}' "$3" "$4" "$5" | HC_TERMINAL_ID="${6-t5}" HERDR_ROLE="$1" HERDR_TOOL="$2" HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" >/dev/null; } # 역할, 도구, session_id, 기록 경로(JSON), source, 터미널(기본 t5)
+for s in startup compact; do start worker-1 claude s-claude "\"$WORK/cl/s-claude.jsonl\"" "$s"; done
+start verifier-1 codex cx1 null startup ""; start orchestrator claude s-gone "\"$WORK/none.jsonl\"" startup
 printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\n1794189600\tx\tworker-1\ts-claude\t완료\tA-01\t\n' >"$D/reports.tsv"
-row() { TZ=UTC "$U" --project demo --tsv "$@" | awk -F'\t' -v k="$KEY" '$1==k'; }
-KEY=worker-1; r="$(row --by role)"
-check "Claude는 message.id로 중복 제거하고 서브에이전트를 포함" "[ \"\$(printf '%s' \"\$r\" | cut -f2-6)\" = \"\$(printf '3\t13\t1300\t7100\t170')\" ]"
-check "단가표로 API 단가 환산" "[ \"\$(printf '%s' \"\$r\" | cut -f7)\" = 0.013408 ]"
-KEY=verifier-1; r="$(row --by role)"
-check "Codex는 response_id로 중복 제거하고 캐시 읽기를 입력에서 분리" "[ \"\$(printf '%s' \"\$r\" | cut -f2-6)\" = \"\$(printf '2\t300\t0\t1200\t40')\" ]"
-check "단가 없는 모델은 비용을 비움" "[ -z \"\$(printf '%s' \"\$r\" | cut -f7)\" ]"
-KEY=A-01; check "보고 시각까지의 사용량은 그 작업" "[ \"\$(row --by task | cut -f2)\" = 2 ]"
-KEY='(보고 없음)'; check "보고 뒤 사용량은 보고 없음" "[ \"\$(row --by task | cut -f2)\" = 3 ]"
-KEY=claude-sonnet-5-5; check "서브에이전트 모델을 따로 셈" "[ \"\$(row --by model | cut -f2)\" = 1 ]"
-KEY=gpt-6.1-sol; check "Codex 모델은 turn_context에서" "[ \"\$(row --by model | cut -f2)\" = 2 ]"
-KEY=worker-1; check "--since 이전 사용량 제외" "[ \"\$(row --by role --since 2026-11-09T02:30 | cut -f2)\" = 1 ]"
-KEY=2026-11-09; check "일자별" "[ \"\$(row --by day | cut -f2)\" = 5 ]"
-check "여러 기준으로 묶기" "TZ=UTC '$U' --project demo --tsv --by role,model | awk -F'\t' '\$1==\"worker-1\" && \$2==\"claude-opus-5-5\" && \$3==2' | grep -q ."
-tbl="$(TZ=UTC "$U" --project demo)"
-check "기록 없는 세션을 알림" "printf '%s' \"\$tbl\" | grep -q '기록 없음 1개: orchestrator'"
-check "표에 합계" "printf '%s' \"\$tbl\" | grep -q '^합계'"
-check "장부가 없으면 실패" "! '$U' --project nothing >/dev/null 2>&1"
-check "알 수 없는 묶기 기준 거부" "! '$U' --project demo --by color >/dev/null 2>&1"
-tsv="$(TZ=UTC "$U" --project demo --tsv)"
-check "TSV 첫 줄에 비용 고지 주석" "printf '%s' \"\$tsv\" | head -n 1 | grep -q '^# .*API 단가로 환산.*구독.*단가 없는 모델: gpt-6.1-sol'"
-check "TSV 머리글은 고지 다음 줄" "printf '%s' \"\$tsv\" | sed -n 2p | grep -q '^role	model	responses'"
-check "실행기가 도구를 세션에 알림" "'$P/.agents/bin/herdr-session' --dry-run worker-1 claude | grep -q 'HERDR_TOOL=claude'"
 
 echo "== 검사 결과 이어받기"
 C="$P/.agents/bin/herdr-check"; D="$HOME/.claude/herdr/handoff/demo"
@@ -1894,171 +1830,26 @@ PATH="$WORK/stub3:$PATH" HERDR_ROLE=worker-6 HERDR_PROJECT=demo "$P/.agents/bin/
 check "Orchestrator가 둘이면(교체 중) 가장 최근 세션에 보고" "grep -q '^send t9 \\[진행\\] Z-01' '$WORK/hc3.log' && ! grep -q '^send t8' '$WORK/hc3.log'"
 
 echo "== 흐름 측정"
-FL="$HOME/.claude/herdr/handoff/flow"; mkdir -p "$FL"; FLOW="$P/.agents/bin/herdr-flow"
-printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n' >"$FL/reports.tsv"
-printf '%s\tx\t%s\ts\t%s\tB-01\t%s\t%s\n' 900 verifier-1 완료 '' '' 1000 worker-1 완료 sha1 '' 1300 verifier-1 판정 sha1 ISSUES 1500 worker-1 완료 sha2 '' 1700 verifier-1 판정 sha2 PASS 2600 worker-1 완료 sha3 '' 3000 worker-2 완료 sha9 '' >>"$FL/reports.tsv"
-sed -i.bak 's/^3000\tx\tworker-2\ts\t완료\tB-01/3000\tx\tworker-2\ts\t완료\tC-01/' "$FL/reports.tsv" && rm -f "$FL/reports.tsv.bak"
-printf 'epoch\ttime\trole\tsession_id\ttag\ttask\n400\tx\tworker-1\ts\t배정\tB-01\n2000\tx\tworker-1\ts\t병합\tB-01\n3100\tx\tworker-3\ts\t배정\tD-01\n3300\tx\tworker-3\ts\t병합\tD-01\n' >"$FL/received.tsv"
-printf '3200\tx\tworker-3\ts\t완료\tD-01\t\t\n' >>"$FL/reports.tsv"
-printf '4000\tx\tworker-4\ts\t배정\tE-01\n4200\tx\tworker-4\ts\t병합\tE-01\n' >>"$FL/received.tsv"
-printf '4100\tx\tworker-4\ts\t완료\tE-01\t\t\n4500\tx\tworker-4\ts\t병합완료\tE-01\tshaE\t\n4600\tx\tworker-4\ts\t완료\tE-01\t\t\n' >>"$FL/reports.tsv"
-printf 'epoch\ttime\trole\tsession_id\tsha\tresult\tseconds\tqueue_s\n700\tx\tworker-1\ts\tsha1\tPASS\t300\t600\n1400\tx\tworker-1\ts\tsha2\tPASS\t100\n2400\tx\tworker-1\ts\tsha3\tINHERIT\t0\n2900\tx\tworker-2\ts\tsha9\tFAIL\t50\n' >"$FL/checks.tsv"
-check "작업별: 작업·관문 대기·병합 시간, 검사, 판정(예전 검증 세션의 [판정])" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'B-01\t600\t1000\t600\t3\t400\tISSUES>PASS\t0')\""
-check "병합 지시 뒤 완료가 없으면 병합 칸은 비움" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'D-01\t100\t100\t\t0\t0\t\t0')\""
-check "병합 구간은 [병합완료]까지" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'E-01\t100\t100\t300\t0\t0\t\t0')\""
-printf '5000\tx\tworker-5\ts\t배정\tF-01\n5200\tx\tworker-5\ts\t병합\tF-01\n' >>"$FL/received.tsv"
-printf '5100\tx\tworker-5\ts\t완료\tF-01\t\t\n5600\tx\tworker-5\ts\t병합대기\tF-01\tshaF\t\n' >>"$FL/reports.tsv"
-check "user 방식의 병합 구간은 [병합대기]까지" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'F-01\t100\t100\t400\t0\t0\t\t0')\""
-check "배정 기록이 없으면 그 칸은 비움" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'C-01\t\t\t\t1\t50\t\t0')\""
-printf 'epoch\ttime\trole\ttask\tbase\tsha\tpatch\tresult\trecord\ttool\tmodel\teffort\tseconds\n4100\tx\tworker-4\tE-01\tb\tshaE1\tp1\tISSUES\tr1\tcodex\tm\thigh\t300\n4150\tx\tworker-4\tE-01\tb\tshaE2\tp2\tPASS\tr2\tcodex\tm\thigh\t120\n' >"$FL/verdicts.tsv"
-check "검증 서브에이전트의 판정과 검증 시간(verdicts.tsv)" "'$FLOW' --project flow --tsv | grep -qxF \"\$(printf 'E-01\t100\t100\t300\t0\t0\tISSUES>PASS\t420')\" && '$FLOW' --project flow | grep -q '독립 검증 2회 · PASS 아님 1회 · 합계 7m00s'"
-rm -f "$FL/verdicts.tsv"
-ftbl="$("$FLOW" --project flow)"
-check "표에 관문 대기 합계" "printf '%s' \"\$ftbl\" | grep -q '관문 대기 합계 21m40s'"
-check "역할별 검사 요약(이어받음 포함)" "printf '%s' \"\$ftbl\" | grep -E '^worker-1 +3 +2 +0 +1 ' >/dev/null"
-check "역할별 대기열 대기 시간(예전 기록은 0)" "printf '%s' \"\$ftbl\" | grep -E '^worker-1 .* 10m00s\$' >/dev/null && printf '%s' \"\$ftbl\" | grep -E '^worker-2 .* 0s\$' >/dev/null"
-check "기록이 없으면 실패" "! '$FLOW' --project nothing >/dev/null 2>&1"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_flow_report.py"
 
 echo "== 워커 정원"
-mkdir -p "$WORK/vstub"
-cat >"$WORK/vstub/hc" <<'EOF2'
-#!/usr/bin/env bash
-# 전체 4개: orchestrator 1, 워커 2, 예전 실행기로 띄운 검증 세션(kind=verifier) 1.
-case "$1" in run) echo '{"address":"t9"}'; exit 0 ;; esac
-case "$*" in
-  *role=orchestrator*) echo '{"terminals":[{"address":"t1"}]}' ;;
-  *role=commander*) echo '{"terminals":[]}' ;;
-  *kind=verifier*) echo '{"terminals":[{"address":"t4"}]}' ;;
-  *) echo '{"terminals":[{"address":"t1"},{"address":"t2"},{"address":"t3"},{"address":"t4"}]}' ;;
-esac
-EOF2
-chmod +x "$WORK/vstub/hc"
-S="$P/.agents/bin/herdr-session"
-vs() { PATH="$WORK/vstub:$PATH" env -u HERDR_VIEW_ANCHOR "$S" "$@" codex >/dev/null 2>&1; }
-check "세션에 kind 라벨" "'$S' --dry-run worker-1 codex | grep -q -- '--label kind=worker'"
-check "세션은 자기 systemd scope에서(herdr-scope)" "'$S' --dry-run worker-1 codex | grep -q 'herdr-scope demo-worker-1 .* -- env '"
-check "하위 폴더에서 띄워도 herdr-scope는 절대 경로(hc run --cwd 기준으로 풀리지 않게)" "(cd '$P/.agents' && bin/herdr-session --dry-run worker-1 codex) | grep -q -- '-- /[^ ]*/herdr-scope '"
-out="$(PATH="$WORK/vstub:$PATH" env -u HERDR_VIEW_ANCHOR "$S" orchestrator codex 2>&1)"; rc=$?
-check "Commander가 없으면 Orchestrator를 띄우지 않고 --here commander를 안내" "[ $rc -eq 2 ] && printf '%s' \"\$out\" | grep -q -- '--here commander'"
-check "--no-commander면 Commander 없이 띄움" "vs --no-commander orchestrator"
-set_env 's/^HERDR_MAX_WORKERS=.*/HERDR_MAX_WORKERS=2/' "$P/.agents/harness.env"
-check "워커가 정원이면 거부" "! vs worker-3"
-set_env 's/^HERDR_MAX_WORKERS=.*/HERDR_MAX_WORKERS=3/' "$P/.agents/harness.env"
-check "남아 있는 예전 검증 세션은 워커로 세지 않음" "vs worker-3"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_worker_quota.py"
 
 echo "== 실행기"
-S="$P/.agents/bin/herdr-session"
-c="$("$S" --dry-run --task '[배정] A-01' --model sonnet worker-1 claude high)"
-for s in 'role=worker-1' 'project=demo' 'HERDR_ROLE=worker-1' 'HERDR_HOME=' 'bin:' 'HERDR_CTX_GUARD_OFF=1' 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000' 'dangerously-skip-permissions' 'model sonnet' 'effort high' 'A-01'; do
-  check "claude 명령에 없음: $s" "printf '%s' \"\$c\" | grep -q -- '$s'"
-done
-c="$("$S" --dry-run orchestrator codex)"
-for s in 'no-daemon' 'yolo' 'dangerously-bypass-hook-trust' 'model_auto_compact_token_limit=400000' 'gpt-6.2-astra'; do
-  check "codex 명령에 없음: $s" "printf '%s' \"\$c\" | grep -q -- '$s'"
-done
-set_env 's/^HERDR_AUTONOMOUS=1/HERDR_AUTONOMOUS=0/' "$P/.agents/harness.env"
-check "자율 모드 끄면 claude 권한 우회 없음" "! '$S' --dry-run worker-1 claude | grep -q dangerously"
-check "자율 모드 끄면 codex yolo 없음" "! '$S' --dry-run worker-1 codex | grep -q yolo"
-set_env 's/^HERDR_AUTONOMOUS=0/HERDR_AUTONOMOUS=1/' "$P/.agents/harness.env"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_session_launcher.py"
+S="$P/.agents/bin/herdr-session" # 뒤 절들이 부르는 실행기
+# 뒤 절들은 커밋과 worktree(w)가 있는 $P를 받는다
 git -C "$P" add -A >/dev/null; git -C "$P" -c user.email=t@t -c user.name=t commit -qm init
 git -C "$P" worktree add -q docs/.worktrees/w -b w
-W="$P/docs/.worktrees/w/.agents/bin/herdr-session"
-check "--here: hc 터미널 밖이면 hc 터미널을 열고 붙는다" "env -u HC_TERMINAL_ID '$S' --dry-run --here commander codex | grep -q '^hc run --bg --json --label role=commander --label project=demo.*&& hc attach'"
-check "--here: hc 터미널 안이면 그 터미널에 라벨" "HC_TERMINAL_ID=t5 '$S' --dry-run --here commander codex | grep -q '^hc label t5 role=commander project=demo'"
-check "워커는 부모(Orchestrator)가 끝나도 남음" "'$S' --dry-run worker-1 codex | grep -q -- '--outlive-parent'"
-check "--outlive-parent를 적어도 한 번만 붙음" "[ \"\$('$S' --dry-run --outlive-parent orchestrator codex | grep -o -- '--outlive-parent' | wc -l | tr -d ' ')\" = 1 ]"
-check "도구 생략·설정 없음이면 거부" "! '$S' --dry-run worker-1 >/dev/null 2>&1"
-check "harness.env 템플릿에 역할별 도구 칸" "grep -q '^HERDR_WORKER_TOOL=' '$P/.agents/harness.env' && grep -q '^HERDR_ORCHESTRATOR_TOOL=' '$P/.agents/harness.env'"
-set_env 's/^HERDR_ORCHESTRATOR_TOOL=.*/HERDR_ORCHESTRATOR_TOOL=claude/; s/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=opus/; s/^HERDR_ORCHESTRATOR_EFFORT=.*/HERDR_ORCHESTRATOR_EFFORT=high/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=codex/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=gpt-6.1-terra/; s/^HERDR_WORKER_EFFORT=.*/HERDR_WORKER_EFFORT=xhigh/' "$P/.agents/harness.env"
-check "Orchestrator 도구·모델을 설정에서" "'$S' --dry-run orchestrator | grep -q 'claude .*--model opus --effort high'"
-check "Orchestrator 도구 대체는 Astra와 지정 effort" "'$S' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-astra .*effort=\"high\"'"
-set_env 's/^HERDR_ORCHESTRATOR_EFFORT=.*/HERDR_ORCHESTRATOR_EFFORT=xhigh/' "$P/.agents/harness.env"
-check "Orchestrator 도구 대체 시 지정 effort 유지" "'$S' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-astra .*effort=\"xhigh\"'"
-set_env 's/^HERDR_ORCHESTRATOR_EFFORT=.*/HERDR_ORCHESTRATOR_EFFORT=high/' "$P/.agents/harness.env"
-set_env 's/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=sonnet/' "$P/.agents/harness.env"
-check "설정한 Claude Sonnet Orchestrator는 시작 전 차단" "out=\$('$S' --dry-run orchestrator 2>&1); [ \$? = 4 ] && printf '%s' \"\$out\" | grep -q '\[차단\].*Opus'"
-set_env 's/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=opus/' "$P/.agents/harness.env"
-check "워커 도구·모델·effort를 설정에서" "'$S' --dry-run worker-1 | grep -q 'codex --no-daemon .*-m gpt-6.1-terra .*effort=\"xhigh\"'"
-out="$("$S" --dry-run worker-1 low 2>&1)"; rc=$?
-check "설정과 다른 effort 인자는 거부" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q 'HERDR_WORKER_EFFORT'"
-out="$("$S" --dry-run --model gpt-x worker-1 2>&1)"; rc=$?
-check "설정과 다른 --model 인자는 거부" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q 'HERDR_WORKER_MODEL'"
-check "설정과 같은 인자는 받음" "'$S' --dry-run --model gpt-6.1-terra worker-1 xhigh | grep -q -- '-m gpt-6.1-terra .*effort=\"xhigh\"'"
-check "설정이 빈 역할은 인자를 받음" "'$S' --dry-run commander codex low | grep -q 'effort=\"low\"'"
-check "Orchestrator 문서: 설정 값은 인자로 바꾸지 않음" "grep -q '올리지 않는다. 다른 값을 적으면 실행기가 거부한다' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md'"
-check "SKILL 예시에 effort 인자 없음" "! grep -q 'worker-1 high' '$P/.agents/skills/running-herdr-autopilot/SKILL.md'"
-check "다른 도구를 적으면 설정 모델을 넘기지 않음" "'$S' --dry-run worker-1 claude | grep -q -- '--model opus --effort medium'"
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=opus/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=xhigh/' "$P/.agents/harness.env"
-check "워커는 검증 설정을 쓰지 않음" "'$S' --dry-run worker-1 | grep -q 'codex --no-daemon'"
-set_env 's/^\(HERDR_[A-Z]*_TOOL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_MODEL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_EFFORT\)=.*/\1=/' "$P/.agents/harness.env"
-check "역할 설정을 다시 비움" "! grep -qE '^HERDR_[A-Z]+_(TOOL|MODEL|EFFORT)=.' '$P/.agents/harness.env'"
-check "Codex Terra·Luna Orchestrator는 시작 전 차단" "! '$S' --dry-run --model gpt-6.1-terra orchestrator codex >/dev/null 2>&1 && ! '$S' --dry-run --model gpt-6-luna orchestrator codex >/dev/null 2>&1"
-check "상위 Codex Astra와 Claude Fable은 허용" "'$S' --dry-run --model gpt-6.2-astra orchestrator codex | grep -q -- '-m gpt-6.2-astra' && '$S' --dry-run --model fable orchestrator claude | grep -q -- '--model fable'"
+
 echo "== Codex Orchestrator 기본 Astra, 한도가 차면 Sol/high"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_codex_limit.py"
+# 감시자 절이 쓰는 codex 한도 기록: 쓴 비율(%), 재설정 시각
 CX="$WORK/cxhome"; mkdir -p "$CX/sessions/2026/12/03"
 cx_used() { printf '{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":%s,"window_minutes":10080,"resets_at":%s},"secondary":null,"credits":{"has_credits":false,"balance":"0"}}}}\n' "$1" "$2" >"$CX/sessions/2026/12/03/rollout-o.jsonl"; }
-later=$(($(date +%s) + 3600))
-check "한도 기록이 없으면 Astra/medium" "CODEX_HOME='$WORK/none' '$S' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-astra .*effort=\"medium\"'"
-cx_used 30 "$later"
-check "한도 30%(크레딧 잔액 0이어도)는 Astra/medium" "CODEX_HOME='$CX' '$S' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-astra .*effort=\"medium\"'"
-cx_used 96 "$later"
-check "한도 96%면 Sol/high로 띄우고 알림" "out=\$(CODEX_HOME='$CX' '$S' --dry-run orchestrator codex 2>&1); printf '%s' \"\$out\" | grep -q -- '-m gpt-6.2-sol .*effort=\"high\"' && printf '%s' \"\$out\" | grep -q 'gpt-6.2-sol/high로 띄운다'"
-check "Sol로 바꿔도 요청 기록은 기본값(비움)으로 남겨 재기동 때 다시 고름" "CODEX_HOME='$CX' '$S' --dry-run orchestrator codex 2>/dev/null | grep -q 'HERDR_REQUESTED_MODEL= HERDR_REQUESTED_EFFORT= '"
-check "명시한 모델은 한도가 차도 바꾸지 않음" "CODEX_HOME='$CX' '$S' --dry-run --model gpt-6.2-astra orchestrator codex 2>/dev/null | grep -q -- 'HERDR_REQUESTED_MODEL=gpt-6.2-astra .*-m gpt-6.2-astra '"
-check "Claude Orchestrator는 codex 한도와 무관" "CODEX_HOME='$CX' '$S' --dry-run orchestrator claude 2>/dev/null | grep -q -- '--model fable --effort medium'"
-check "워커는 codex 한도로 바꾸지 않음" "CODEX_HOME='$CX' '$S' --dry-run worker-1 codex 2>/dev/null | grep -q -- '-m gpt-6.1-sol '"
-cx_used 99 "$(($(date +%s) - 60))"
-check "재설정이 지난 한도는 세지 않음" "CODEX_HOME='$CX' '$S' --dry-run orchestrator codex | grep -q -- '-m gpt-6.2-astra .*effort=\"medium\"'"
-cx_used 30 "$later"
-set_env 's/^HERDR_ORCHESTRATOR_LIMIT_PCT=.*/HERDR_ORCHESTRATOR_LIMIT_PCT=25/' "$P/.agents/harness.env"
-check "harness.env의 HERDR_ORCHESTRATOR_LIMIT_PCT를 기준으로 씀" "CODEX_HOME='$CX' '$S' --dry-run orchestrator codex 2>/dev/null | grep -q -- '-m gpt-6.2-sol .*effort=\"high\"'"
-set_env 's/^HERDR_ORCHESTRATOR_LIMIT_PCT=.*/HERDR_ORCHESTRATOR_LIMIT_PCT=/' "$P/.agents/harness.env"
-check "한도 기준을 비우면 95%로 봄(30%면 Astra)" "CODEX_HOME='$CX' '$S' --dry-run orchestrator codex 2>/dev/null | grep -q -- '-m gpt-6.2-astra .*effort=\"medium\"'"
-set_env 's/^HERDR_ORCHESTRATOR_LIMIT_PCT=.*/HERDR_ORCHESTRATOR_LIMIT_PCT=95/' "$P/.agents/harness.env"
-cx_used 96 "$later"
-set_env 's/^HERDR_ORCHESTRATOR_EFFORT=.*/HERDR_ORCHESTRATOR_EFFORT=xhigh/' "$P/.agents/harness.env"
-check "effort만 정했으면 한도가 차도 그 effort로 Sol" "CODEX_HOME='$CX' '$S' --dry-run orchestrator codex 2>/dev/null | grep -q -- 'HERDR_REQUESTED_MODEL= HERDR_REQUESTED_EFFORT=xhigh .*-m gpt-6.2-sol .*effort=\"xhigh\"'"
-set_env 's/^HERDR_ORCHESTRATOR_TOOL=.*/HERDR_ORCHESTRATOR_TOOL=codex/; s/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=gpt-6.2-astra/; s/^HERDR_ORCHESTRATOR_EFFORT=.*/HERDR_ORCHESTRATOR_EFFORT=/' "$P/.agents/harness.env"
-check "harness.env에 적은 모델은 한도가 차도 그대로" "CODEX_HOME='$CX' '$S' --dry-run orchestrator 2>/dev/null | grep -q -- '-m gpt-6.2-astra .*effort=\"medium\"'"
-set_env 's/^HERDR_ORCHESTRATOR_TOOL=.*/HERDR_ORCHESTRATOR_TOOL=/; s/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=/' "$P/.agents/harness.env"
-P9="$WORK/p9"; mkdir -p "$P9"; git -C "$P9" init -q; "$ROOT/bin/harness" init "$P9" >/dev/null 2>&1
-check "모델을 비운 설치는 sync가 한도 대체 알림을 내지 않음" "out=\$('$ROOT/bin/harness' sync '$P9' 2>&1) && ! printf '%s' \"\$out\" | grep -q 'HERDR_ORCHESTRATOR_MODEL을 적어 두어'"
-set_env 's/^HERDR_ORCHESTRATOR_MODEL=.*/HERDR_ORCHESTRATOR_MODEL=fable/' "$P9/.agents/harness.env"
-check "옛 설치처럼 모델을 적어 두면 sync가 한도 대체를 쓰지 않는다고 알림" "out=\$('$ROOT/bin/harness' sync '$P9' 2>&1) && printf '%s' \"\$out\" | grep -q 'HERDR_ORCHESTRATOR_MODEL을 적어 두어'"
-cx_used 30 "$later"
-check "herdr-verify도 같은 한도 읽기를 씀" "grep -q 'h[.]codex_used_pct()' '$P/.agents/bin/herdr-verify' && ! grep -q '^def codex_used_pct' '$P/.agents/bin/herdr-verify'"
+
 echo "== Claude Orchestrator 기본 Fable/medium, 한도가 차면 Opus/high"
-CU="$HOME/.claude/herdr/claude-usage.json"; mkdir -p "$(dirname "$CU")"
-cl_used() { printf '{"saved_at":%s,"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":10,"resets_at":%s}}}\n' "$(date +%s)" "$1" "$2" "$later" >"$CU"; }
-rm -f "$CU"
-check "상태줄 기록이 없으면 Fable/medium" "'$S' --dry-run orchestrator claude | grep -q -- '--model fable --effort medium'"
-cl_used 40 "$later"
-check "Claude 한도 40%면 Fable/medium" "'$S' --dry-run orchestrator claude | grep -q -- '--model fable --effort medium'"
-cl_used 96 "$later"
-check "Claude 한도 96%면 Opus/high로 띄우고 알림" "out=\$('$S' --dry-run orchestrator claude 2>&1); printf '%s' \"\$out\" | grep -q -- '--model opus --effort high' && printf '%s' \"\$out\" | grep -q 'fable 대신 opus/high로 띄운다' && printf '%s' \"\$out\" | grep -q 'HERDR_REQUESTED_MODEL= HERDR_REQUESTED_EFFORT= '"
-check "Claude도 명시한 모델은 한도가 차도 바꾸지 않음" "'$S' --dry-run --model fable orchestrator claude 2>/dev/null | grep -q -- '--model fable '"
-check "Claude 워커는 한도로 바꾸지 않음" "'$S' --dry-run worker-1 claude 2>/dev/null | grep -q -- '--model opus --effort medium'"
-cl_used 99 "$(($(date +%s) - 60))"
-check "Claude도 재설정이 지난 창은 세지 않음" "'$S' --dry-run orchestrator claude | grep -q -- '--model fable --effort medium'"
-printf 'not json' >"$CU"
-check "깨진 상태줄 기록은 모름으로 보고 Fable/medium" "'$S' --dry-run orchestrator claude 2>/dev/null | grep -q -- '--model fable --effort medium'"
-rm -f "$CU"
-check "worktree에서도 프로젝트 이름 유지" "'$W' --dry-run worker-1 claude | grep -q 'project=demo'"
-mkdir -p "$WORK/stub"
-cat >"$WORK/stub/hc" <<'EOF'
-#!/usr/bin/env bash
-# 실제 hc ls처럼 출력에 라벨을 넣지 않고 --label 필터로만 거른다. 전체 3개: orchestrator 1, 워커 2.
-case "$*" in
-  *role=orchestrator*) echo '{"terminals":[{"address":"t1"}]}' ;;
-  *role=commander*) echo '{"terminals":[]}' ;;
-  *) echo '{"terminals":[{"address":"t1"},{"address":"t2"},{"address":"t3"}]}' ;;
-esac
-EOF
-chmod +x "$WORK/stub/hc"
-set_env 's/^HERDR_MAX_WORKERS=.*/HERDR_MAX_WORKERS=2/' "$P/.agents/harness.env"
-check "워커 상한 초과 거부" "! PATH='$WORK/stub:$PATH' '$S' worker-3 claude >/dev/null 2>&1"
-set_env 's/^HERDR_MAX_WORKERS=.*/HERDR_MAX_WORKERS=3/' "$P/.agents/harness.env"
-check "Orchestrator는 워커 수에 넣지 않음" "PATH='$WORK/stub:$PATH' '$S' worker-3 claude >/dev/null 2>&1; [ \$? -ne 1 ] || ! PATH='$WORK/stub:$PATH' '$S' worker-3 claude 2>&1 | grep -q '이미'"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_claude_limit.py"
 
 echo "== 감시자"
 WD="$WORK/wstub.d"; mkdir -p "$WORK/wstub" "$WD"; WLOG="$WORK/hcw.log"; export WD WLOG
@@ -2710,42 +2501,13 @@ HOME="$HOME_OLD"; check "[4] pane move·pane close와 탭 만들기·닫기·이
 unset HLOG HSTATE HBAD HOME_OLD
 
 echo "== 문서"
-W_REF="$P/.agents/skills/running-herdr-autopilot/references/worker.md"; O_REF2="$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md"
-check "워커: 뒤 검사와 쌓기, 보고한 SHA까지만 병합" "grep -q 'herdr-report --bg' '$W_REF' && grep -q '쌓은 작업이 있을 때 병합' '$W_REF' && grep -q '검사 중인 커밋은 amend' '$W_REF'"
-check "워커: 무거운 명령은 대기열 아래서" "grep -q 'herdr-queue run --role' '$W_REF'"
-check "회귀는 의존 범위로: 워커·Orchestrator 검증 명령·구현 스킬" "grep -q '회귀 확인은 바꾼 코드와 그 코드에 의존하는 부분' '$W_REF' && grep -q '전체 테스트, 전체 e2e, 전체 게이트를 수용 기준이나 검증 명령에 넣지 않는다' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md' && grep -q '회귀 확인은 크기와 상관없이' '$P/.agents/skills/implementing-with-tdd/SKILL.md'"
-check "등급: Orchestrator 3절·워커 경량 절·구현 스킬이 같은 기준" "grep -q '### 작업 등급' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md' && grep -q '^## 경량 작업' '$W_REF' && grep -q '^## 작업 크기에 맞춘다' '$P/.agents/skills/implementing-with-tdd/SKILL.md'"
-check "워커: 상태별 말머리, 병합은 herdr-verify --status·빨리 감기·[병합완료]" "grep -q '| Orchestrator의 질문에 답한다' '$W_REF' && grep -qF 'herdr-verify --status <작업 ID>\`로 rebase 뒤 HEAD의 판정' '$W_REF' && ! grep -q 'patch-id --stable' '$W_REF' && grep -q 'merge --ff-only' '$W_REF' && grep -q '\[병합완료\] <작업 ID> <병합한 SHA>' '$W_REF'"
-check "Orchestrator: 말머리로만 상태 판단, 범위는 커밋으로, 완료 선언 정산" "grep -q '작업의 상태는 말머리로만 판단한다' '$O_REF2' && grep -q '범위는 보고의 요약이 아니라 커밋으로' '$O_REF2' && grep -q '## 8. 완료 선언' '$O_REF2' && grep -q '정산: work-plan' '$O_REF2'"
-T_REF="$P/.agents/skills/implementing-with-tdd/SKILL.md"
-check "구현 스킬: 설계·작업 종류별·완료 근거" "grep -q '## 코드를 쓰기 전에' '$T_REF' && grep -q '### 리팩터링' '$T_REF' && grep -q '### 버그 수정' '$T_REF' && grep -q '## 완료 근거' '$T_REF' && grep -q '두 가지 가상 편집' '$T_REF'"
-check "Orchestrator: 대기열 순번으로 만료, 급함은 임계 경로만" "grep -q 'herdr-queue urgent' '$O_REF2' && grep -q '임계 경로에만 쓴다' '$O_REF2'"
-check "Commander: 실행기 세션, 전하지 못한 보고, herdr-tell, esc esc 금지" "grep -q 'herdr-tell' '$P/.agents/skills/running-herdr-autopilot/references/commander.md' && grep -q 'pending-decisions.md' '$P/.agents/skills/running-herdr-autopilot/references/commander.md' && grep -q 'esc esc' '$P/.agents/skills/running-herdr-autopilot/references/commander.md' && grep -q 'esc esc' '$P/.agents/skills/managing-session-context/SKILL.md'"
-check "Orchestrator: 감시자와 자동 복구, ERROR는 판정 아님" "grep -q '^## 감시자와 자동 복구' '$O_REF2' && grep -q '\`ERROR\`(검증 도구가 판정 없이 끝남)는 판정이 아니다' '$O_REF2'"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_role_guides.py"
 
 echo "== 셸 명령 막기(bash-guard·guard-kill), herdr-timeout 단위"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_bash_guard.py"
 
 echo "== 작업별 호출 계약"
-SK="$P/.agents/skills/running-herdr-autopilot/SKILL.md"
-calls="$(awk '/^## 작업별 호출/{f=1;next} /^## /{f=0} f && /^\|/' "$SK" | grep -o '`[^`]*`' | tr -d '`[]')"
-check "표에 호출이 있다" "printf '%s\n' \"\$calls\" | grep -q '^herdr-view --all' && printf '%s\n' \"\$calls\" | grep -q '^herdr-tell'"
-bad=""
-while read -r call; do
-  set -f; set -- $call; set +f
-  case "$1" in
-    herdr-* | .agents/bin/herdr-*) f="$P/.agents/bin/${1##*/}"
-      if [ ! -x "$f" ]; then bad+=" $1(없음)"; continue; fi
-      for w in "$@"; do case "$w" in --[a-z]*) grep -q -- "$w" "$f" || bad+=" $1$w" ;; esac; done ;;
-    hc) command -v hc >/dev/null || continue
-      help="$(hc "$2" --help 2>&1)" || { bad+=" hc-$2(도움말 실패)"; continue; }
-      for w in "$@"; do case "$w" in --[a-z]*) printf '%s' "$help" | grep -q -- "$w" || bad+=" hc-$2$w" ;; esac; done ;;
-  esac
-done <<<"$calls"
-check "표의 실행기·hc 하위 명령과 옵션이 실제 사용법에 있다(${bad:-모두 있음})" "[ -z '$bad' ]"
-if command -v herdr >/dev/null; then
-  check "herdr CLI: process-info는 --pane을 받고 위치 인자는 거부, pane read는 JSON 형식이 없다" "herdr pane process-info --help 2>&1 | grep -q -- '--pane' && ! herdr pane process-info w0:p0 >/dev/null 2>&1 && ! herdr pane read --help 2>&1 | grep -qi json"
-fi
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_call_contract.py"
 
 echo "== 되풀이 오류 세기"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_usage_errors.py"
@@ -2898,7 +2660,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_bash_guard.py|test_claude_assets.py|test_clean_arguments.py|test_compact_recovery.py|test_context_signal.py|test_existing_project.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_herdr_detach.py|test_herdr_timeout.py|test_lock.py|test_project_guides.py|test_role_guard.py|test_sync_adopt.py|test_usage_errors.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_bash_guard.py|test_call_contract.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_herdr_detach.py|test_herdr_timeout.py|test_lock.py|test_project_guides.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
