@@ -14,6 +14,32 @@ pass=0 fail=0
 ok() { pass=$((pass + 1)); }
 no() { fail=$((fail + 1)); echo "실패: $1"; }
 check() { if eval "$2"; then ok; else no "$1"; fi; }
+PY_TESTS='
+import os, sys, unittest
+folder, name = os.path.split(sys.argv[1])
+sys.path.insert(0, folder)
+class Result(unittest.TextTestResult):
+    passed = 0
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.passed += 1
+done = unittest.TextTestRunner(resultclass=Result).run(unittest.defaultTestLoader.loadTestsFromName(name[:-len(".py")]))
+tests = [test for test, _ in done.failures + done.errors] + done.unexpectedSuccesses
+failed = {test.id(): test.shortDescription() for test in (getattr(t, "test_case", t) for t in tests)}
+for test_id, title in failed.items():
+    print("실패: %s (%s)" % (title or test_id, test_id))
+with open(sys.argv[2], "w") as counts:
+    counts.write("%d %d\n" % (done.passed, len(failed)))
+'
+# py_tests <파일>: unittest 시험 하나를 검사 하나로 센다. 통과도 실패도 없으면(도중에 죽음, 빈 파일) 실패 하나로 센다
+py_tests() {
+  local ok=0 bad=0 counts="$WORK/py_tests.counts"
+  rm -f "$counts"
+  python3 -B -c "$PY_TESTS" "$1" "$counts" 2>&1
+  [ ! -e "$counts" ] || read -r ok bad <"$counts"
+  if [ $((ok + bad)) -eq 0 ]; then no "${1##*/}: 시험 결과가 없다"; fi
+  pass=$((pass + ok)) fail=$((fail + bad))
+}
 # sed -i는 GNU와 BSD(macOS)의 인자가 달라 임시 파일로 바꾼다.
 set_env() { sed "$1" "$2" >"$2.tmp" && mv "$2.tmp" "$2"; }
 wait_for() { local i; for i in $(seq 1 150); do grep -q "$1" "$2" 2>/dev/null && return 0; sleep 0.2; done; return 1; }
@@ -3147,71 +3173,8 @@ check "Orchestrator: 대기열 순번으로 만료, 급함은 임계 경로만" 
 check "Commander: 실행기 세션, 전하지 못한 보고, herdr-tell, esc esc 금지" "grep -q 'herdr-tell' '$P/.agents/skills/running-herdr-autopilot/references/commander.md' && grep -q 'pending-decisions.md' '$P/.agents/skills/running-herdr-autopilot/references/commander.md' && grep -q 'esc esc' '$P/.agents/skills/running-herdr-autopilot/references/commander.md' && grep -q 'esc esc' '$P/.agents/skills/managing-session-context/SKILL.md'"
 check "Orchestrator: 감시자와 자동 복구, ERROR는 판정 아님" "grep -q '^## 감시자와 자동 복구' '$O_REF2' && grep -q '\`ERROR\`(검증 도구가 판정 없이 끝남)는 판정이 아니다' '$O_REF2'"
 
-echo "== 셸 명령 막기(bash-guard)"
-BG="$P/.agents/hooks/bash-guard.sh"
-# guard <셸> <명령> [run_in_background] [도구 이름]: 막으면 끝 코드 2
-guard() { jq -nc --arg c "$2" --argjson bg "${3:-false}" --arg t "${4:-Bash}" '{tool_name:$t,tool_input:{command:$c,run_in_background:$bg}}' | SHELL="$1" "$BG" 2>/dev/null; }
-blocks() { guard "$@"; [ $? -eq 2 ]; }
-check "zsh: 따옴표 없는 ==== 막음" "blocks /bin/zsh 'echo ===='"
-check "zsh: [ a == b ] 막음" "blocks /bin/zsh '[ \"\$a\" == 1 ] && echo ok'"
-check "zsh: 따옴표 안, [[ ]], \$(( )), a==b, 히어독 본문은 통과" "guard /bin/zsh 'echo \"====\"; [[ \$a == 1 ]]; echo \$((1 == 1)) a==b --x=y' && guard /bin/zsh \"\$(printf 'cat <<EOF\n====\nEOF')\""
-check "bash에서는 ==== 통과" "guard /bin/bash 'echo ===='"
-# fixed <명령> [추가 입력 JSON]: Claude Code(transcript가 .claude 아래)로 부르고 끝 코드 0일 때 updatedInput의 명령을 낸다.
-# 기본값 {}를 ${2:-…} 안에 바로 쓰지 않는다: bash 3.2(macOS)는 "${2:-{\}}"를 {\}로 펼친다
-fixed() { local o none='{}'; o="$(jq -nc --arg c "$1" --argjson x "${2:-$none}" '{tool_name:"Bash",transcript_path:"/home/u/.claude/projects/p/s.jsonl",tool_input:{command:$c,run_in_background:true,description:"d"}} * $x' | SHELL=/bin/zsh "$BG" 2>/dev/null)" || return 1; printf '%s' "$o" | jq -er '.hookSpecificOutput | select(.hookEventName == "PreToolUse" and (has("permissionDecision") | not) and (.additionalContext | test("bash-guard"))) | .updatedInput | select(.run_in_background == true and .description == "d") | .command'; }
-check "zsh(Claude): 따옴표 없는 = 낱말은 막지 않고 \\= 로 고쳐 돌려줌(권한 판단은 그대로)" "[ \"\$(fixed 'echo ====')\" = 'echo \\====' ] && [ \"\$(fixed '[ \"\$a\" == 1 ] && echo ok')\" = '[ \"\$a\" \\== 1 ] && echo ok' ]"
-check "zsh(Claude): 따옴표·a==b·--x=y·여러 줄 따옴표 안은 그대로 두고 밖의 낱말만 고침" "[ \"\$(fixed 'echo \"====\" \\=x; echo ===; echo a==b --x=y')\" = 'echo \"====\" \\=x; echo \\===; echo a==b --x=y' ] && [ \"\$(fixed \"\$(printf 'echo %sa\n==b%s\necho ==' \"'\" \"'\")\")\" = \"\$(printf 'echo %sa\n==b%s\necho \\\\==' \"'\" \"'\")\" ]"
-check "zsh(Claude): 고친 명령은 zsh에서 원래 뜻대로 돈다" "[ \"\$(zsh -fc \"\$(fixed 'echo ==== && [ x == x ] && echo same')\" 2>&1)\" = \"\$(printf '====\nsame')\" ]"
-check "zsh: Codex(turn_id·.codex 기록)와 어느 쪽인지 모르는 입력은 고치지 않고 막음" "! fixed 'echo ====' '{\"turn_id\":\"t\"}' && ! fixed 'echo ====' '{\"transcript_path\":\"/home/u/.codex/sessions/s.jsonl\"}' && blocks /bin/zsh 'echo ===='"
-check "zsh(Claude): 고칠 자리를 찾지 못하면(]] 뒤에 붙은 =) 그대로 돌려주지 않고 막음" "! fixed 'true;[[ -n x ]]=b' && jq -nc '{tool_name:\"Bash\",transcript_path:\"/h/.claude/projects/p/s.jsonl\",tool_input:{command:\"true;[[ -n x ]]=b\"}}' | SHELL=/bin/zsh \"\$BG\" >/dev/null 2>&1; [ \$? -eq 2 ]"
-# 독립 리뷰 재현: 이 구문들 안에서는 따옴표 판정을 믿을 수 없어 고친 명령의 뜻이 바뀌거나 문법 오류가 난다
-for c in 'echo "$(echo " =a ")"' 'echo `echo =a`' 'a=(p q); print -r -- ${(j: =:)a}' '(( (1+1) ==2 )) && echo ok' 'a=(1 2); [[ ${a[1]} == 1 ]] && echo ok' 'cat =(echo hi)'; do
-  check "zsh(Claude): \$( · \` · \${ · (( · [[ · =( 가 있으면 고치지 않고 막음(작은따옴표 없는 입력): $c" "! fixed '$c' && blocks /bin/zsh '$c'"
-done
-check "zsh(Claude): 다른 규칙에도 걸리면 고치지 않고 막음" "jq -nc '{tool_name:\"Bash\",transcript_path:\"/h/.claude/projects/p/s.jsonl\",tool_input:{command:\"echo ==== && git commit --no-verify -m x\"}}' | SHELL=/bin/zsh \"\$BG\" >/dev/null 2>&1; [ \$? -eq 2 ]"
-check "timeout으로 감싼 herdr-report 막음" "blocks /bin/zsh 'timeout 60 herdr-report \"[완료] A-01 x\"'"
-check "백그라운드 herdr-report 막음(도구 옵션, &)" "blocks /bin/zsh 'herdr-report \"[완료] A-01 x\"' true && blocks /bin/zsh 'herdr-report \"[완료] A-01 x\" &'"
-check "앞에서 보내는 herdr-report·--bg는 통과" "guard /bin/zsh 'herdr-report \"[완료] A-01 x\"' && guard /bin/zsh 'herdr-report --bg \"[완료] A-01 x\" && echo sent'"
-check "실제 기록의 오탐: 2>&1, 큰따옴표 안 작은따옴표, merge-base 파이프는 통과" "guard /bin/zsh 'herdr-report \"[진행] A-01 x\" 2>&1 | tail -3' && guard /bin/zsh \"herdr-report \\\"[진행] A-01 it's (<16)\\\" && echo ok\" && guard /bin/zsh 'git merge-base main b | cut -c1-7'"
-check "커밋 검사 건너뛰기 막음" "blocks /bin/zsh 'git -c core.hooksPath=/dev/null commit -qm x' && blocks /bin/zsh 'git commit --no-verify -m x'"
-check "메시지 안의 --no-verify는 통과" "guard /bin/zsh 'git commit -m \"--no-verify 금지 규칙 추가\"'"
-check "병합 출력을 파이프로 넘기고 &&로 이으면 막음" "blocks /bin/zsh 'git merge --ff-only b | tail -3 && git branch -d b' && blocks /bin/zsh 'git rebase main 2>&1 | tail -2 && git log -1' && guard /bin/zsh 'git rebase main 2>&1 | tail -2; git status' && guard /bin/zsh 'git merge --ff-only b && git branch -d b'"
-check "화면 평문(herdr pane read, hc read)을 jq로 넘기면 막음" "blocks /bin/zsh 'herdr pane read w4:pW | jq .' && blocks /bin/zsh 'herdr pane read w4:pW --lines 20 2>&1 | jq -r .x' && blocks /bin/zsh 'hc read t13x | jq .'"
-check "JSON 출력·평문 그대로 읽기는 통과" "guard /bin/zsh 'hc read t13x --json | jq -r .screen' && guard /bin/zsh 'herdr pane process-info --pane w4:pW | jq .result' && guard /bin/zsh 'herdr pane read w4:pW --lines 5 2>&1 | tail -3' && guard /bin/zsh 'herdr pane read w4:pW; hc ls | jq .' && guard /bin/zsh 'echo \"herdr pane read x | jq\"'"
-# 무거운 실행: 하네스 세션(HERDR_PROJECT)만 막고, herdr-queue 아래·집중 실행·목록 조회는 통과
-hguard() { jq -nc --arg c "$1" --arg cwd "$WORK/hg" '{tool_name:"Bash",tool_input:{command:$c},cwd:$cwd}' | HERDR_PROJECT=demo SHELL=/bin/bash "$BG" 2>/dev/null; }
-hblocks() { hguard "$1"; [ $? -eq 2 ]; }
-mkdir -p "$WORK/hg/.verify"; printf 'cd frontend\nnpx playwright test e2e/a.spec.ts\n' >"$WORK/hg/.verify/run.sh"; printf 'herdr-queue run --role w -- npx playwright test\n' >"$WORK/hg/.verify/q.sh"
-check "무거운 명령을 대기열 밖에서 돌리면 막음" "hblocks 'cd frontend && npx playwright test --project=chromium e2e/a.spec.ts' && hblocks 'make check' && hblocks 'make e2e E2E_ARGS=x' && hblocks 'cd backend && go test -race ./...' && hblocks 'npx vitest run 2>&1 | tail -8' && hblocks 'pnpm test' && hblocks 'flutter test' && hblocks './gradlew assembleDebug'"
-check "무거운 명령을 담은 스크립트 실행도 막음" "hblocks 'bash .verify/run.sh' && hblocks './.verify/run.sh >log 2>&1' && hguard 'bash .verify/q.sh'"
-check "대기열 아래·집중 실행·목록 조회·문자열은 통과" "hguard 'herdr-queue run --role worker-1 -- make e2e' && hguard 'npx playwright test --list e2e/a.spec.ts' && hguard 'npx vitest run src/a/ 2>&1' && hguard 'go test ./e2e -run TestX' && hguard 'flutter test test/a_test.dart' && hguard 'npm test -- src/a.test.ts' && hguard 'make lint' && hguard 'git commit -m \"make check 통과\"'"
-check "하네스 밖 세션과 HERDR_HEAVY_GUARD=0은 막지 않음" "jq -nc '{tool_name:\"Bash\",tool_input:{command:\"make check\"}}' | env -u HERDR_PROJECT \"\$BG\" && jq -nc '{tool_name:\"Bash\",tool_input:{command:\"make check\"}}' | HERDR_PROJECT=demo HERDR_HEAVY_GUARD=0 \"\$BG\""
-check "apply_patch 본문은 보지 않음" "guard /bin/zsh '*** Add File: x\n+git commit --no-verify' false apply_patch"
-check "Claude·Codex 설정에 PreToolUse 등록" "jq -e '.hooks.PreToolUse[] | select(.matcher == \"Bash\") | .hooks[] | select(.command | endswith(\"bash-guard.sh\"))' '$P/.claude/settings.json' >/dev/null && jq -e '.hooks.PreToolUse[].hooks[] | select(.command | endswith(\"bash-guard.sh\"))' '$P/.codex/hooks.json' >/dev/null"
-
-echo "== 셸 명령 hook의 잘못 막기·못 막기"
-BG="$P/.agents/hooks/bash-guard.sh"
-guard() { jq -nc --arg c "$2" --argjson bg "${3:-false}" --arg t "${4:-Bash}" '{tool_name:$t,tool_input:{command:$c,run_in_background:$bg}}' | SHELL="$1" "$BG" 2>/dev/null; }
-blocks() { guard "$@"; [ $? -eq 2 ]; }
-check "zsh: 여러 줄 따옴표 안의 ==는 통과(awk, python3 -c)" "guard /bin/zsh \"\$(printf 'awk %s\n\$1 == \"x\" { print }\n%s f.txt' \"'\" \"'\")\" && guard /bin/zsh \"\$(printf 'python3 -c %s\nif a == 1:\n    print(a)\n%s' \"'\" \"'\")\" && blocks /bin/zsh \"\$(printf 'echo %sa%s\necho ====' \"'\" \"'\")\""
-check "git commit -n(--no-verify의 짧은 꼴)도 막고 git push -n(dry-run)은 통과" "blocks /bin/zsh 'git commit -n -m x' && blocks /bin/zsh 'git commit -anm x' && guard /bin/zsh 'git push -n origin main' && guard /bin/zsh 'git commit -m \"-n 옵션 설명\"'"
-GK="$P/.agents/hooks/guard-kill.py"
-gk() { jq -n --arg c "$2" --arg d "$1" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | HERDR_ROLE=worker-1 "$GK" >/dev/null 2>&1; }
-check "kill -1 <PID>(SIGHUP)는 통과하고, PID 자리의 -1은 막음" "gk '$P' 'kill -1 12345' && gk '$P' 'kill -HUP 12345' && ! gk '$P' 'kill -9 -1' && ! gk '$P' 'kill -s KILL -1' && ! gk '$P' 'kill -- -1' && ! gk '$P' 'kill -1'"
-
-echo "== 리뷰 반영: bash-guard 따옴표 해석, commit -n 오탐, herdr-timeout 0초·단위"
-BG="$P/.agents/hooks/bash-guard.sh"
-guard() { jq -nc --arg c "$2" --argjson bg "${3:-false}" --arg t "${4:-Bash}" '{tool_name:$t,tool_input:{command:$c,run_in_background:$bg}}' | SHELL="$1" "$BG" 2>/dev/null; }
-blocks() { guard "$@"; [ $? -eq 2 ]; }
-check "주석·이스케이프의 짝 없는 작은따옴표 뒤의 커밋 검사 건너뛰기도 막음" "blocks /bin/bash \"\$(printf '# don%st skip\ngit commit --no-verify -m %sx%s' \"'\" \"'\" \"'\")\" && blocks /bin/bash \"echo it\\\\'s; git commit --no-verify -m x\" && blocks /bin/bash \"\$(printf 'echo \$%sa\\\\%sb%s; git commit -n -m x' \"'\" \"'\" \"'\")\""
-check "commit 밖의 -n과 -u<모드>의 n은 막지 않음" "guard /bin/zsh 'git log --grep=commit -n 5' && guard /bin/zsh 'git commit -uno -m x' && blocks /bin/zsh 'git -C x commit -qn -m y'"
-ideo=$'\xe3\x80\x80'; nbsp=$'\xc2\xa0'
-check "유니코드 공백(U+3000·NBSP) 뒤의 #는 셸에서 주석이 아니라 뒤 명령을 봄" "blocks /bin/zsh 'echo x${ideo}#; git commit --no-verify -m x' && blocks /bin/zsh 'echo x${nbsp}#; timeout 5 herdr-report x' && guard /bin/zsh 'echo x #; git commit --no-verify -m x'"
-long="git merge a$(for i in $(seq 30); do printf ' 2>&1'; done) x"; t0=$(date +%s); guard /bin/zsh "$long"; el=$(($(date +%s) - t0))
-check "N>&M이 많은 명령도 hook 시간 제한(10초) 안에 끝남" "[ $el -lt 3 ]"
-check "따옴표로 감싼 -C 경로·--no-pager 뒤의 commit -n도 막음" "blocks /bin/zsh 'git -C \"\$wt\" commit -n -m x' && blocks /bin/zsh \"git -C 'my dir' commit -n -m x\" && blocks /bin/zsh 'git --no-pager commit -n -m x' && guard /bin/zsh 'echo \"a\"=b' && guard /bin/zsh 'echo \"====\"'"
-TT="$P/.agents/bin/herdr-timeout"
-check "herdr-timeout: 0초는 제한 없음, 30s·1m 같은 단위를 받음" "'$TT' 0 true && '$TT' 30s true && '$TT' 1m true"
+echo "== 셸 명령 막기(bash-guard·guard-kill), herdr-timeout 단위"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_bash_guard.py"
 
 echo "== 작업별 호출 계약"
 SK="$P/.agents/skills/running-herdr-autopilot/SKILL.md"
@@ -3423,9 +3386,9 @@ rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
 check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 -B '$ROOT/tests/test_verify_agent_lifecycle.py'"
 check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "python3 -B '$ROOT/tests/test_end_report.py' >/dev/null 2>&1"
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
-# 위에서 이름을 붙여 부른 셋과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
+# 위에서 따로 부른 넷과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_bash_guard.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
