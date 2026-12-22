@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-22T15:30:00+09:00
+갱신: 2026-12-22T15:36:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -37,7 +37,8 @@
 | HS-01 | 하네스 사본 갱신 | worker-1·t4g | 완료(커밋 없음) | 없음 | `bin/harness sync`로 `.agents` 사본 ead5e74 → ce227e8. 바뀐 23개(bin 15, hooks 8)는 모두 `.gitignore`의 설치 산출물이라 커밋할 변경이 없다. 감시자 pid 40270(셸 판) → 60115(Python 판). 사용자 파일 해시 그대로. herdr-check는 ce227e8의 12-18 PASS 기록을 다시 씀 |
 | HS-PUSH-2 | 원격 맞추기 | worker-1·t4g | 완료(원격 main 3ee5477) | HS-01 | 7972304를 origin/main 29b02b8 위로 rebase해 987748d(되돌리기 브랜치 `pre-rebase-7972304`). `.agents` 사본 ce227e8 → 987748d, 감시자 60115 → 66039. 987748d 전체 smoke 통과 1009·실패 3(bash-guard 절, 원인은 SMOKE-MAC-01)이라 push하지 않음. 사용자 결정 A(12-22 13:38): SMOKE-MAC-01 병합 뒤 상태 커밋과 함께 일반 push |
 | SMOKE-MAC-01 | OS 호환 | worker-1·t4g | 완료(원격 main 3ee5477) | HS-PUSH-2 | 두 OS에서 실제로 깨진 곳 둘을 고침: `tests/smoke.sh` `fixed()` 기본값(bash 3.2.57에서 `{\}`가 됨), `tests/test_model_step_down.py` `wait_sent()`(macOS에서 간헐 실패하던 경쟁 조건). core·bin 변경 없음. 1536d23에서 macOS 전체 smoke 통과 1012·실패 0(811초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(614초), 독립 검증 3번째 PASS. 미확인: Ubuntu의 systemd 경로·실제 herdr/hc 세션, x86_64와 24.04 밖의 판. main 위로 rebase해 3ee5477로 병합(패치 동일), 3ee5477 macOS 전체 smoke 통과 1012·실패 0(810초). 12-22 15:08 일반 push `29b02b8..3ee5477` |
-| LIB-01 | 공통 지침 | worker-1·t4g | 완료(원격 main 02ae26b) | 없음 | `core/AGENTS.core.md:13`에 "라이브러리" 한 줄(확인 줄 아래, 도구 이름 없음). 02ae26b macOS 전체 smoke 통과 1012·실패 0(861초). 문서만 바꿔 독립 검증 없음, Ubuntu 미실행. 12-22 15:26 일반 push `3ee5477..02ae26b`. 이 저장소 `.agents` 사본 987748d → 02ae26b, `AGENTS.md` 표시 블록 한 줄은 HARNESS-SYNC a14bd36(로컬, push는 사용자 답 대기) |
+| LIB-01 | 공통 지침 | worker-1·t4g | 완료(원격 main 02ae26b) | 없음 | `core/AGENTS.core.md:13`에 "라이브러리" 한 줄(확인 줄 아래, 도구 이름 없음). 02ae26b macOS 전체 smoke 통과 1012·실패 0(861초). 문서만 바꿔 독립 검증 없음, Ubuntu 미실행. 12-22 15:26 일반 push `3ee5477..02ae26b`. 이 저장소 `.agents` 사본 987748d → 02ae26b, `AGENTS.md` 표시 블록 한 줄은 HARNESS-SYNC a14bd36(12-22 15:29 상태 커밋과 함께 일반 push `02ae26b..e72eeb5`, 사용자 결정대로 smoke는 다시 돌리지 않음) |
+| INTENT-01 | 의도 문서 | worker-1·t4g | 병합 지시(de6084f) | 없음 | 사용자가 승인한 수정안(12-22 15:28)으로 `intent.md`를 바꿈: 목적에 고도화, Ubuntu·macOS 지원, 복잡한 로직은 Python, push는 승인한 작업에 한해 일반 push, 끝난 복구 작업의 일회성 내용 삭제. 문서 한 파일. 이 수정의 push는 병합 뒤 사용자에게 묻는다 |
 | SMOKE-PY-01 | smoke-py | worker-1·t4g | 진행 | 없음 | Python 시험 집계 기반 + bash-guard 3개 절 이식. 계획은 [작업 계획](work-plan.md) 맨 위 시작 계약 |
 | SMOKE-PY-02 | smoke-py | worker-1(예약) | 대기 | SMOKE-PY-01 | role-guard·되풀이 오류 세기·잠금 절 이식 |
 
@@ -46,7 +47,6 @@
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-01 | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-22 15:32 | SMOKE-PY-01 `[완료]` | 18:30 (예측 2시간: 구현 + macOS smoke 약 14분 2~3회 + Ubuntu 약 11분 + 독립 검증. 근거: SMOKE-MAC-01이 한 줄 수정에 80분) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
-| HARNESS-SYNC a14bd36 | 사용자 결정: `AGENTS.md` 한 줄짜리 sync 커밋을 지금 push할지, SMOKE-PY-01 push 때 함께 올릴지 | 12-22 15:28 | 사용자 답 | 없음. 결정 없이 할 수 있는 일: SMOKE-PY-01 전부(어느 쪽이든 다음 push에 함께 올라감) | 답대로 worker-1에 지시 |
 
 ## 알림 요청
 
