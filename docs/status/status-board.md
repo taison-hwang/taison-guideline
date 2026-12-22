@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-22T14:56:00+09:00
+갱신: 2026-12-22T15:12:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -35,22 +35,21 @@
 | REFACTOR-01 | 리팩터링 | 단일 세션(refactor/clean-code) | 원격 main 반영(d904786) | 없음 | 9348c1d 위 커밋 139개(병합 커밋 제외), 검사한 커밋 56872a8. 전체 smoke 1014/0(단독 실행). 구현과 따로 띄운 리뷰어 여덟이 리팩터링 전 판과 견줘 찾은 차이는 되돌리거나 문서에 적었다. Python 3.9와 macOS, 실제 herdr 세션에서는 미확인(이 기계는 Linux·Python 3.14, 3.9는 문법 검사만). [리뷰와 남은 결함](../reviews/2026-12-19-refactor-review.md) |
 | OPS-1220 | 운영 개선 | 단일 세션 | 완료(2026-12-20 원격 main 반영. 이 저장소·zip-viewer·uni-auth에 2e8bb60 sync, 로컬 커밋) | 없음 | 무관한 배정 막기(`HERDR_ASSIGN_GATE`), 모델 한도 시 하위 모델 전환, 뒤에서 띄운 세션의 색, 하네스 오류 기록 지침. 실제 Claude Code 2.1.353·Codex 세션에서 정리·반려·붙어 온 메시지·모델 전환을 확인. 실제 Fable 한도 오류가 났을 때의 전환은 미확인(기록된 오류 문구로만 시험). 검사한 커밋 a5a8efd, 전체 smoke 통과 1019, 실패 0. 독립 리뷰 2회(지적 반영). 한 입력으로 묶여 온 메시지를 나누는 것은 단위 테스트와 흉내 화면으로만 확인. sync한 세 프로젝트의 `harness.env` 모델 설명은 고쳤다. 남은 결함(낮음): `herdr_lib.lock`은 잠금의 상위 폴더가 사라지면 끝없이 기다린다(시험이 임시 폴더를 지운 뒤 남은 `herdr-requeue` 2개로 확인. 실제 handoff 폴더는 지우지 않아 운영 영향은 없을 것으로 추론) |
 | HS-01 | 하네스 사본 갱신 | worker-1·t4g | 완료(커밋 없음) | 없음 | `bin/harness sync`로 `.agents` 사본 ead5e74 → ce227e8. 바뀐 23개(bin 15, hooks 8)는 모두 `.gitignore`의 설치 산출물이라 커밋할 변경이 없다. 감시자 pid 40270(셸 판) → 60115(Python 판). 사용자 파일 해시 그대로. herdr-check는 ce227e8의 12-18 PASS 기록을 다시 씀 |
-| HS-PUSH-2 | 원격 맞추기 | worker-1·t4g | push 대기(SMOKE-MAC-01 병합 뒤) | HS-01 | 7972304를 origin/main 29b02b8 위로 rebase해 987748d(되돌리기 브랜치 `pre-rebase-7972304`). `.agents` 사본 ce227e8 → 987748d, 감시자 60115 → 66039. 987748d 전체 smoke 통과 1009·실패 3(bash-guard 절, 원인은 SMOKE-MAC-01)이라 push하지 않음. 사용자 결정 A(12-22 13:38): SMOKE-MAC-01 병합 뒤 상태 커밋과 함께 일반 push |
-| SMOKE-MAC-01 | OS 호환 | worker-1·t4g | 병합 지시(1536d23) | HS-PUSH-2 | 두 OS에서 실제로 깨진 곳 둘을 고침: `tests/smoke.sh` `fixed()` 기본값(bash 3.2.57에서 `{\}`가 됨), `tests/test_model_step_down.py` `wait_sent()`(macOS에서 간헐 실패하던 경쟁 조건). core·bin 변경 없음. 1536d23에서 macOS 전체 smoke 통과 1012·실패 0(811초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(614초), 독립 검증 3번째 PASS. 미확인: Ubuntu의 systemd 경로·실제 herdr/hc 세션, x86_64와 24.04 밖의 판 |
-| LIB-01 | 공통 지침 | worker-1·t4g(예약) | 대기 | SMOKE-MAC-01 push 뒤 | 순서 2. core의 하네스 기본 규칙에 도구 중립 한 줄(외부 라이브러리·SDK·CLI의 API는 프로젝트가 쓰는 버전의 문서나 소스로 확인). 로컬 main 커밋까지. `.agents` sync와 push는 따로 승인 |
+| HS-PUSH-2 | 원격 맞추기 | worker-1·t4g | 완료(원격 main 3ee5477) | HS-01 | 7972304를 origin/main 29b02b8 위로 rebase해 987748d(되돌리기 브랜치 `pre-rebase-7972304`). `.agents` 사본 ce227e8 → 987748d, 감시자 60115 → 66039. 987748d 전체 smoke 통과 1009·실패 3(bash-guard 절, 원인은 SMOKE-MAC-01)이라 push하지 않음. 사용자 결정 A(12-22 13:38): SMOKE-MAC-01 병합 뒤 상태 커밋과 함께 일반 push |
+| SMOKE-MAC-01 | OS 호환 | worker-1·t4g | 완료(원격 main 3ee5477) | HS-PUSH-2 | 두 OS에서 실제로 깨진 곳 둘을 고침: `tests/smoke.sh` `fixed()` 기본값(bash 3.2.57에서 `{\}`가 됨), `tests/test_model_step_down.py` `wait_sent()`(macOS에서 간헐 실패하던 경쟁 조건). core·bin 변경 없음. 1536d23에서 macOS 전체 smoke 통과 1012·실패 0(811초), Ubuntu 24.04 컨테이너 통과 1017·실패 0(614초), 독립 검증 3번째 PASS. 미확인: Ubuntu의 systemd 경로·실제 herdr/hc 세션, x86_64와 24.04 밖의 판. main 위로 rebase해 3ee5477로 병합(패치 동일), 3ee5477 macOS 전체 smoke 통과 1012·실패 0(810초). 12-22 15:08 일반 push `29b02b8..3ee5477` |
+| LIB-01 | 공통 지침 | worker-1·t4g | 진행 | 없음 | 순서 2. core의 하네스 기본 규칙에 도구 중립 한 줄(외부 라이브러리·SDK·CLI의 API는 프로젝트가 쓰는 버전의 문서나 소스로 확인). 로컬 main 커밋까지. `.agents` sync와 push는 따로 승인 |
 | SMOKE-PY | smoke-py | worker-1(예약, 정리 후) | 계획 중 | LIB-01 뒤 | 순서 3. `tests/smoke.sh`의 점진적 Python 이식. 1단계 후보는 Python 시험 집계 기반과 bash-guard 3개 절. 단계마다 두 OS 실패 0·독립 검증 PASS 뒤 로컬 병합, push는 단계마다 승인. 계획은 SMOKE-MAC-01 병합 뒤 작업 계획에 적는다 |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
-| HS-PUSH-2 | 검사: worker-1(t4g) SMOKE-MAC-01의 두 OS 전체 smoke·독립 검증 | 12-22 13:40 | SMOKE-MAC-01 `[병합완료]` | 15:45 (예측 80분: macOS smoke 954초 1~2회 + Ubuntu 컨테이너 smoke + 독립 검증) | `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
+| LIB-01 | 세션: worker-1(t4g) 구현·전체 smoke | 12-22 15:12 | LIB-01 `[완료]` | 16:10 (예측 35분: 한 줄 수정 + macOS 전체 smoke 810초, 1.5배 이상) | `hc read t4g`로 진행 확인 |
 
 ## 알림 요청
 
 | 작업 ID 또는 조건 | 요청 시각 | 풀릴 조건 |
 | --- | --- | --- |
-| SMOKE-MAC-01 | 2026-12-22 13:49 | 병합과 원격 push까지 끝남. 그 전에 `[차단]`·`[승인요청]`이 생기면 그때도 바로 알린다 |
 | LIB-01 | 2026-12-22 14:04 | 로컬 main 병합·원격 push·이 저장소 `.agents` 사본 sync까지 끝남. 그 전에 `[차단]`·`[승인요청]`이 생기면 그때도 바로 알린다 |
 | SMOKE-PY 각 단계 | 2026-12-22 13:52 | 단계마다 병합·push 결과를 `[답변] 알림:`으로 보낸다. 범위가 커지거나 조건을 못 채우면 `[승인요청]` |
 
