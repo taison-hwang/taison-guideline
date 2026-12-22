@@ -132,8 +132,13 @@ class LauncherCase(HarnessCase):
         env.write_text(re.sub(r"(?m)^(HERDR_[A-Z_]*_(?:TOOL|MODEL|EFFORT))=.*$", r"\1=", read(env)), encoding="utf-8")
 
     def settings(self, **values):
+        """harness.env의 칸을 바꾼다. 뒤의 줄이 이기므로 같은 칸이 여러 줄이면(smoke의 설치 절이 $P에 한 줄 덧붙인다) 모두 바꾼다"""
+        env = self.project / ".agents/harness.env"
+        text = read(env)
         for name, value in values.items():
-            set_setting(self.project, name, value)
+            text, changed = re.subn(r"(?m)^%s=.*$" % name, "%s=%s" % (name, value), text)
+            self.assertGreater(changed, 0, name)
+        env.write_text(text, encoding="utf-8")
 
     def terminals(self, *roles):
         """떠 있는 세션을 그 역할들로 정한다. 주소는 t1부터다"""

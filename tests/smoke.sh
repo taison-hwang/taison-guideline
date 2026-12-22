@@ -1834,13 +1834,15 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_flow_report.py"
 
 echo "== 워커 정원"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_worker_quota.py"
+set_env 's/^HERDR_MAX_WORKERS=.*/HERDR_MAX_WORKERS=3/' "$P/.agents/harness.env" # 뒤 절들이 받는 값
 
 echo "== 실행기"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_session_launcher.py"
 S="$P/.agents/bin/herdr-session" # 뒤 절들이 부르는 실행기
-# 뒤 절들은 커밋과 worktree(w)가 있는 $P를 받는다
+# 뒤 절들은 커밋과 worktree(w)가 있고 역할 설정은 빈 $P를 받는다
 git -C "$P" add -A >/dev/null; git -C "$P" -c user.email=t@t -c user.name=t commit -qm init
 git -C "$P" worktree add -q docs/.worktrees/w -b w
+set_env 's/^\(HERDR_[A-Z]*_TOOL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_MODEL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_EFFORT\)=.*/\1=/' "$P/.agents/harness.env"
 
 echo "== Codex Orchestrator 기본 Astra, 한도가 차면 Sol/high"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_codex_limit.py"
