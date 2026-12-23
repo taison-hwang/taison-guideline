@@ -37,6 +37,10 @@ class GateTest(installed.CheckCase):
         self.assertIn(reason, err)
         self.assert_not_sent(message.split()[1])
 
+    def assert_checked(self):
+        code, out, err = self.check(cwd=self.work)
+        self.assertEqual(code, 0, out + err)
+
     def runs_of_check(self, folder=None):
         count = (folder or self.work) / "count.log"
         return len(read(count).splitlines()) if count.exists() else 0
@@ -59,7 +63,7 @@ class GateTest(installed.CheckCase):
         self.failed()
         head = self.commit(self.work, {"fail.flag": None})
         (self.work / "count.log").unlink()
-        self.assertEqual(self.check(cwd=self.work)[0], 0)
+        self.assert_checked()
         self.done("[완료] A-06 x")
         return head
 
@@ -129,7 +133,7 @@ class GateTest(installed.CheckCase):
     def test_passed_commit_is_checked(self):
         """이미 통과한 커밋은 herdr-check를 다시 불러도 돌지 않음"""
         self.fixed()
-        self.assertEqual(self.check(cwd=self.work)[0], 0)
+        self.assert_checked()
         self.assertEqual(self.runs_of_check(), 1)
 
     def test_orchestrator(self):

@@ -68,7 +68,8 @@ class ClosedOutputTest(installed.CheckCase):
     def committed(self, name):
         """앞 커밋이 검사를 통과한 뒤 커밋이 하나 더 있는 작업 worktree"""
         work = self.worktree(name)
-        self.assertEqual(self.check(cwd=work)[0], 0)
+        code, out, err = self.check(cwd=work)
+        self.assertEqual(code, 0, out + err)
         self.commit(work, {name + ".txt": "x\n"})
         return work
 
