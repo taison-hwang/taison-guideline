@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# herdr-clear가 정리할 세션(t61) 하나를 답한다. wait는 기다리는 동안 턴이 끝난 세션을, keys는 /clear가 적용돼 SessionStart hook이
+# source=clear로 불린 세션을 흉내 낸다. 상태는 이 파일 옆의 파일로 정한다.
+#   status      get이 내는 JSON
+#   after-wait  있으면 wait 뒤의 status가 된다
+#   hook        keys가 부르는 session-start.sh의 경로. no-hook이 있으면 부르지 않는다
+#   source      있으면 clear 대신 그 source로 불린다(/clear는 적용되지 않고 다른 일로 hook이 불림)
+#   term        있으면 hook이 그 터미널에서 불린다(같은 역할의 다른 터미널이 그때 정리됨)
+#   slow-wait   있으면 wait가 --timeout(없으면 20초)만큼 걸린다
+#   slow-keys   있으면 keys가 그 초만큼 걸린 뒤에 hook이 불린다
+#   slow-read   있으면 read가 5초 걸린다. read-fails가 있으면 실패한다. 화면은 screen이다
+# keys가 불린 때와 hook이 끝난 때는 keys-began·keys-ended의 시각으로 남긴다
+echo "$*" >>"@LOG@"
+here="${0%/*}"
+case "$1" in
+  ls) echo '{"terminals":[{"address":"t61","state":"live","created_ms":5}]}' ;;
+  get) cat "$here/status" ;;
+  wait) if [ -e "$here/slow-wait" ]; then t=20; [ "${3:-}" = --timeout ] && t="$4"; sleep "$t"; fi
+    [ ! -e "$here/after-wait" ] || mv "$here/after-wait" "$here/status" ;;
+  keys) : >"$here/keys-began"
+    [ ! -e "$here/slow-keys" ] || sleep "$(cat "$here/slow-keys")"
+    [ -e "$here/no-hook" ] || printf '{"source":"%s","session_id":"cl-1"}' "$(cat "$here/source" 2>/dev/null || echo clear)" |
+      HC_TERMINAL_ID="$(cat "$here/term" 2>/dev/null || echo "$2")" HERDR_TOOL=claude HERDR_ROLE=orchestrator HERDR_PROJECT=demo "$(cat "$here/hook")" >/dev/null
+    : >"$here/keys-ended" ;;
+  read) [ ! -e "$here/read-fails" ] || exit 1; [ ! -e "$here/slow-read" ] || sleep 5; cat "$here/screen" 2>/dev/null || : ;;
+esac

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+echo "$*" >>"@LOG@"
+case "$1" in
+  ls) case "$*" in *role=commander*) echo '{"terminals":[{"address":"t7"}]}' ;; *role=orchestrator*) echo '{"terminals":[{"address":"t9","state":"live","created_ms":5}]}' ;; *) echo '{"terminals":[]}' ;; esac ;;
+  get) echo '{}' ;;
+esac

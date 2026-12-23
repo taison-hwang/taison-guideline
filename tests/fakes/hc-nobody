@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "$*" >>"@LOG@"
+case "$1" in ls) echo '{"terminals":[]}' ;; get) echo '{}' ;; esac

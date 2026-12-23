@@ -302,6 +302,10 @@ class CheckCase(HarnessCase):
         self.assertEqual((code, err), (0, ""), out)
         return json.loads(out) if out else None
 
+    def hook(self, name, data, *args, **options):
+        """설치본의 hook에 그 JSON을 표준 입력으로 준 (끝 코드, 표준 출력, 표준 오류)"""
+        return self.call("hooks/" + name, *args, stdin=json.dumps(data, ensure_ascii=False), **options)
+
     def sent(self, address, text=""):
         """가짜 hc가 그 터미널로 보낸 글 가운데 그 글이 든 것"""
         head = "send %s " % address
@@ -361,6 +365,12 @@ def wait_until(what, condition):
         if time.monotonic() > deadline:
             raise AssertionError("%d초 안에 되지 않았다: %s" % (WAIT_SECONDS, what))
         time.sleep(0.05)
+
+
+def next_second():
+    """초가 바뀔 때까지 기다린다. 초 단위로 적는 두 기록의 앞뒤가 갈리게 할 때 쓴다"""
+    now = int(time.time())
+    wait_until("다음 초", lambda: int(time.time()) > now)
 
 
 def until_exists(path):
