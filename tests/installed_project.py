@@ -358,14 +358,15 @@ class CheckCase(HarnessCase):
 
 
 class Late(AssertionError):
-    """되기는 했지만 한도보다 늦었다"""
+    """몇 초 안에 되어 있어야 할 것이 아직 되지 않았다"""
 
 
 class VerifyCase(CheckCase):
     """독립 검증이 붙는 보고. 워커 세션의 도구와 검증 도구는 codex이고, 그 자리에 tests/fakes/codex를 둔다: 부른 인자를
     agent/agent.log에, 받은 지시를 agent/prompt.last에 남기고 answer로 정한 판정을 쓴다. 대체 도구는 없다.
 
-    기다림마다 한도가 있다(within, by_then). 늦으면 기계가 느린 순간일 수 있어 임시 폴더를 새로 만들어 처음부터 다시 본다. 늘 늦으면 실패한다"""
+    기다림마다 한도가 있다. 10초 이상인 한도(within)를 넘기면 곧바로 실패한다. 다시 보면 가끔 멈추는 고장을 놓친다.
+    몇 초 안에 되어 있어야 하는 것(by_then)은 기계가 느린 순간일 수 있어 임시 폴더를 새로 만들어 처음부터 다시 본다. 늘 늦으면 실패한다"""
     ROLE, TERMINAL, CACHE = "worker-13", "t13", "cache"
     TRIES = 3
 
@@ -486,7 +487,7 @@ class VerifyCase(CheckCase):
             raise AssertionError("\n".join([str(error)] + ["== %s\n%s" % (out.name, read(out)) for out in outs])) from None
         took = time.monotonic() - start
         if took > seconds:
-            raise Late("%d초 한도에 %.1f초 걸렸다: %s" % (seconds, took, what))
+            raise AssertionError("%d초 한도에 %.1f초 걸렸다: %s\n%s" % (seconds, took, what, read(self.hc_log)))
         return value
 
     def by_then(self, ready, what):
