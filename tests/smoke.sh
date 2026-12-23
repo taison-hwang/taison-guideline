@@ -1961,151 +1961,15 @@ echo "== Orchestrator 역할 경계(role-guard)"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_role_guard.py"
 
 echo "== 병합 방식(HERDR_MERGE_MODE: auto·approve·user)"
-RG="$P/.agents/hooks/role-guard.py"
-# rg <역할> <도구> <명령|경로>: 막으면 끝 코드 2
-rg() {
-  local j
-  case "$2" in
-    Bash | apply_patch) j="$(jq -nc --arg t "$2" --arg c "$3" --arg d "$P" '{tool_name:$t,cwd:$d,tool_input:{command:$c}}')" ;;
-    *) j="$(jq -nc --arg t "$2" --arg f "$3" --arg d "$P" '{tool_name:$t,cwd:$d,tool_input:{file_path:$f}}')" ;;
-  esac
-  printf '%s' "$j" | HERDR_ROLE="$1" python3 "$RG" 2>/dev/null
-}
-rblocks() { rg orchestrator "$@"; [ $? -eq 2 ]; }
-mkdir -p "$WORK/stubm"
-cat >"$WORK/stubm/hc" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >>"$WORK/hcm.log"
-case "\$1" in
-  ls) case "\$*" in *role=orchestrator*) echo '{"terminals":[{"address":"t9"}]}' ;; *role=commander*) echo '{"terminals":[{"address":"t8"}]}' ;; *) echo '{"terminals":[]}' ;; esac ;;
-  get) echo '{}' ;;
-esac
-EOF
-chmod +x "$WORK/stubm/hc"
-MR="$P/.agents/bin/herdr-report"; MC="$P/.agents/bin/herdr-check"; MT="$P/.agents/hooks/worker-turn.sh"
-MD="$HOME/.claude/herdr/handoff/mmdemo"; rm -rf "$MD"
-M="$WORK/mm"; MB="$WORK/mm-remote.git"
-git init -q -b main "$M"; git -C "$M" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
-git init -q --bare "$MB"; git -C "$M" remote add origin "$MB"; git -C "$M" push -q origin main 2>/dev/null
-mm_env() { set_env "s/^HERDR_MERGE_MODE=.*/HERDR_MERGE_MODE=$1/" "$P/.agents/harness.env"; }
-mm() { (cd "$1" && PATH="$WORK/stubm:$PATH" HERDR_ROLE="${MROLE:-worker-1}" HERDR_PROJECT=mmdemo "$MR" "$2" 2>&1); }
-mm_old="$(grep '^HERDR_CHECK_CMD=\|^HERDR_VERIFY_CODE=\|^HERDR_NOTIFY_CMD=' "$P/.agents/harness.env")"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD="echo run >>..\/mm-check.log"/; s/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
-set_env "s|^HERDR_NOTIFY_CMD=.*|HERDR_NOTIFY_CMD='printf \"%s\\\\n\" \"\$HERDR_NOTIFY_TITLE\" >>$WORK/mm-push.log'|" "$P/.agents/harness.env"
-check "병합 방식 설정 칸이 있고 기본은 비움(auto)" "grep -q '^HERDR_MERGE_MODE=$' '$ROOT/templates/harness.env' && grep -q '^HERDR_MERGE_MODE=$' '$P/.agents/harness.env'"
-git -C "$M" worktree add -q "$WORK/mm-wt" -b mm1; echo a >"$WORK/mm-wt/a.txt"; git -C "$WORK/mm-wt" add -A; git -C "$WORK/mm-wt" -c user.email=t@t -c user.name=t commit -q -m a
-m1="$(git -C "$WORK/mm-wt" rev-parse HEAD)"; (cd "$WORK/mm-wt" && HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MC" >/dev/null 2>&1)
-mm_env usr; : >"$WORK/hcm.log"
-out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
-check "모르는 병합 방식이면 [병합대기]·[병합완료]를 보내지 않음(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q 'HERDR_MERGE_MODE=usr' && ! grep -q 'send' '$WORK/hcm.log'"
-mm_env ''; out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
-check "auto(빈 값)에서는 [병합대기]를 받지 않음(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '병합완료' && ! grep -q 'send' '$WORK/hcm.log'"
-mm_env user
-git -C "$M" merge -q --ff-only mm1; out="$(mm "$M" "[병합완료] M-01 ${m1:0:12} x")"; rc=$?
-check "user에서는 워커의 [병합완료]를 받지 않음(끝 코드 2)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '병합대기' && ! grep -q 'send' '$WORK/hcm.log'"
-git -C "$M" reset -q --hard HEAD~1
-echo b >"$M/b.txt"; git -C "$M" add b.txt; git -C "$M" -c user.email=t@t -c user.name=t commit -q -m b
-out="$(mm "$M" "[완료] M-02 x")"; rc=$?
-check "user에서는 메인 체크아웃(기본 브랜치)의 [완료]를 받지 않음" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '작업 브랜치' && ! grep -q 'send' '$WORK/hcm.log'"
-git -C "$M" reset -q --hard HEAD~1
-out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
-check "user: 원격에 올리지 않은 브랜치는 [병합대기]를 보내지 않음" "[ $rc = 1 ] && printf '%s' \"\$out\" | grep -q 'git push -u origin mm1' && ! grep -q 'send' '$WORK/hcm.log'"
-git -C "$WORK/mm-wt" push -q -u origin mm1 2>/dev/null
-out="$(mm "$WORK/mm-wt" "[병합대기] M-01 mm1 x")"; rc=$?
-check "user: 올린 브랜치의 [병합대기]는 그 SHA의 전체 검사 PASS를 붙여 보냄" "[ $rc = 0 ] && grep -q \"send t9 \\[병합대기\\] M-01 mm1 x · 검사 PASS $m1\" '$WORK/hcm.log'"
-echo c >"$WORK/mm-wt/c.txt"; git -C "$WORK/mm-wt" add -A; git -C "$WORK/mm-wt" -c user.email=t@t -c user.name=t commit -q -m c; git -C "$WORK/mm-wt" push -q 2>/dev/null
-m2="$(git -C "$WORK/mm-wt" rev-parse HEAD)"; : >"$WORK/hcm.log"
-mm "$WORK/mm-wt" "[병합대기] M-03 mm1 y" >/dev/null
-for _ in $(seq 1 100); do grep -q 'send t9 \[병합대기\] M-03' "$WORK/hcm.log" && break; sleep 0.2; done
-check "user: 검사 기록이 없는 SHA는 사용자에게 넘기기 전에 전체 검사를 뒤에서 돌리고 PASS면 [병합대기]" "grep -q \"send t9 \\[병합대기\\] M-03 mm1 y · 검사 PASS $m2\" '$WORK/hcm.log'"
-set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=1/' "$P/.agents/harness.env"; : >"$WORK/hcm.log"
-printf '{"prompt":"<hc from=\\"t1\\">[배정] M-04 등급: 경량 — 문구\\n수용 기준: 문구가 바뀐다"}' | PATH="$WORK/stubm:$PATH" HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start >/dev/null
-out="$(mm "$WORK/mm-wt" "[병합대기] M-04 mm1 z")"; rc=$?
-check "user: 경량 기준 안의 경량 코드 변경은 독립 검증 없이 [병합대기]" "[ $rc = 0 ] && grep -q \"send t9 \\[병합대기\\] M-04 mm1 z · 검사 PASS $m2\" '$WORK/hcm.log'"
-out="$(mm "$WORK/mm-wt" "[병합대기] M-05 mm1 z")"; rc=$?
-check "user: 일반 작업의 코드 변경은 독립 검증 PASS 없이 [병합대기]를 보내지 않음" "[ $rc = 1 ] && printf '%s' \"\$out\" | grep -q '독립 검증 PASS가 없다'"
-set_env 's/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=1/' "$P/.agents/harness.env"
-printf '{"prompt":"<hc from=\\"t1\\">[배정] M-06 등급: 경량 — 문구\\n수용 기준: 문구가 바뀐다"}' | PATH="$WORK/stubm:$PATH" HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start >/dev/null
-out="$(mm "$WORK/mm-wt" "[병합대기] M-06 mm1 z")"; rc=$?
-check "user: 바뀐 줄이 경량 상한을 넘은 경량은 독립 검증 PASS 없이 [병합대기]를 보내지 않음" "[ $rc = 1 ] && printf '%s' \"\$out\" | grep -q '독립 검증 PASS가 없다'"
-set_env 's/^HERDR_LIGHT_MAX_LINES=.*/HERDR_LIGHT_MAX_LINES=150/' "$P/.agents/harness.env"
-set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
-: >"$WORK/mm-push.log"; printf '#!/bin/sh\nexit 0\n' >"$WORK/stubm/herdr"; cp "$WORK/stubm/herdr" "$WORK/stubm/notify-send"; chmod +x "$WORK/stubm/herdr" "$WORK/stubm/notify-send"
-(cd "$M" && PATH="$WORK/stubm:$PATH" HERDR_TESTING=0 HERDR_NOTIFY=1 HERDR_ROLE=orchestrator HERDR_PROJECT=mmdemo "$MR" "[병합대기] M-01 PR mm1, 사용자 병합 필요" >/dev/null 2>&1)
-rm -f "$WORK/stubm/herdr" "$WORK/stubm/notify-send"
-check "Orchestrator가 Commander에 보낸 [병합대기]는 사용자에게도 알림" "grep -q 'send t8 \[병합대기\] M-01' '$WORK/hcm.log' && grep -q '병합대기' '$WORK/mm-push.log'"
-mm_env approve; : >"$WORK/hcm.log"
-git -C "$M" merge -q --ff-only mm1
-printf '%s\n' '{"prompt":"[병합] M-01 순서 1"}' | HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start
-out="$(mm "$M" "[병합완료] M-01 ${m2:0:12} x")"; rc=$?
-check "approve: 받은 [병합]에 승인 줄이 없으면 [병합완료]를 보내지 않음" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '승인:' && ! grep -q 'send' '$WORK/hcm.log'"
-printf '%s\n' '{"prompt":"[병합] M-01 순서 1\n승인: 사용자 12-03 10:00 Commander 전달"}' | HERDR_ROLE=worker-1 HERDR_PROJECT=mmdemo "$MT" start
-out="$(mm "$M" "[병합완료] M-01 ${m2:0:12} x")"; rc=$?
-check "approve: 승인 줄이 있는 [병합] 뒤의 [병합완료]는 보냄" "[ $rc = 0 ] && grep -q \"send t9 \\[병합완료\\] M-01 ${m2:0:12} x\" '$WORK/hcm.log'"
-out="$(mm "$M" "[병합완료] M-01, ${m2:0:12} x")"; rc=$?
-check "approve: 작업 ID 뒤 쉼표가 붙어도 같은 작업의 승인 줄을 찾음" "[ $rc = 0 ]"
-echo d >"$M/d.txt"; git -C "$M" add d.txt; git -C "$M" -c user.email=t@t -c user.name=t commit -q -m d
-out="$(mm "$M" "[완료] M-04 x")"; rc=$?
-check "approve: 메인 체크아웃(기본 브랜치)의 [완료]는 받지 않음(승인 없이 들어감)" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '작업 브랜치'"
-git -C "$M" reset -q --hard HEAD~1
-mm_env user; printf 'MM_X="${MM_UNSET_X}"\n' >"$WORK/mm-env.tmp"; cat "$P/.agents/harness.env" >>"$WORK/mm-env.tmp"; cp "$P/.agents/harness.env" "$WORK/mm-env.keep"; cp "$WORK/mm-env.tmp" "$P/.agents/harness.env"
-out="$(mm "$M" "[병합완료] M-01 ${m2:0:12} x")"; rc=$?
-check "harness.env에 정의 안 된 변수가 앞에 있어도 user를 auto로 잘못 읽지 않음" "[ $rc = 2 ] && printf '%s' \"\$out\" | grep -q '병합대기'"
-cp "$WORK/mm-env.keep" "$P/.agents/harness.env"
-mm_env ''
-check "역할 경계 auto: 상태판 커밋과 [병합] 지시는 통과" "rg orchestrator Bash 'git add docs/status/work-plan.md && git commit -q -m s' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1\"'"
-mm_env approve
-check "역할 경계 approve: 승인 줄 없는 [병합] 지시를 막고, 있으면 통과" "rblocks Bash 'hc send t1 \"[병합] A-01 순서 1\"' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1 승인: 사용자 12-03 10:00\"'"
-check "역할 경계 approve: [병합]으로 시작하지 않는 메시지는 통과, 읽을 수 없는 메시지(변수·명령 치환)의 hc send는 막음" "rg orchestrator Bash 'hc send w1 \"[진행] [병합]은 내일\"' && rblocks Bash 'm=\"[병합] A-01\"; hc send w1 \"\$m\"' && rblocks Bash 'hc send w1 \"\$(cat f)\"'"
-mm_env user
-check "역할 경계 user: 상태판도 커밋하지 않음([병합] 지시는 통과)" "rblocks Bash 'git add docs/status/work-plan.md && git commit -q -m s' && rg orchestrator Bash 'hc send t1 \"[병합] A-01 순서 1\"'"
-check "역할 경계 user: 커밋이 아닌 git 명령과 메시지 안의 'git commit' 글은 통과" "rg orchestrator Bash 'git log --grep commit -3' && rg orchestrator Bash 'hc send w1 \"[배정] A-01 git commit 후 보고\"'"
-mm_env bogus
-check "역할 경계: 모르는 병합 방식이면 커밋과 [병합] 지시를 막음" "rblocks Bash 'git commit -q -m s' && rblocks Bash 'hc send t1 \"[병합] A-01\"'"
-mm_env ''
-printf '%s\n' "$mm_old" | while IFS= read -r l; do k="${l%%=*}"; set_env "s|^$k=.*|$(printf '%s' "$l" | sed 's/[&|]/\\&/g')|" "$P/.agents/harness.env"; done
-
-AD="$HOME/.claude/herdr/handoff/auditdemo"; rm -rf "$AD"; mkdir -p "$AD" "$WORK/audit"
-printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n' >"$AD/sessions.tsv"
-tu() { jq -nc --arg ts "$1" --arg n "$2" --argjson i "$3" '{type:"assistant",timestamp:$ts,cwd:"/r",message:{content:[{type:"tool_use",id:"x",name:$n,input:$i}]}}'; }
-{
-  tu 2026-11-10T01:00:00Z Edit '{"file_path":"/r/src/a.go"}'
-  tu 2026-11-10T01:01:00Z Edit '{"file_path":"/r/docs/status/status-board.md"}'
-  tu 2026-11-10T01:02:00Z Bash '{"command":"go test ./..."}'
-  tu 2026-11-10T01:03:00Z Bash '{"command":"hc send t1 \"go test 하고 [완료]\""}'
-  tu 2026-11-10T01:04:00Z Read '{"file_path":"/r/src/a.go"}'
-  tu 2026-11-12T01:00:00Z Bash '{"command":"git merge --ff-only b"}'
-} >"$WORK/audit/o1.jsonl"
-tu 2026-11-10T02:00:00Z Bash '{"command":"make check"}' >"$WORK/audit/w1.jsonl"
-CXA="$HOME/.codex/sessions/2026/11/10"; mkdir -p "$CXA"
-{
-  echo '{"type":"turn_context","payload":{"cwd":"/r","model":"m"}}'
-  jq -nc --arg i 'text(await tools.exec_command({cmd:"cargo test --all","max_output_tokens":100}));
-text(await tools.apply_patch("*** Begin Patch\n*** Update File: /r/src/b.rs\n@@\n-a\n+b\n*** End Patch\n"));
-text(await tools.exec_command({cmd:"git log --oneline -3"}));' '{type:"response_item",timestamp:"2026-11-10T03:00:00Z",payload:{type:"custom_tool_call",name:"exec",input:$i}}'
-} >"$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
-printf '1\tx\torchestrator\tclaude\tm\to1\tstartup\t%s\n' "$WORK/audit/o1.jsonl" >>"$AD/sessions.tsv"
-printf '1\tx\tworker-1\tclaude\tm\tw1\tstartup\t%s\n' "$WORK/audit/w1.jsonl" >>"$AD/sessions.tsv"
-printf '1\tx\torchestrator\tcodex\tm\tcx-audit\tstartup\t\n' >>"$AD/sessions.tsv"
-aud() { "$P/.agents/bin/herdr-usage" --project auditdemo "$@"; }
-out="$(aud --audit --tsv)"
-kinds() { printf '%s\n' "$out" | sed 1d | cut -f3 | sort | tr '\n' ' '; }
-check "측정: Claude·Codex Orchestrator 기록에서 위반을 hook 규칙으로 센다(워커·메시지 안 명령·상태판 제외)" "[ \"\$(kinds)\" = 'check check edit edit git ' ] && ! printf '%s\n' \"\$out\" | grep -q 'make check'"
-check "측정: 코드 직접 읽기는 참고로 따로 센다" "aud --audit | grep -q '코드 파일 직접 읽기: 1번 · 세션 1개'"
-out="$(aud --audit --tsv --since 2026-11-11)"
-check "측정: --since 뒤만" "[ \"\$(kinds)\" = 'git ' ]"
-check "측정은 hook 디렉터리에 __pycache__를 남기지 않음" "[ ! -e '$P/.agents/hooks/__pycache__' ]"
-check "hook·명령을 돌린 뒤에도 .agents/bin에 __pycache__가 없음(herdr_lib를 가져다 쓰는 쪽이 바이트코드를 쓰지 않음)" "[ ! -e '$P/.agents/bin/__pycache__' ]"
-check "측정: 다른 역할도 잴 수 있음" "aud --audit worker-1 --tsv | grep -q 'make check'"
-check "Orchestrator는 완료 선언 때 역할 경계를 잰다" "grep -q 'herdr-usage --audit --since' '$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md'"
-rm -rf "$AD" "$CXA/rollout-2026-11-10T03-00-00-cx-audit.jsonl"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_merge_mode.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_role_audit.py"
 
 check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 -B '$ROOT/tests/test_verify_agent_lifecycle.py'"
 check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "python3 -B '$ROOT/tests/test_end_report.py' >/dev/null 2>&1"
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_lifecycle.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
