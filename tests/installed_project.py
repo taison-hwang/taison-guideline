@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -394,6 +395,12 @@ class VerifyCase(CheckCase):
         self.settings(HERDR_CHECK_CMD='"test ! -e broken.txt"', HERDR_WORKER_TOOL="", HERDR_WORKER_MODEL="", HERDR_WORKER_EFFORT="",
                       HERDR_VERIFIER_TOOL="codex", HERDR_VERIFIER_MODEL="gpt-x", HERDR_VERIFIER_EFFORT="high",
                       HERDR_VERIFIER_FALLBACK_TOOL="", HERDR_VERIFIER_FALLBACK_MODEL="", HERDR_VERIFIER_FALLBACK_EFFORT="")
+
+    def spawn(self, *command, **options):
+        """셸처럼 끝난 자식을 곧바로 거둔다. 거두지 않으면 herdr 명령의 kill -0에는 아직 살아 있는 것으로 보인다"""
+        run = super().spawn(*command, **options)
+        threading.Thread(target=run.process.wait, daemon=True).start()
+        return run
 
     def earlier_work(self):
         """이 역할이 앞서 끝낸 다른 작업들의 장부와, 그 커밋에 맞춰 둔 검사용 worktree를 둔다. 앞서 실패한 커밋의 검사 기록도 있다"""
