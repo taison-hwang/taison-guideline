@@ -227,12 +227,19 @@ class DeliveryTest(SameReportCase):
         self.reported("--bg", "[완료] V-41 재시도")
         return head
 
+    def first_claimed(self, message, head):
+        """그 보고가 뒤 실행 표지를 쥐고 0.5초가 지났거나 [진행] 전송이 붙잡힌 때의 (보고, 표지)"""
+        first = self.start("bin/herdr-report", "--bg", "[완료] " + message, cwd=self.work)
+        marks = lambda: list(self.handoff.glob(".worker-13.bg-c-%s-*-%s.run" % (message.split()[0], head[:12])))
+        (mark,) = self.within(30, "첫 보고가 표지를 쥠", marks)
+        self.give(0.5, self.hc_held)
+        return first, mark
+
     def test_first_progress_failed(self):
         """[H-07] 먼저 쥔 요청의 [진행] 전송이 실패하면 기다리던 같은 요청이 띄워 [완료]가 한 번 감"""
         head = self.assigned("V-40", {"i.txt": "i\n"})
         self.hold_hc("[진행] V-40 커밋 %s 검사·독립 검증 중" % head[:12], 2, 1)
-        first = self.start("bin/herdr-report", "--bg", "[완료] V-40 첫", cwd=self.work)
-        self.hc_held()
+        first, _ = self.first_claimed("V-40 첫", head)
         self.reported("--bg", "[완료] V-40 둘째")
         self.assertEqual(first.finish(), 1, first.out + first.err)
         self.within_sent("t9", "[완료] V-40 둘째")
@@ -284,9 +291,7 @@ class DeliveryTest(SameReportCase):
         """[H-07] 먼저 쥔 요청이 [진행]을 오래 보내도 같은 요청은 띄우지 않고 [완료]는 한 번"""
         head = self.assigned("V-44", {"l.txt": "l\n"})
         self.hold_hc("[진행] V-44 커밋 %s 검사·독립 검증 중" % head[:12], 3, 0)
-        first = self.start("bin/herdr-report", "--bg", "[완료] V-44 첫", cwd=self.work)
-        self.hc_held()
-        (mark,) = self.handoff.glob(".worker-13.bg-c-V-44-*-%s.run" % head[:12])
+        first, mark = self.first_claimed("V-44 첫", head)
         old = time.time() - 300
         os.utime(str(mark), (old, old))
         out = self.reported("--bg", "[완료] V-44 둘째")

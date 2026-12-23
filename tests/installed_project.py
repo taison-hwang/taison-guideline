@@ -525,8 +525,8 @@ class VerifyCase(CheckCase):
             (self.agent / name).write_text(str(value), encoding="utf-8")
 
     def hc_held(self):
-        """hold_hc로 정한 전송이 붙잡히기를 기다린다"""
-        wait_until("전송을 붙잡음", lambda: not read(self.agent / "hc.hold"))
+        """hold_hc로 정한 전송이 붙잡혔는지"""
+        return not read(self.agent / "hc.hold")
 
 
 def wait_until(what, condition):
