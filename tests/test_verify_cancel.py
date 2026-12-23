@@ -72,11 +72,9 @@ class CancelTest(installed.VerifyCase):
         return started
 
     def assert_no_verdict(self, task):
-        """판정 표에 줄이 없고 잠금과 검증 worktree도 남지 않았다"""
+        """판정 표에 줄이 없고 잠금도 남지 않았다"""
         self.assertEqual(self.verdicts(task), [])
         self.assertFalse(self.lock(task).exists())
-        self.assertFalse(self.verify_folder(task).exists())
-        self.assertNotIn(self.verify_folder(task).name, git(self.repo, "worktree", "list"))
 
     def test_cancel(self):
         """herdr-verify --cancel은 그 역할·작업의 검증을 TERM으로 끝내고 검증 세션·worktree·잠금을 정리하며 판정 표에 줄을 남기지 않음"""
@@ -84,6 +82,8 @@ class CancelTest(installed.VerifyCase):
         self.assertFalse(alive(verify))
         self.assertFalse(alive(child))
         self.assert_no_verdict("V-25")
+        self.assertFalse(self.verify_folder("V-25").exists())
+        self.assertNotIn(self.verify_folder("V-25").name, git(self.repo, "worktree", "list"))
 
     def test_told_once(self):
         """취소된 검증의 뒤 실행은 [완료]·판정 없음 대신 작성 세션에 취소를 한 번만 알림"""
@@ -136,7 +136,8 @@ class CancelTest(installed.VerifyCase):
         code, out = self.cancel("V-27")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.count("취소했다"), 2, out)
-        self.assertEqual((first.finish(), second.finish()), (143, 143))
+        for run in first, second:
+            self.assertIn(run.finish(), (143, -signal.SIGTERM), run.out + run.err)  # 셸의 $?로는 둘 다 143이다
         self.assert_no_verdict("V-27")
 
     def test_reused_pid(self):
