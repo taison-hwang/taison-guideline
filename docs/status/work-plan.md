@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-23T15:35:00+09:00
+갱신: 2026-12-23T20:20:00+09:00
 
 ## 시작 계약: smoke 점진적 Python 이식 (2026-12-22T15:30:00+09:00)
 
@@ -20,8 +20,9 @@
 | SMOKE-PY-06(완료 288ffc1) | smoke-py | 가짜 hc에 가볍게 기대는 절 이식(행 번호는 a0d0fa2의 `tests/smoke.sh`): "사용량 기록과 집계"(493행~), "흐름 측정"(1896행~), "워커 정원"(1922행~), "실행기"(1949행~), "Codex Orchestrator 기본 Astra…"(1997행~), "Claude Orchestrator 기본 Fable/medium…"(2030행~2062행), "문서"(2712행~), "작업별 호출 계약"(2729행~2749행). 가짜 hc·가짜 도구가 필요하면 셸에 남은 절과 새 시험이 같은 한 벌을 쓰게 함(두 벌로 갈라지지 않게). 옮기기 어려운 절은 셸에 남기고 이유를 보고 | 완료 조건 전부 | SMOKE-PY-05 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, 가짜 hc 공용 파일 |
 | SMOKE-PY-07(완료 933a06c) | smoke-py | 검사 계열과 작은 절 이식(행 번호는 288ffc1의 `tests/smoke.sh`): "검사 결과 이어받기"(495행~), "공용 검사 대기열"(533행~), "가벼운 검사와 무거운 검사"(600행~), "뒤에서 도는 검사와 쌓기"(633행~), "경량 작업"(664행~), "영향 검사와 병합 뒤 전체 검사"(709행~754행), "보고 대상이 둘일 때"(1818행~), "변수 이름 뒤에 한글이 붙지 않음"·"한글을 비교하는 awk는 LC_ALL=C"(156행~160행). 커밋 있는 임시 저장소와 뒤 실행을 기다리는 도우미는 이번 절에 필요한 만큼만 `tests/installed_project.py`에 더함. 보고 → 검사 관문 사슬을 통째로 옮겨야만 하는 절은 셸에 남기고 이유를 보고 | 완료 조건 전부 | SMOKE-PY-06 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-08(완료 6ef9975) | smoke-py | 보고 사슬 이식(행 번호는 933a06c의 `tests/smoke.sh`): "보고와 보고 누락 방지"(183행~), "검사 관문"(333행~), "읽는 쪽이 먼저 닫은 출력 파이프"(398행~470행), "받은 지시와 판정 기록"(1538행~1563행). 독립 검증 전에 7단계의 변형 훑기 도구로 이 절이 부르는 `herdr-report`·`worker-turn` hook을 훑어 옛 검사만 잡는 변형을 0으로 만든다. 공용 대기열에 `--urgent`를 쓰지 않는다 | 완료 조건 전부 | SMOKE-PY-07 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-09 | smoke-py | 병합 방식 절 이식(행 번호는 6ef9975의 `tests/smoke.sh`): "병합 방식(HERDR_MERGE_MODE: auto·approve·user)"(1963행~, 끝의 "[S-H] 실패 이벤트" 줄 앞까지. role-guard 판정, 병합 보고 관문, 역할 경계 측정 항목 포함). 원격 역할의 임시 저장소 도우미는 이번 절에 필요한 만큼만 더함. 시간 한도 항목은 옛 검사와 같은 구간·같은 한도로 잼. 독립 검증 전에 변형 훑기 | 완료 조건 전부 | SMOKE-PY-08 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-10 이후 | smoke-py | 후보(워커의 8단계 보고, 추론): 판정 보호(8개)와 독립 검증 서브에이전트(993줄, 가짜 codex·claude와 판정 기록 도우미. 나눠서), 감시자·상태 주기 조회(상태를 가진 가짜 hc와 프로세스 도우미), 보기 패널(442줄, 셸 안의 가짜 herdr를 `tests/fakes`로 먼저 꺼냄) | | SMOKE-PY-09 | |
+| SMOKE-PY-09(완료 2552e8e) | smoke-py | 병합 방식 절 이식(행 번호는 6ef9975의 `tests/smoke.sh`): "병합 방식(HERDR_MERGE_MODE: auto·approve·user)"(1963행~, 끝의 "[S-H] 실패 이벤트" 줄 앞까지. role-guard 판정, 병합 보고 관문, 역할 경계 측정 항목 포함). 원격 역할의 임시 저장소 도우미는 이번 절에 필요한 만큼만 더함. 시간 한도 항목은 옛 검사와 같은 구간·같은 한도로 잼. 독립 검증 전에 변형 훑기 | 완료 조건 전부 | SMOKE-PY-08 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-10 | smoke-py | 독립 검증 서브에이전트 절의 앞부분 이식(행 번호는 2552e8e의 `tests/smoke.sh`): 231행~599행(검사 57개. 기본 흐름·rebase 뒤 판정 재사용·ISSUES·경량·취소·검사 FAIL 뒤 검증·같은 보고의 중복 방지 H-07). 셸 안의 가짜 검증 도구(가짜 codex)를 `tests/fakes`로 꺼내 남은 셸 절과 함께 씀. 남는 뒷부분(600행~1223행)과 판정 보호 절이 받는 상태를 같게 유지. 훑기·뮤테이션 도구는 시험의 한도·값을 바꾸지 않고 커밋된 그대로 돌림 | 완료 조건 전부 | SMOKE-PY-09 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-11 이후 | smoke-py | 후보: 독립 검증 절 가운데(600행~840행, 45개: 시간 제한·자손 회수·도구 한도·디스크 가드), 뒷부분(841행~1223행, 82개: 내장 Agent)과 판정 보호(8개), 감시자·상태 주기 조회(상태를 가진 가짜 hc와 감시 프로세스 도우미), 보기 패널(132개, 상태를 가진 가짜 herdr) | | SMOKE-PY-10 | |
 
 ## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
 
