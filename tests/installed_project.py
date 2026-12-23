@@ -493,6 +493,11 @@ class VerifyCase(CheckCase):
         while not condition() and time.monotonic() < deadline:
             time.sleep(0.05)
 
+    def told_in(self, seconds, text):
+        """그 글이 seconds초 안에 작성 세션에 와 있어야 한다"""
+        self.give(seconds, lambda: self.sent(self.TERMINAL, text))
+        self.by_then(self.sent(self.TERMINAL, text), "%d초 안에 작성 세션에 보냄: %s" % (seconds, text))
+
     def just_started(self):
         """보고가 돌아온 때 Orchestrator가 받은 글 하나. 뒤 실행이 [완료]를 보내기 전에 돌아와야 한다"""
         told = self.sent("t9")

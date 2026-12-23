@@ -143,6 +143,7 @@ class IssuesTest(installed.VerifyCase):
     def test_issues(self):
         """ISSUES면 [완료]를 보내지 않고 작성 세션에 [판정]과 기록"""
         self.judged()
+        self.told_in(0, "[판정] V-03")
         self.background_done()
         (told,) = self.sent("t13")
         self.assertTrue(told.startswith("[판정] V-03 ISSUES %s %s " % (self.head[:12], self.record("V-03", self.head))), told)
