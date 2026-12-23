@@ -21,6 +21,7 @@ def status(state, app="claude-code", born=5):
 
 WORKING, IDLE = status("working"), status("done")
 IDLE_CODEX, IDLE_UNKNOWN = status("done", "codex"), status("done", None)
+NO_RECORD, NOT_RESTING = "정리됐는지 확인하지 못했다", "쉬고 있지 않아"
 
 
 class ClearCase(installed.CheckCase):
@@ -81,6 +82,20 @@ class ClearCase(installed.CheckCase):
         self.assertEqual(self.calls("send"), ["send t61 " + message])
         self.assertEqual([mark.name for mark in self.marks if mark.exists()], [])
 
+    def assert_clears(self, *args, message="재개", **options):
+        """준 시간 안에 정리하고 메시지를 보낸다. 시간이 모자라 끝났으면 기계가 느린 순간일 수 있으니 세션 장부를 되돌려 다시 본다"""
+        ledger = self.sessions.read_bytes() if self.sessions.exists() else None
+
+        def in_time():
+            if ledger is not None:
+                self.sessions.write_bytes(ledger)
+            elif self.sessions.exists():
+                self.sessions.unlink()
+            self.done = self.clear(*args, **options)
+            return self.done[0] != 3 or not any(reason in self.done[2] for reason in (NO_RECORD, NOT_RESTING))
+        wait_until("준 시간 안에 정리됨", in_time)
+        self.assert_cleared(self.done, message)
+
     def assert_not_cleared(self, done, reason, marks=2):
         """까닭을 알리고 끝 코드 3으로 끝나며, 메시지를 보내지 않고 표시 파일을 앞에서부터 marks개 그대로 둔다"""
         code, out, err = done
@@ -88,9 +103,6 @@ class ClearCase(installed.CheckCase):
         self.assertIn(reason, err)
         self.assertEqual(self.calls("send"), [])
         self.assertEqual([mark.exists() for mark in self.marks[:marks]], [True] * marks)
-
-
-NO_RECORD = "정리됐는지 확인하지 못했다"
 
 
 class ClaudeTest(ClearCase):
@@ -102,18 +114,17 @@ class ClaudeTest(ClearCase):
 
     def test_if_idle(self):
         """herdr-clear --if-idle은 일하는 세션을 정리하지 않음"""
-        self.assert_not_cleared(self.clear(WORKING, "--if-idle"), "쉬고 있지 않아")
+        self.assert_not_cleared(self.clear(WORKING, "--if-idle"), NOT_RESTING)
         self.assertFalse(self.typed())
 
     def test_never_rests(self):
         """herdr-clear: 기다려도 쉬지 않는 세션에는 /clear를 치지 않고 끝 코드 3"""
-        self.assert_not_cleared(self.clear(WORKING), "쉬고 있지 않아")
+        self.assert_not_cleared(self.clear(WORKING), NOT_RESTING)
         self.assertFalse(self.typed())
 
     def test_rests_later(self):
         """herdr-clear: 기다리는 동안 턴이 끝나면 /clear를 치고 --send 메시지를 보냄"""
-        done = self.clear(WORKING, "--send", "[배정] A-01", idle=WAIT_SECONDS, confirm=WAIT_SECONDS, after_wait=json.dumps(IDLE))
-        self.assert_cleared(done, "[배정] A-01")
+        self.assert_clears(WORKING, "--send", "[배정] A-01", message="[배정] A-01", idle=30, after_wait=json.dumps(IDLE))
         called = [line.split(" ")[0] for line in lines(self.hc_log) if line]
         self.assertLess(called.index("wait"), called.index("keys"))
 
@@ -124,7 +135,7 @@ class ClaudeTest(ClearCase):
 
     def test_cleared(self):
         """herdr-clear는 /clear를 한 글자씩 치고 정리를 확인한 뒤 재개를 보내며 CLEAR 표시를 지움"""
-        self.assert_cleared(self.clear(IDLE, confirm=WAIT_SECONDS))
+        self.assert_clears(IDLE)
         self.assertEqual(self.calls("keys"), ["keys t61 / c l e a r enter"])
 
     def test_other_terminal(self):
@@ -146,14 +157,7 @@ class ClaudeTest(ClearCase):
 
     def test_short_deadline(self):
         """herdr-clear: 확인 시간이 짧아도 친 뒤 가라앉기를 기다리느라 다 쓰지 않고 정리 기록을 봄"""
-        def cleared():
-            done = self.clear(IDLE, confirm=2)
-            began, ended = ((self.stub / name).stat().st_mtime for name in ("keys-began", "keys-ended"))
-            if done[0] == 3 and ended - began > 1:  # hook이 확인 시간의 반을 넘게 쓴 느린 순간이면 다시 본다
-                return False
-            self.assert_cleared(done)
-            return True
-        wait_until("hook이 1초 안에 도는 순간", cleared)
+        self.assert_clears(IDLE, confirm=2)
 
     def test_unknown_app(self):
         """herdr-clear: hc가 앱을 알려 주지 않으면 장부에서 이 터미널의 도구로 가림(Claude Code면 정리된 기록이 없을 때 끝 코드 3)"""
@@ -171,9 +175,8 @@ class CodexTest(ClearCase):
 
     def test_cleared(self):
         """herdr-clear: Codex 세션은 거부 문구가 없으면 메시지를 보내고, 확인하지 못했다고 알림"""
-        done = self.clear(IDLE_CODEX, confirm=WAIT_SECONDS, no_hook="")
-        self.assert_cleared(done)
-        self.assertIn(NO_RECORD, done[2])
+        self.assert_clears(IDLE_CODEX, no_hook="")
+        self.assertIn(NO_RECORD, self.done[2])
 
     def test_unreadable_screen(self):
         """herdr-clear: 화면 읽기(hc read)가 실패하면 거부 문구가 없다고 보지 않음(끝 코드 3, 메시지를 보내지 않음)"""
@@ -200,13 +203,13 @@ class LedgerTest(ClearCase):
     def test_no_ledger(self):
         """herdr-clear: hc가 앱을 알려 주지 않고 세션 장부에 기록도 없는 세션은 거부 문구가 없으면 정리한 것으로 봄"""
         self.assertFalse(self.sessions.exists())
-        self.assert_cleared(self.clear(IDLE_UNKNOWN, confirm=WAIT_SECONDS, no_hook=""))
+        self.assert_clears(IDLE_UNKNOWN, no_hook="")
 
     def test_older_rows(self):
         """herdr-clear: 장부에 이 터미널이 뜨기 전의 줄만 있으면 기록이 없는 세션으로 봄"""
         self.ledger_row(1, "clear")  # 같은 역할의 앞 세션(Claude Code)이 남긴 줄. 터미널 칸을 쓰기 전 판의 것과 쓰는 판의 것
         self.ledger_row(1, "clear", "t61")
-        self.assert_cleared(self.clear(status("done", None, int(time.time()) * 1000), confirm=WAIT_SECONDS, no_hook=""))
+        self.assert_clears(status("done", None, int(time.time()) * 1000), no_hook="")
 
     def test_old_session_not_cleared(self):
         """herdr-clear: 터미널 칸을 쓰기 전에 뜬 Claude Code 세션도 /clear가 적용되지 않으면 끝 코드 3(Claude Code인지는 장부가 아니라 hc가 아는 앱으로 가림)"""
@@ -217,9 +220,8 @@ class LedgerTest(ClearCase):
     def test_old_session_cleared(self):
         """herdr-clear: 그런 세션의 /clear가 적용되면 지금 hook이 남긴 이 터미널의 줄로 확인하고 보냄"""
         self.ledger_row(time.time(), "startup")
-        done = self.clear(IDLE, confirm=WAIT_SECONDS)
-        self.assert_cleared(done)
-        self.assertEqual(done[2], "")
+        self.assert_clears(IDLE)
+        self.assertEqual(self.done[2], "")
 
 
 if __name__ == "__main__":

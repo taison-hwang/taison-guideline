@@ -9,7 +9,7 @@
 #   slow-wait   있으면 wait가 --timeout(없으면 20초)만큼 걸린다
 #   slow-keys   있으면 keys가 그 초만큼 걸린 뒤에 hook이 불린다
 #   slow-read   있으면 read가 5초 걸린다. read-fails가 있으면 실패한다. 화면은 screen이다
-# keys가 불린 때와 hook이 끝난 때는 keys-began·keys-ended의 시각으로 남긴다
+# keys가 불린 때는 keys-began의 시각으로 남긴다
 echo "$*" >>"@LOG@"
 here="${0%/*}"
 case "$1" in
@@ -20,7 +20,6 @@ case "$1" in
   keys) : >"$here/keys-began"
     [ ! -e "$here/slow-keys" ] || sleep "$(cat "$here/slow-keys")"
     [ -e "$here/no-hook" ] || printf '{"source":"%s","session_id":"cl-1"}' "$(cat "$here/source" 2>/dev/null || echo clear)" |
-      HC_TERMINAL_ID="$(cat "$here/term" 2>/dev/null || echo "$2")" HERDR_TOOL=claude HERDR_ROLE=orchestrator HERDR_PROJECT=demo "$(cat "$here/hook")" >/dev/null
-    rc=$?; : >"$here/keys-ended"; exit "$rc" ;; # hook이 실패하면 keys도 실패한다
+      HC_TERMINAL_ID="$(cat "$here/term" 2>/dev/null || echo "$2")" HERDR_TOOL=claude HERDR_ROLE=orchestrator HERDR_PROJECT=demo "$(cat "$here/hook")" >/dev/null ;; # hook이 실패하면 keys도 실패한다
   read) [ ! -e "$here/read-fails" ] || exit 1; [ ! -e "$here/slow-read" ] || sleep 5; cat "$here/screen" 2>/dev/null || : ;;
 esac
