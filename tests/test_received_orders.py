@@ -20,6 +20,7 @@ class ReceivedOrdersTest(installed.CheckCase):
 
     def setUp(self):
         super().setUp()
+        self.handoff.mkdir(parents=True)  # 다른 세션이 이미 쓰던 인계 폴더다
         self.began = int(time.time())
         self.given('<hc from="t1j">[배정] B-01 — 내용', "[병합] B-01, 판정 PASS", "그냥 질문")
 
