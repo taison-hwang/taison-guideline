@@ -4,6 +4,7 @@
 부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다). 설정을 바꾸므로 그 사본을 쓴다.
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
+import shutil
 import time
 import unittest
 
@@ -121,10 +122,13 @@ class UserTest(MergeCase):
         with open(str(self.handoff / "checks.tsv"), "a", encoding="utf-8") as ledger:  # 예상은 1초 이상 걸린 지난 PASS로 만든다
             ledger.write("1794189600\tx\tworker-9\t\t%s\tPASS\t61\t0\n" % ("0" * 40))
 
+        self.head = self.commit(self.work, {"c.txt": "c\n"})
+        self.push()
+        home, before = self.tmp / "home", self.tmp / "home-before"
+        shutil.copytree(str(home), str(before), symlinks=True)
+
         def in_time():
-            """보고가 돌아온 뒤 20초 안에 간다. 기계가 느린 순간이면 새 커밋으로 다시 본다"""
-            self.head = self.commit(self.work, {"c.txt": "%s\n" % time.time()})
-            self.push()
+            """보고가 돌아온 뒤 20초 안에 간다. 늦게 갔으면 기계가 느린 순간일 수 있어, 검사용 worktree도 기록도 없던 처음 상태로 되돌려 다시 본다"""
             self.hc_log.write_text("")
             self.delivered("[병합대기] M-03 mm1 y")
             deadline = time.monotonic() + 20
@@ -133,6 +137,10 @@ class UserTest(MergeCase):
                     return True
                 time.sleep(0.05)
             self.background_done()
+            self.assertTrue(self.sent("t9", "[병합대기] M-03"), read(self.hc_log))
+            shutil.rmtree(str(home))
+            shutil.copytree(str(before), str(home), symlinks=True)
+            git(self.repo, "worktree", "prune")
             return False
         wait_until("20초 안에 [병합대기]가 감", in_time)
         self.background_done()
