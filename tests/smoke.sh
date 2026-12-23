@@ -248,9 +248,9 @@ assign() { printf '{"prompt":"<hc from=\\"t1\\">[배정] %s — 저장 로직\\n
 cd "$VG"; echo a >a.txt; vcommit init; echo m >m.txt; vcommit m
 git worktree add -q "$V/v1" -b v1; git worktree add -q "$V/v32" -b v32; cd "$V/v1"; echo b >b.txt; vcommit b
 # 아래에서 --criteria 없이 다시 검증하는 작업들은 앞서 배정받아 판정을 받은 적이 있다
-cd "$V/v32"
+cd "$V/v32"; for t in V-32 V-33 V-34 V-35 V-40 V-41 V-43 V-44 V-45 V-47; do assign "$t" "$V/v32"; done
 for t in V-32:PASS V-32:PASS V-33:PASS V-34:PASS V-35:SILENT V-35:PASS V-40:PASS V-41:PASS V-43:PASS V-44:PASS V-45:ISSUES V-47:PASS; do
-  echo "${t#*:}" >"$V/verdict.next"; assign "${t%:*}" "$V/v32"; echo "$t" >>g.txt; vcommit "$t"; "$VF" "${t%:*}" >/dev/null 2>&1
+  echo "${t#*:}" >"$V/verdict.next"; echo "$t" >>g.txt; vcommit "$t"; "$VF" "${t%:*}" >/dev/null 2>&1
 done
 echo PASS >"$V/verdict.next"
 # 판정 줄을 남기지 않으면 ERROR, [배정] 원문이 없으면 실행하지 않음
