@@ -21,6 +21,6 @@ case "$1" in
     [ ! -e "$here/slow-keys" ] || sleep "$(cat "$here/slow-keys")"
     [ -e "$here/no-hook" ] || printf '{"source":"%s","session_id":"cl-1"}' "$(cat "$here/source" 2>/dev/null || echo clear)" |
       HC_TERMINAL_ID="$(cat "$here/term" 2>/dev/null || echo "$2")" HERDR_TOOL=claude HERDR_ROLE=orchestrator HERDR_PROJECT=demo "$(cat "$here/hook")" >/dev/null
-    : >"$here/keys-ended" ;;
+    rc=$?; : >"$here/keys-ended"; exit "$rc" ;; # hook이 실패하면 keys도 실패한다
   read) [ ! -e "$here/read-fails" ] || exit 1; [ ! -e "$here/slow-read" ] || sleep 5; cat "$here/screen" 2>/dev/null || : ;;
 esac
