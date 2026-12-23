@@ -53,8 +53,8 @@ class SameReportCase(installed.VerifyCase):
         return sum(text in line for line in lines(self.hc_log))
 
     def progress(self, task, head):
-        """그 커밋의 뒤 실행을 새로 띄웠다고 알린 횟수"""
-        return len(self.sent("t9", "[진행] %s 커밋 %s %s" % (task, head[:12], RUNNING)))
+        """그 커밋의 뒤 실행을 새로 띄웠다고, 누구에게든 알린 횟수"""
+        return self.all_sent("[진행] %s 커밋 %s %s" % (task, head[:12], RUNNING))
 
     def assert_told(self, task, head, times):
         """뒤 실행을 그만큼 새로 띄웠고, 이미 돌고 있다고 알린 적은 없다"""
@@ -115,6 +115,7 @@ class RepeatTest(SameReportCase):
         """[H-07] 검증이 도는 동안 같은 작업·SHA를 다시 보내면 새로 띄우지 않고 앞 실행의 상태(독립 검증 실행 중)를 알림"""
         head, out = self.asked_again()
         self.assertEqual(self.progress("V-30", head), 1)
+        self.assertEqual(self.all_sent(ALREADY), 1)
         (told,) = self.sent("t9", "[진행] V-30 커밋 %s 같은 보고가 %s" % (head[:12], ALREADY))
         self.assertIn("독립 검증 실행 중", told)
         self.assertIn("독립 검증 실행 중", out)
@@ -144,7 +145,7 @@ class RepeatTest(SameReportCase):
     def test_sent_together(self):
         """[H-07] 동시에 보낸 같은 보고는 하나만 뒤에서 돌림"""
         head = self.sent_together()
-        self.assertEqual(self.progress("V-31", head), 1)
+        self.assertEqual((self.progress("V-31", head), self.all_sent(ALREADY)), (1, 1))
         self.assertEqual(len(self.sent("t9", "[진행] V-31 커밋 %s 같은 보고가 %s" % (head[:12], ALREADY))), 1)
 
     def test_together_done_once(self):
@@ -227,7 +228,7 @@ class DeliveryTest(SameReportCase):
         self.within_sent("t9", "[완료] V-40 둘째")
         self.background_done()
         self.assertEqual(self.all_sent("FAILED send t9 [진행] V-40"), 1)
-        self.assert_told("V-40", head, 1)
+        self.assert_told("V-40", head, 2)  # 실패한 첫 전송까지
         self.assert_done_once("V-40 둘째", head)
         self.assertEqual(self.verifications(), 1)
 
