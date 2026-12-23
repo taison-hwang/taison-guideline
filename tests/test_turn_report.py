@@ -82,6 +82,7 @@ class TurnTest(TurnCase):
         self.unreported()
         next_second()
         self.turn("start")
+        (self.handoff / ".worker-1.ctx").write_text("123456\n")  # 맥락 크기를 붙이는 보고도 이 턴의 보고다
         code, _, err = self.report("[진행] x")
         self.assertEqual(code, 0, err)
         self.assert_allowed()
