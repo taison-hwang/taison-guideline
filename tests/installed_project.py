@@ -470,9 +470,13 @@ class VerifyCase(CheckCase):
         return self.tmp / self.CACHE / "herdr/verify/demo" / ("%s-%s" % (self.ROLE, task))
 
     def within(self, seconds, what, condition):
-        """부른 때부터 seconds초 안에 condition()이 참이 되어야 한다. 그 값을 낸다"""
+        """부른 때부터 seconds초 안에 condition()이 참이 되어야 한다. 그 값을 낸다. 끝내 되지 않으면 보낸 글과 뒤 실행의 출력을 함께 낸다"""
         start = time.monotonic()
-        value = wait_until(what, condition)
+        try:
+            value = wait_until(what, condition)
+        except AssertionError as error:
+            outs = [self.hc_log, *sorted(self.handoff.glob(".%s.bg-*.out" % self.ROLE))]
+            raise AssertionError("\n".join([str(error)] + ["== %s\n%s" % (out.name, read(out)) for out in outs])) from None
         took = time.monotonic() - start
         if took > seconds:
             raise Late("%d초 한도에 %.1f초 걸렸다: %s" % (seconds, took, what))
