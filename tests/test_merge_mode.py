@@ -118,6 +118,9 @@ class UserTest(MergeCase):
 
     def test_no_record(self):
         """user: 검사 기록이 없는 SHA는 사용자에게 넘기기 전에 전체 검사를 뒤에서 돌리고 PASS면 [병합대기]"""
+        with open(str(self.handoff / "checks.tsv"), "a", encoding="utf-8") as ledger:  # 예상은 1초 이상 걸린 지난 PASS로 만든다
+            ledger.write("1794189600\tx\tworker-9\t\t%s\tPASS\t61\t0\n" % ("0" * 40))
+
         def in_time():
             """보고가 돌아온 뒤 20초 안에 간다. 기계가 느린 순간이면 새 커밋으로 다시 본다"""
             self.head = self.commit(self.work, {"c.txt": "%s\n" % time.time()})
@@ -134,6 +137,9 @@ class UserTest(MergeCase):
         wait_until("20초 안에 [병합대기]가 감", in_time)
         self.background_done()
         self.assert_sent("t9", "[병합대기] M-03 mm1 y · 검사 PASS " + self.head)
+        (progress,) = self.sent("t9", "[진행] M-03 커밋 %s 검사 중(뒤에서)" % self.head[:12])
+        self.assertIn("예상 최대 2m(지난 PASS ", progress)
+        self.assertEqual(git(self.work, "status", "--porcelain"), "")  # 뒤 검사가 남긴 것이 있으면 다음 보고가 막힌다
         self.assertEqual(self.check_state("--status-of", self.head), "PASS " + self.head)
 
     def test_light_work(self):
