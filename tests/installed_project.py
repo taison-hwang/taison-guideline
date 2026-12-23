@@ -5,6 +5,7 @@ HERDR_TEST_PROJECT가 있으면 그 설치본을 쓰고(tests/smoke.sh), 없으�
 설치·갱신 자체를 보는 시험은 HarnessCase로 자기 임시 폴더에 깐 프로젝트를 쓴다.
 설정을 바꿔 가며 herdr-session을 부르는 시험은 LauncherCase로 설치본의 사본을 쓴다.
 검사·대기열·보고 명령을 부르는 시험은 CheckCase로 설치본의 사본과 커밋이 있는 저장소를 쓴다.
+독립 검증을 부르는 시험은 CheckCase에 가짜 검증 도구를 둔 VerifyCase를 쓴다.
 """
 import json
 import os
@@ -355,6 +356,152 @@ class CheckCase(HarnessCase):
             time.sleep(0.05)
 
 
+class Late(AssertionError):
+    """되기는 했지만 한도보다 늦었다"""
+
+
+class VerifyCase(CheckCase):
+    """독립 검증이 붙는 보고. 워커 세션의 도구와 검증 도구는 codex이고, 그 자리에 tests/fakes/codex를 둔다: 부른 인자를
+    agent/agent.log에, 받은 지시를 agent/prompt.last에 남기고 answer로 정한 판정을 쓴다. 대체 도구는 없다.
+
+    기다림마다 한도가 있다(within). 늦으면 기계가 느린 순간일 수 있어 임시 폴더를 새로 만들어 처음부터 다시 본다. 늘 늦으면 실패한다"""
+    ROLE, TERMINAL, CACHE = "worker-13", "t13", "cache"
+    TRIES = 3
+
+    def __init__(self, name="runTest"):
+        super().__init__(name)
+        self._test = getattr(self, name)
+        setattr(self, name, self._test_in_time)
+
+    def _test_in_time(self):
+        for _ in range(self.TRIES - 1):
+            try:
+                self._test()
+                return
+            except Late as late:
+                print("늦어서 처음부터 다시 본다: %s: %s" % (self.id(), late), file=sys.stderr)
+            self.doCleanups()
+            self.setUp()
+        self._test()
+
+    def setUp(self):
+        super().setUp()
+        self.agent = self.tmp / "agent"
+        fake("codex", self.agent / "bin/codex", DIR=self.agent, PROJECT=self.project)
+        (self.agent / "bin/claude").symlink_to("codex")
+        self.env.update(HERDR_TOOL="codex", CODEX_HOME=str(self.tmp / "codex-none"),
+                        PATH="%s:%s" % (self.agent / "bin", self.env["PATH"]))
+        self.settings(HERDR_CHECK_CMD='"test ! -e broken.txt"', HERDR_WORKER_TOOL="", HERDR_WORKER_MODEL="", HERDR_WORKER_EFFORT="",
+                      HERDR_VERIFIER_TOOL="codex", HERDR_VERIFIER_MODEL="gpt-x", HERDR_VERIFIER_EFFORT="high",
+                      HERDR_VERIFIER_FALLBACK_TOOL="", HERDR_VERIFIER_FALLBACK_MODEL="", HERDR_VERIFIER_FALLBACK_EFFORT="")
+
+    def earlier_work(self):
+        """이 역할이 앞서 끝낸 다른 작업들의 장부와, 그 커밋에 맞춰 둔 검사용 worktree를 둔다. 앞서 실패한 커밋의 검사 기록도 있다"""
+        folder = self.worktree("earlier")
+        head = self.commit(folder, {"earlier.txt": "e\n"})
+        self.assign("E-01", folder)
+        (self.handoff / "verify").mkdir()
+        then, none = int(time.time()) - 600, "0" * 40
+        judged = []
+        for n, (task, result, seconds) in enumerate((("E-01", "ISSUES", 125), ("E-01", "PASS", 61), ("E-02", "ERROR", 900), ("E-02", "ERROR", 900))):
+            record = self.handoff / "verify" / ("%s-%s-%d.md" % (task, head[:12], n))
+            record.write_text("판정: %s\n" % result, encoding="utf-8")
+            judged.append((task, none, head, "%040d" % n, result, record, "codex", "gpt-x", "high", seconds))
+        for name, head_line, rows in (
+                ("checks", "session_id sha result seconds queue_s", [("s", head, "PASS", 61, 0), ("s", none, "FAIL", 300, 0)]),
+                ("reports", "session_id tag task sha result message", [("s", tag, "E-01", head, "", "[%s] E-01" % tag) for tag in ("완료", "병합완료")]),
+                ("verdicts", "task base sha patch result record tool model effort seconds", judged)):
+            table = [["epoch", "time", "role", *head_line.split()]] + [[then, "x", self.ROLE, *row] for row in rows]
+            (self.handoff / (name + ".tsv")).write_text("".join("\t".join(map(str, row)) + "\n" for row in table), encoding="utf-8")
+        (self.handoff / (".%s.check" % self.ROLE)).write_text("FAIL %s %d\nPASS %s %d\n" % (none, then, head, then))
+        checked = self.tmp / self.CACHE / "herdr/check/demo" / self.ROLE
+        checked.parent.mkdir(parents=True)
+        git(self.repo, "worktree", "add", "-q", "--detach", str(checked), head)
+
+    def assign(self, task, folder):
+        self.turn("start", '<hc from="t1">[배정] %s — 저장 로직\n수용 기준: 저장 뒤 다시 읽힌다\nworktree: %s\n독립 검증: 저장 뒤 다시 읽기' % (task, folder))
+
+    def assigned(self, task, files):
+        """그 작업을 배정받아 새 worktree(self.work)에서 파일을 고쳐 커밋한 SHA"""
+        self.work = self.worktree(re.sub(r"\W", "", task).lower())
+        self.assign(task, self.work)
+        return self.commit(self.work, files)
+
+    def answer(self, kind):
+        """검증 도구가 다음부터 쓸 판정. tests/fakes/codex의 다른 동작 이름도 된다"""
+        (self.agent / "verdict.next").write_text(kind + "\n")
+
+    def close_gate(self, verdict):
+        """검증 도구가 open_gate까지 돌다가 그 판정을 쓰게 한다"""
+        (self.agent / "gate.verdict").write_text(verdict + "\n")
+        self.answer("GATE")
+
+    def open_gate(self):
+        (self.agent / "gate.open").touch()
+
+    def verifications(self):
+        """검증 도구를 띄운 횟수"""
+        log = self.agent / "agent.log"
+        return len(read(log).splitlines()) if log.exists() else 0
+
+    def prompt(self):
+        """검증 도구가 마지막으로 받은 지시"""
+        return read(self.agent / "prompt.last")
+
+    def verify(self, *args, **options):
+        return self.call("bin/herdr-verify", *args, **dict({"cwd": self.work}, **options))
+
+    def reported(self, *args, **options):
+        """작업 worktree에서 부른, 성공해야 하는 herdr-report의 표준 출력"""
+        code, out, err = self.report(*args, cwd=self.work, **options)
+        self.assertEqual(code, 0, out + err)
+        return out
+
+    def record(self, task, sha, turn=1):
+        """그 작업의 turn번째 검증 기록 파일"""
+        return "%s/verify/%s-%s-%d.md" % (self.handoff, task, sha[:12], turn)
+
+    def verdicts(self, task):
+        """판정 장부에서 그 작업의 줄"""
+        return [row for row in self.ledger("verdicts") if row[3] == task]
+
+    def verify_folder(self, task):
+        """그 작업의 검증 전용 worktree 자리"""
+        return self.tmp / self.CACHE / "herdr/verify/demo" / ("%s-%s" % (self.ROLE, task))
+
+    def within(self, seconds, what, condition):
+        """부른 때부터 seconds초 안에 condition()이 참이 되어야 한다. 그 값을 낸다"""
+        start = time.monotonic()
+        value = wait_until(what, condition)
+        took = time.monotonic() - start
+        if took > seconds:
+            raise Late("%d초 한도에 %.1f초 걸렸다: %s" % (seconds, took, what))
+        return value
+
+    def within_sent(self, address, text, times=1):
+        """그 글이 든 메시지가 30초 안에 그만큼 간다"""
+        self.within(30, "%s에 %d번 보냄: %s" % (address, times, text), lambda: len(self.sent(address, text)) >= times)
+
+    def within_started(self, before):
+        """before번 띄웠던 검증 도구가 30초 안에 또 뜬다"""
+        self.within(30, "검증 도구가 뜸", lambda: self.verifications() > before)
+
+    def verifying(self):
+        """이 시험의 herdr-verify가 도는지"""
+        listed = subprocess.run(["ps", "-axww", "-o", "args="], stdout=subprocess.PIPE, encoding="utf-8", errors="replace", check=True)
+        return "%s/.agents/bin/herdr-verify " % self.project in listed.stdout
+
+    def hold_hc(self, text, seconds, code):
+        """그 글이 든 전송 한 번을 seconds초 붙잡았다가 그 끝 코드로 끝낸다. 실패면 받지 않은 것이라 FAILED로 적힌다"""
+        fake("hc-holding", self.agent / "bin/hc", DIR=self.agent, LOG=self.hc_log, HC=self.tmp / "stub/hc")
+        for name, value in ("hc.delay", seconds), ("hc.rc", code), ("hc.hold", text):
+            (self.agent / name).write_text(str(value), encoding="utf-8")
+
+    def hc_held(self):
+        """hold_hc로 정한 전송이 붙잡히기를 기다린다"""
+        wait_until("전송을 붙잡음", lambda: not read(self.agent / "hc.hold"))
+
+
 def wait_until(what, condition):
     """condition()이 참이 되기를 기다려 그 값을 낸다. 한도를 넘기면 what을 알리며 실패한다"""
     deadline = time.monotonic() + WAIT_SECONDS
@@ -393,6 +540,16 @@ def fake_hc(folder, log, source="hc"):
     path.write_text(read(ROOT / "tests/fakes" / source).replace("@LOG@", str(log)), encoding="utf-8")
     path.chmod(0o755)
     return path
+
+
+def fake(source, path, **marks):
+    """tests/fakes/<source>의 자리표(@이름@)를 채워 path에 실행 파일로 둔다. codex는 tests/smoke.sh도 같은 파일을 쓴다"""
+    text = read(ROOT / "tests/fakes" / source)
+    for name, value in marks.items():
+        text = text.replace("@%s@" % name, str(value))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
 
 
 def isolated_env(home, **extra):

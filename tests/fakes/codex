@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"@DIR@/agent.log"
+pwd >>"@DIR@/agent.pwd"
+env | grep -E '^(HERDR_ROLE|HC_TERMINAL_ID|CLAUDECODE)=' >>"@DIR@/agent.env"
+cat >"@DIR@/prompt.last"
+v="$(cat "@DIR@/verdict.next" 2>/dev/null || echo PASS)"
+[ "$v" = SLOW ] && { sleep 3; v=PASS; }
+# GATE: gate.open 이 생길 때까지 돌다가 gate.verdict 의 판정을 쓴다(검증이 실제로 도는 동안 재요청을 보내는 시험)
+[ "$v" = GATE ] && { while [ ! -e "@DIR@/gate.open" ]; do sleep 0.2; done; v="$(cat "@DIR@/gate.verdict")"; }
+# QUEUE: 실제 herdr-queue로 짧은 명령을 넣는다(앞 자리를 다른 줄이 쥐고 있으면 대기열에서 기다린다). RUNLONG: 오래 실행한다
+[ "$v" = QUEUE ] && { "@PROJECT@/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 1 >/dev/null 2>&1; v=PASS; }
+[ "$v" = RUNLONG ] && { sleep 97.3; v=PASS; }
+# CANCEL: 자식(sleep)을 띄우고 그 PID를 남긴 채 기다린다(herdr-verify --cancel 시험)
+[ "$v" = CANCEL ] && { sleep 91.7 & echo $! >"@DIR@/cancel.child"; wait; v=PASS; }
+# CLEANUP: TERM을 무시하고 3.3초 뒤 스스로 끝나는 자식을 남기고 곧바로 PASS. SHORT: 0.5초 뒤 PASS
+[ "$v" = CLEANUP ] && { ( trap '' TERM; exec sleep 3.3 ) & v=PASS; }
+[ "$v" = SHORT ] && { sleep 0.5; v=PASS; }
+# STUBBORN: TERM을 무시하고 같은 묶음에 자식을 띄워 기다린다
+# QKILL: PASS를 먼저 써 두고 대기열에서 기다리다, TERM을 받으면 자기 대기열 프로세스를 KILL하고(대기 끝 시각을 못 남김) 143으로 끝난다
+[ "$v" = QKILL ] && { printf '판정: PASS\n' >"$HERDR_VERIFY_RECORD"; "@PROJECT@/.agents/bin/herdr-queue" run --role worker-13-verify -- true >/dev/null 2>&1 & qp=$!; trap 'kill -KILL $qp; wait $qp; exit 143' TERM; wait $qp; exit 0; }
+[ "$v" = STUBBORN ] && { trap '' TERM; sleep 90.07 & wait; exit 0; }
+[ "$v" = BGLEAK ] && { sleep 97.3 & v=PASS; } # 뒤에 띄운 프로세스를 남기고 판정을 쓴 뒤 끝난다
+[ "$v" = QLONG ] && { "@PROJECT@/.agents/bin/herdr-queue" run --role worker-13-verify -- sleep 97.3 >/dev/null 2>&1; v=PASS; }
+# LATE: 감시 주기 사이에 상한을 넘긴 뒤 PASS를 쓴다. EARLY: PASS를 먼저 써 두고 상한을 넘겨 멈춘다
+[ "$v" = LATE ] && { sleep 5.6; v=PASS; }
+[ "$v" = EARLY ] && { printf '판정: PASS\n' >"$HERDR_VERIFY_RECORD"; sleep 97.3; exit 0; } # 다른 프로세스(감시자 sleep 60 등)와 겹치지 않는 값
+[ "$v" = SILENT ] && exit 0
+printf '판정: %s\n\n- 항목 결과\n' "$v" >"$HERDR_VERIFY_RECORD"
