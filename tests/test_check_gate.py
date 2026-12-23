@@ -7,7 +7,7 @@
 import unittest
 
 import installed_project as installed
-from installed_project import git, read, wait_until
+from installed_project import git, read
 
 setUpModule = installed.setUpModule
 
@@ -188,7 +188,6 @@ class GateTest(installed.CheckCase):
     def test_main_checkout_in_background(self):
         """메인 체크아웃의 [완료]는 커밋된 HEAD를 뒤에서 검사해 보냄"""
         head, _ = self.main_checkout()
-        wait_until("뒤 검사의 [완료]", lambda: self.sent("t9", "A-07 x · 검사 PASS"))
         self.background_done()
         self.assert_sent("t9", "[완료] A-07 x · 검사 PASS " + head)
 

@@ -175,7 +175,9 @@ class ClosedOutputTest(installed.CheckCase):
 
     def test_child_pipe(self):
         """자식에게 쓰던 파이프가 닫혀도 명령은 죽지 않음"""
-        self.assertEqual(self.run_with([sys.executable, "-B", "-c", WRITES_TO_CHILD, self.bin]), (0, "alive\n"))
+        done = subprocess.run([sys.executable, "-B", "-c", WRITES_TO_CHILD, str(self.bin)], env=self.env, timeout=WAIT_SECONDS,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"alive\n", b""))
 
 
 if __name__ == "__main__":
