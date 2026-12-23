@@ -12,7 +12,7 @@ import time
 import unittest
 
 import installed_project as installed
-from installed_project import git, read, wait_until
+from installed_project import git, read
 
 setUpModule = installed.setUpModule
 
@@ -68,6 +68,9 @@ class CancelTest(installed.VerifyCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(out.count("취소했다"), 1, out)
         self.within_sent("t13", "[검증 취소] V-25")
+        cleaned = lambda: not (any(map(alive, started)) or self.verify_folder("V-25").exists() or self.lock("V-25").exists())
+        self.give(1, cleaned)
+        self.by_then(cleaned(), "취소를 알리고 1초 안에 검증을 정리함")
         self.background_done()
         return started
 
@@ -130,7 +133,8 @@ class CancelTest(installed.VerifyCase):
         first = self.start("bin/herdr-verify", "V-27", cwd=self.work)
         self.child_started()
         second = self.start("bin/herdr-verify", "V-27", cwd=self.work)
-        wait_until("둘째가 잠금을 기다림", lambda: "끝나기를 기다린다" in second.err)
+        self.give(1, lambda: "끝나기를 기다린다" in second.err)
+        self.by_then("끝나기를 기다린다" in second.err, "둘째가 뜬 지 1초 안에 잠금을 기다림")
         for run in first, second:  # 끝난 자식을 거두지 않으면 --cancel에는 아직 살아 있는 것으로 보인다
             threading.Thread(target=run.process.wait, daemon=True).start()
         code, out = self.cancel("V-27")

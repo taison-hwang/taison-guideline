@@ -12,7 +12,7 @@ import time
 import unittest
 
 import installed_project as installed
-from installed_project import fake, lines, read, wait_until
+from installed_project import fake, lines, read
 
 setUpModule = installed.setUpModule
 
@@ -66,6 +66,14 @@ class SameReportCase(installed.VerifyCase):
         (done,) = self.sent("t9", "[완료] %s " % task)
         self.assertRegex(done, r"^\[완료\] %s · 검사 PASS %s · 독립 검증 PASS %s " % (message.replace("+", r"\+"), head, head[:12]))
 
+    def ended_in(self, seconds):
+        """[완료]나 [판정]을 보낸 뒤 실행에 끝날 시간을 준다"""
+        self.give(seconds, lambda: not self.background())
+
+    def not_running(self, out):
+        """다시 보낸 보고가, 결과를 보낸 앞 실행을 아직 도는 것으로 보지 않았다"""
+        self.by_then(ALREADY not in out, "결과를 보낸 앞 실행이 끝남")
+
     def failed_check(self, task, head):
         """검사 FAIL을 Orchestrator까지 알리기를 기다린다"""
         self.within_sent("t9", "%s 커밋 %s 검사 FAIL, 작성 세션" % (task, head[:12]))
@@ -96,7 +104,6 @@ class RepeatTest(SameReportCase):
         head = self.sent_together()
         self.open_gate()
         self.within_sent("t9", "[완료] V-31 a")
-        self.background_done()
         return head
 
     def three_reports(self):
@@ -151,14 +158,16 @@ class RepeatTest(SameReportCase):
     def test_together_done_once(self):
         """[H-07] 동시 요청의 [완료]는 한 번만 감"""
         head = self.together_done()
+        self.background_done()
         self.assert_done_once("V-31 a", head)
         self.assertEqual(self.verifications(), 1)
 
     def test_after_done(self):
         """[H-07] 끝난 뒤 다시 보내면 지금처럼 판정을 붙여 곧바로 보냄"""
         head = self.together_done()
+        self.ended_in(3)
         self.hc_log.write_text("")
-        self.reported("[완료] V-31 다시")
+        self.not_running(self.reported("[완료] V-31 다시"))
         self.assert_sent("t9", "[완료] V-31 다시 · 독립 검증 PASS %s %s · 검사 PASS %s" % (head[:12], self.record("V-31", head), head))
 
     def test_other_reports(self):
@@ -195,9 +204,9 @@ class RepeatTest(SameReportCase):
         self.answer("SILENT")
         self.reported("--bg", "[완료] V-35 x")
         self.within_sent("t9", "V-35 커밋 %s 독립 검증 실패(판정 없음)" % head[:12])
-        self.background_done()
+        self.ended_in(1)
         self.answer("PASS")
-        self.reported("--bg", "[완료] V-35 x")
+        self.not_running(self.reported("--bg", "[완료] V-35 x"))
         self.within_sent("t9", "[완료] V-35 x")
         self.background_done()
         self.assert_told("V-35", head, 2)
@@ -303,8 +312,14 @@ class HeldCheckTest(SameReportCase):
         self.check_hold.touch()
         self.reported("--bg", "[완료] V-43 x")
         self.within(30, "판정이 남음", lambda: self.verdicts("V-43"))
-        wait_until("herdr-verify가 끝남", lambda: not self.verifying())
-        return head, self.reported("[완료] V-43 상태")
+        self.give(1, lambda: not self.verifying())
+        return head, self.asked_state("V-43")
+
+    def asked_state(self, task):
+        """검증이 끝나고 검사만 남았을 때 다시 보낸 보고의 출력"""
+        out = self.reported("[완료] %s 상태" % task)
+        self.by_then("독립 검증 끝" in out, "판정을 남긴 herdr-verify가 끝남")
+        return out
 
     def rechecked(self, task, files, verdict):
         """검사가 실패한 커밋을 다시 보내 두 뒤 실행이 같은 검증을 기다리게 한다"""
@@ -319,7 +334,7 @@ class HeldCheckTest(SameReportCase):
     def retry_passed(self, task, head):
         """다시 보낸 보고의 검사가 통과하기를 기다린다. 검증은 아직 돈다"""
         self.within_sent("t9", "[진행] %s 커밋 %s %s" % (task, head[:12], RUNNING), 2)
-        wait_until("다시 돈 검사가 통과함", lambda: "PASS " + head in read(self.handoff / ".worker-13.check"))
+        self.within(10, "다시 돈 검사가 통과함", lambda: "PASS " + head in read(self.handoff / ".worker-13.check"))
 
     def test_waiting_for_check(self):
         """[H-07] 검증이 끝나고 검사가 남았으면 '검사 기다림'으로 알리고 [완료]는 아직 보내지 않음"""
@@ -355,7 +370,7 @@ class HeldCheckTest(SameReportCase):
         self.check_fail.touch()
         self.reported("--bg", "[완료] H7-46 x")
         self.within_sent("t13", "[판정] H7-46")
-        self.background_done()
+        self.ended_in(1)
         second = self.commit(self.work, {"n.txt": "n\nn2\n"})
         self.reported("--bg", "[완료] H7-46 y")
         self.within_sent("t13", "[판정] H7-46", 2)
@@ -372,8 +387,8 @@ class HeldCheckTest(SameReportCase):
         self.reported("--bg", "[완료] V-47 재시도")
         self.open_gate()
         self.within_sent("t13", "[판정] V-47 PASS")
-        wait_until("두 실행의 herdr-verify가 끝남", lambda: not self.verifying())
-        self.assertIn("검사 끝나지 않음 · 독립 검증 끝(PASS), 검사 기다림", self.reported("[완료] V-47 상태"))
+        self.give(22, lambda: not self.verifying())
+        self.assertIn("검사 끝나지 않음 · 독립 검증 끝(PASS), 검사 기다림", self.asked_state("V-47"))
         self.assert_not_sent("[완료] V-47")
 
     def test_already_sent(self):

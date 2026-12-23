@@ -31,9 +31,8 @@ class LightWorkTest(installed.VerifyCase):
 
     def assert_verified_first(self, task, head):
         """보고하면 [완료]를 보내지 않고 검사와 독립 검증을 뒤에서 돌린다"""
-        self.close_gate("PASS")
         self.reported("[완료] %s x" % task)
-        (progress,) = self.sent("t9", task)
+        progress = self.just_started()
         self.assertTrue(progress.startswith("[진행] %s 커밋 %s 검사·독립 검증 중(뒤에서)" % (task, head[:12])), progress)
         self.within_started(0)
 

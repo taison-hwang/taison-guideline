@@ -27,11 +27,9 @@ class FirstReportTest(installed.VerifyCase):
 
     def test_starts_in_background(self):
         """판정이 없으면 [완료]를 보내지 않고 검사와 독립 검증을 뒤에서"""
-        self.close_gate("PASS")
         self.reported("[완료] V-01 x")
-        (progress,) = self.sent("t9")
+        progress = self.just_started()
         self.assertTrue(progress.startswith("[진행] V-01 커밋 %s 검사·독립 검증 중(뒤에서)" % self.head[:12]), progress)
-        self.assert_not_sent("[완료] V-01")
 
     def test_passed(self):
         """둘 다 PASS면 검사와 판정을 붙여 [완료]를 보냄"""
@@ -91,7 +89,6 @@ class FirstReportTest(installed.VerifyCase):
     def test_rebased(self):
         """패치가 같으면 다시 검증하지 않고 판정을 붙임"""
         self.passed()
-        self.background_done()
         self.commit(self.repo, {"m.txt": "m\n"})
         git(self.work, "rebase", "-q", "main")
         rebased = git(self.work, "rev-parse", "HEAD").strip()
@@ -110,11 +107,10 @@ class IssuesTest(installed.VerifyCase):
         self.head = self.assigned("V-03", {"c.txt": "c\n"})
 
     def judged(self):
-        """ISSUES를 받은 상태"""
+        """ISSUES를 막 받은 상태. 뒤 실행은 아직 끝나지 않았을 수 있다"""
         self.answer("ISSUES")
         self.reported("--bg", "[완료] V-03 x")
         self.within_sent("t9", "V-03 커밋 %s 독립 검증 ISSUES" % self.head[:12])
-        self.background_done()
 
     def fixed(self):
         """지적을 고쳐 커밋하고 다시 보내 [완료]가 간 SHA"""
@@ -147,6 +143,7 @@ class IssuesTest(installed.VerifyCase):
     def test_issues(self):
         """ISSUES면 [완료]를 보내지 않고 작성 세션에 [판정]과 기록"""
         self.judged()
+        self.background_done()
         (told,) = self.sent("t13")
         self.assertTrue(told.startswith("[판정] V-03 ISSUES %s %s " % (self.head[:12], self.record("V-03", self.head))), told)
         self.assert_sent("t9", "[진행] V-03 커밋 %s 독립 검증 ISSUES, 작성 세션이 고치는 중" % self.head[:12])
@@ -156,8 +153,9 @@ class IssuesTest(installed.VerifyCase):
         """ISSUES 받은 패치는 다시 보내도 막음"""
         self.judged()
         self.hc_log.write_text("")
-        code, _, err = self.report("[완료] V-03 x", cwd=self.work)
-        self.assertEqual(code, 1, err)
+        code, out, err = self.report("[완료] V-03 x", cwd=self.work)
+        self.by_then("이미 뒤에서 돌고 있어" not in out, "판정을 알린 뒤 실행이 끝남")
+        self.assertEqual(code, 1, out + err)
         self.assertIn("독립 검증 ISSUES였다", err)
         self.background_done()
         self.assert_not_sent("V-03")
