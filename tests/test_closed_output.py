@@ -66,8 +66,9 @@ class ClosedOutputTest(installed.CheckCase):
             return self.run_with(command, stderr=null, **options)
 
     def committed(self, name):
-        """커밋이 하나 더 있는 작업 worktree"""
+        """앞 커밋이 검사를 통과한 뒤 커밋이 하나 더 있는 작업 worktree"""
         work = self.worktree(name)
+        self.assertEqual(self.check(cwd=work)[0], 0)
         self.commit(work, {name + ".txt": "x\n"})
         return work
 
@@ -118,10 +119,10 @@ class ClosedOutputTest(installed.CheckCase):
 
     def test_disk_guard(self):
         """디스크 가드: 첫 줄 뒤 표준 오류가 닫혀도 셸 판처럼 끝 코드 5로 끝나고 잠금을 남기지 않음"""
+        work = self.committed("disk")
         self.settings(HERDR_MIN_DISK_GB="99999999")
-        env = dict(self.env, XDG_CACHE_HOME=str(self.tmp / "cache-disk"))
-        check = subprocess.Popen([str(self.bin / "herdr-check")], cwd=str(self.committed("disk")), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 bufsize=0)
+        check = subprocess.Popen([str(self.bin / "herdr-check")], cwd=str(work), env=dict(self.env, XDG_CACHE_HOME=str(self.tmp / "cache-disk")),
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         first = b""
         while not first.endswith(b"\n"):  # 한 글자씩 읽어 첫 줄 뒤에서 닫는다
             letter = check.stderr.read(1)
