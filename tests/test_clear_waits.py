@@ -54,6 +54,7 @@ class ClearCase(installed.CheckCase):
         self.hc_log.write_text("")
         self.marks[0].write_text("%d\n" % time.time())
         self.marks[1].write_text("9\n")
+        self.began = time.time()
         done = self.call("bin/herdr-clear", *args, "orchestrator", HERDR_CLEAR_IDLE_WAIT=idle, HERDR_CLEAR_CONFIRM_WAIT=confirm)
         self.ended = time.time()
         return done
@@ -65,9 +66,13 @@ class ClearCase(installed.CheckCase):
     def typed(self):
         return bool(self.calls("keys"))
 
-    def since_typed(self):
-        """/clear를 받은 때부터 herdr-clear가 끝날 때까지의 초"""
-        return self.ended - (self.stub / "keys-began").stat().st_mtime
+    def assert_ends_within(self, limit, clear):
+        """정리되지 않은 채 끝나는 그 정리가 limit초 안에 끝난다. /clear를 친 뒤는 늘 그 안이고, 명령 전체는 기계가 느린 순간이면 다시 본다"""
+        def in_time():
+            self.assert_not_cleared(clear(), NO_RECORD)
+            self.assertLessEqual(self.ended - (self.stub / "keys-began").stat().st_mtime, limit)
+            return self.ended - self.began <= limit
+        wait_until("herdr-clear 전체가 %d초 안에 끝남" % limit, in_time)
 
     def assert_cleared(self, done, message="재개"):
         code, out, err = done
@@ -130,9 +135,7 @@ class ClaudeTest(ClearCase):
 
     def test_one_deadline(self):
         """herdr-clear: 친 뒤의 기다림은 모두 합쳐 HERDR_CLEAR_CONFIRM_WAIT 안에서 끝남(hc wait의 기본 180초를 따로 기다리지 않음)"""
-        done = self.clear(IDLE, confirm=6, source="compact", slow_wait="")
-        self.assert_not_cleared(done, NO_RECORD)
-        self.assertLessEqual(self.since_typed(), 12)
+        self.assert_ends_within(12, lambda: self.clear(IDLE, confirm=6, source="compact", slow_wait=""))
         for call in self.calls("wait"):
             self.assertRegex(call, r"^wait t61 --timeout [1-5]$")
 
@@ -184,8 +187,7 @@ class CodexTest(ClearCase):
 
     def test_slow_screen(self):
         """herdr-clear: 화면을 마감 안에 읽지 못하면 거부 문구가 없다고 보지 않음(끝 코드 3, 메시지를 보내지 않고 hc read를 마감 너머로 기다리지 않음)"""
-        self.assert_not_cleared(self.clear(IDLE_CODEX, no_hook="", slow_read=""), NO_RECORD)
-        self.assertLessEqual(self.since_typed(), 5)
+        self.assert_ends_within(5, lambda: self.clear(IDLE_CODEX, no_hook="", slow_read=""))
 
 
 class LedgerTest(ClearCase):

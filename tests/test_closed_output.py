@@ -77,10 +77,14 @@ class ClosedOutputTest(installed.CheckCase):
         self.assertTrue(self.handoff.exists())
         self.assertEqual([path.name for path in self.handoff.glob(".worker-1.check*.lockd")], [])
 
+    def report_before(self):
+        code, _, err = self.report("[진행] P-00 앞선 보고")
+        self.assertEqual(code, 0, err)
+
     def assert_reported(self, message):
-        """Orchestrator에 보내고 보고 기록에 남겼다"""
+        """Orchestrator에 보내고, 앞선 보고가 있는 보고 기록에 한 줄을 더했다"""
         self.assert_sent("t9", message)
-        self.assertEqual([row[8].startswith(message) for row in self.ledger("reports")[1:]], [True])
+        self.assertEqual([row[8].startswith(message) for row in self.ledger("reports")[1:]], [False, True])
 
     def test_watch_status(self):
         """닫힌 표준 출력: herdr-watch --status는 끝 코드 141, Traceback 없음"""
@@ -90,6 +94,7 @@ class ClosedOutputTest(installed.CheckCase):
 
     def test_report(self):
         """닫힌 표준 출력: herdr-report는 보내고 기록한 뒤 '보냄' 줄에서 141로 끝남"""
+        self.report_before()
         self.assertEqual(self.pipe_closed("stdout", self.bin / "herdr-report", "[진행] P-01 닫힌 출력"), (BROKEN, ""))
         self.assert_reported("[진행] P-01 닫힌 출력")
 
@@ -138,6 +143,7 @@ class ClosedOutputTest(installed.CheckCase):
 
     def test_ignored_signal(self):
         """SIGPIPE를 무시한 채 불려도 닫힌 표준 출력이면 보내고 기록한 뒤 141(Python은 원래 SIGPIPE 상태를 알 수 없다), Traceback 없음"""
+        self.report_before()
         self.assertEqual(self.pipe_closed("stdout", self.bin / "herdr-report", "[진행] P-03 SIGPIPE 무시", ignored=True), (BROKEN, ""))
         self.assert_reported("[진행] P-03 SIGPIPE 무시")
 
@@ -150,6 +156,7 @@ class ClosedOutputTest(installed.CheckCase):
 
     def test_closed_number(self):
         """표준 출력이 닫힌 채(>&-) [진행]: 보내고 기록한 뒤 셸 판처럼 끝 코드 1"""
+        self.report_before()
         code, err = self.number_closed("stdout", sys.executable, self.bin / "herdr-report", "[진행] P-02 닫힌 번호")
         self.assertEqual(code, 1, err)
         self.assertRegex(err, r"\A[^\n]*write error[^\n]*\n\Z")
