@@ -69,6 +69,8 @@ class RoleAuditTest(installed.CheckCase):
     def assert_no_bytecode(self, folder):
         for project in self.project, installed.project:
             self.assertFalse((project / ".agents" / folder / "__pycache__").exists(), project)
+        apple = self.tmp / "home/Library/Caches/com.apple.python"  # macOS의 /usr/bin/python3는 __pycache__ 대신 이 아래에 쓴다
+        self.assertEqual([path for path in apple.rglob("*.pyc") if ".agents/%s/" % folder in str(path)], [])
 
     def test_same_rules_as_the_hook(self):
         """측정: Claude·Codex Orchestrator 기록에서 위반을 hook 규칙으로 센다(워커·메시지 안 명령·상태판 제외)"""
