@@ -9,7 +9,7 @@ import time
 import unittest
 
 import installed_project as installed
-from installed_project import WAIT_SECONDS, fake_hc, lines, wait_until
+from installed_project import WAIT_SECONDS, fake_hc, lines
 
 setUpModule = installed.setUpModule
 
@@ -21,6 +21,7 @@ def status(state, app="claude-code", born=5):
 
 WORKING, IDLE = status("working"), status("done")
 IDLE_CODEX, IDLE_UNKNOWN = status("done", "codex"), status("done", None)
+TRIES = 3  # 몇 초뿐인 경계를 다시 보는 횟수
 NO_RECORD, NOT_RESTING = "정리됐는지 확인하지 못했다", "쉬고 있지 않아"
 
 
@@ -68,12 +69,15 @@ class ClearCase(installed.CheckCase):
         return bool(self.calls("keys"))
 
     def assert_ends_within(self, limit, clear):
-        """정리되지 않은 채 끝나는 그 정리가 limit초 안에 끝난다. /clear를 친 뒤는 늘 그 안이고, 명령 전체는 기계가 느린 순간이면 다시 본다"""
-        def in_time():
+        """정리되지 않은 채 끝나는 그 정리가 limit초 안에 끝난다. /clear를 친 뒤는 늘 그 안이다. 명령 전체는 한도가 10초 이상이면 한 번만
+        재고, 그보다 짧으면 기계가 느린 순간일 수 있어 몇 번 다시 본다"""
+        for _ in range(1 if limit >= 10 else TRIES):
             self.assert_not_cleared(clear(), NO_RECORD)
             self.assertLessEqual(self.ended - (self.stub / "keys-began").stat().st_mtime, limit)
-            return self.ended - self.began <= limit
-        wait_until("herdr-clear 전체가 %d초 안에 끝남" % limit, in_time)
+            took = self.ended - self.began
+            if took <= limit:
+                return
+        self.fail("herdr-clear 전체가 %d초 안에 끝나지 않았다: %.1f초" % (limit, took))
 
     def assert_cleared(self, done, message="재개"):
         code, out, err = done
@@ -83,17 +87,16 @@ class ClearCase(installed.CheckCase):
         self.assertEqual([mark.name for mark in self.marks if mark.exists()], [])
 
     def assert_clears(self, *args, message="재개", **options):
-        """준 시간 안에 정리하고 메시지를 보낸다. 시간이 모자라 끝났으면 기계가 느린 순간일 수 있으니 세션 장부를 되돌려 다시 본다"""
+        """준 시간 안에 정리하고 메시지를 보낸다. 몇 초뿐인 확인 시간이 모자랐으면 기계가 느린 순간일 수 있어 세션 장부를 되돌려 몇 번 다시 본다"""
         ledger = self.sessions.read_bytes() if self.sessions.exists() else None
-
-        def in_time():
+        for _ in range(TRIES):
             if ledger is not None:
                 self.sessions.write_bytes(ledger)
             elif self.sessions.exists():
                 self.sessions.unlink()
             self.done = self.clear(*args, **options)
-            return self.done[0] != 3 or not any(reason in self.done[2] for reason in (NO_RECORD, NOT_RESTING))
-        wait_until("준 시간 안에 정리됨", in_time)
+            if self.done[0] != 3 or NO_RECORD not in self.done[2]:
+                break
         self.assert_cleared(self.done, message)
 
     def assert_not_cleared(self, done, reason, marks=2):

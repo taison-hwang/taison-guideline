@@ -4,12 +4,11 @@
 부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다). 설정을 바꾸므로 그 사본을 쓴다.
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
-import shutil
 import time
 import unittest
 
 import installed_project as installed
-from installed_project import ROOT, fake_hc, git, lines, read, wait_until
+from installed_project import ROOT, fake_hc, git, lines, read
 
 setUpModule = installed.setUpModule
 
@@ -124,25 +123,11 @@ class UserTest(MergeCase):
 
         self.head = self.commit(self.work, {"c.txt": "c\n"})
         self.push()
-        home, before = self.tmp / "home", self.tmp / "home-before"
-        shutil.copytree(str(home), str(before), symlinks=True)
-
-        def in_time():
-            """보고가 돌아온 뒤 20초 안에 간다. 늦게 갔으면 기계가 느린 순간일 수 있어, 검사용 worktree도 기록도 없던 처음 상태로 되돌려 다시 본다"""
-            self.hc_log.write_text("")
-            self.delivered("[병합대기] M-03 mm1 y")
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline:
-                if self.sent("t9", "[병합대기] M-03"):
-                    return True
-                time.sleep(0.05)
-            self.background_done()
-            self.assertTrue(self.sent("t9", "[병합대기] M-03"), read(self.hc_log))
-            shutil.rmtree(str(home))
-            shutil.copytree(str(before), str(home), symlinks=True)
-            git(self.repo, "worktree", "prune")
-            return False
-        wait_until("20초 안에 [병합대기]가 감", in_time)
+        self.delivered("[병합대기] M-03 mm1 y")
+        deadline = time.monotonic() + 20
+        while not self.sent("t9", "[병합대기] M-03") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(self.sent("t9", "[병합대기] M-03"), "20초 안에 [병합대기]가 가지 않았다\n" + read(self.hc_log))
         self.background_done()
         self.assert_sent("t9", "[병합대기] M-03 mm1 y · 검사 PASS " + self.head)
         (progress,) = self.sent("t9", "[진행] M-03 커밋 %s 검사 중(뒤에서)" % self.head[:12])
