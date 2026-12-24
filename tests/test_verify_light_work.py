@@ -54,6 +54,7 @@ class LightWorkTest(installed.VerifyCase):
         self.reported("[완료] V-20 x")
         self.within_sent("t9", "[완료] V-20 x")
         self.background_done()
+        self.assertEqual(len(self.sent("t9", "[완료]")), 1)  # 판정을 붙이지 않은 [완료]가 먼저 가지 않았다
         self.assert_sent("t9", "[완료] V-20 x · 검사 PASS %s · 독립 검증 PASS %s %s" % (head, head[:12], self.record("V-20", head)))
 
     def test_verified_before(self):

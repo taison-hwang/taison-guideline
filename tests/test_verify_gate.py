@@ -35,6 +35,7 @@ class FirstReportTest(installed.VerifyCase):
         """둘 다 PASS면 검사와 판정을 붙여 [완료]를 보냄"""
         self.passed()
         self.background_done()
+        self.assertEqual(len(self.sent("t9", "[완료]")), 1)  # 판정을 붙이지 않은 [완료]가 먼저 가지 않았다
         self.assert_sent("t9", "[완료] V-01 x · 검사 PASS %s · 독립 검증 PASS %s %s" % (self.head, self.head[:12], self.record("V-01", self.head)))
 
     def test_tool(self):
@@ -172,6 +173,7 @@ class IssuesTest(installed.VerifyCase):
     def test_passed_after_fix(self):
         """다시 받은 PASS로 [완료]"""
         head = self.fixed()
+        self.assertEqual(len(self.sent("t9", "[완료]")), 1)
         self.assert_sent("t9", "[완료] V-03 고침 · 검사 PASS %s · 독립 검증 PASS %s %s" % (head, head[:12], self.record("V-03", head, 2)))
 
     def test_too_many_rounds(self):
