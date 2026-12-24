@@ -137,9 +137,10 @@ class RepeatTest(SameReportCase):
 
     def test_two_estimates(self):
         """[H-07] 검사·독립 검증 [진행]은 검사 예상과 독립 검증 예상을 따로 적음"""
+        self.other_work("V-21", {"l.txt": "l\n"})
         head, _ = self.asked_again()
         (told,) = self.sent("t9", "[진행] V-30 커밋 %s %s" % (head[:12], RUNNING))
-        self.assertIn("%s 검사 예상 최대 2m(지난 PASS 1회 중) · 독립 검증 예상 최대 3m(지난 판정 2회 중) · 대기열 0건" % RUNNING, told)
+        self.assertIn("%s 검사 예상 최대 2m(지난 PASS 1회 중) · 독립 검증 예상 최대 3m(지난 판정 3회 중) · 대기열 0건" % RUNNING, told)
 
     def test_one_verdict(self):
         """[H-07] 판정 하나는 작성 세션 [판정] 한 번, Orchestrator [진행] 한 번만(검증도 한 번)"""
@@ -194,6 +195,7 @@ class RepeatTest(SameReportCase):
 
     def test_after_failed_check(self):
         """[H-07] 검사 FAIL을 알린 뒤 같은 SHA 재시도는 새로 돎"""
+        self.other_work("V-04", {"broken.txt": ""})  # 다른 작업이 같은 패치로 받은 PASS는 이 작업의 판정이 아니다
         head = self.assigned("V-34", {"broken.txt": ""})
         self.close_gate("PASS")
         self.reported("--bg", "[완료] V-34 x")
@@ -221,6 +223,7 @@ class DeliveryTest(SameReportCase):
 
     def failed_and_retried(self):
         """검사 FAIL을 작성 세션이 받자마자(Orchestrator에 보내는 중) 같은 커밋을 다시 보낸 V-41. 검증은 아직 돈다"""
+        self.other_work("V-04", {"broken.txt": ""})
         head = self.assigned("V-41", {"broken.txt": ""})
         self.close_gate("PASS")
         self.hold_hc("[진행] V-41 커밋 %s 검사 FAIL" % head[:12], 3, 0)
@@ -292,6 +295,7 @@ class DeliveryTest(SameReportCase):
 
     def test_slow_progress(self):
         """[H-07] 먼저 쥔 요청이 [진행]을 오래 보내도 같은 요청은 띄우지 않고 [완료]는 한 번"""
+        self.other_work("V-21", {"l.txt": "l\n"})
         head = self.assigned("V-44", {"l.txt": "l\n"})
         self.hold_hc("[진행] V-44 커밋 %s 검사·독립 검증 중" % head[:12], 3, 0)
         first, mark = self.first_claimed("V-44 첫", head)
@@ -317,6 +321,7 @@ class HeldCheckTest(SameReportCase):
 
     def verified_only(self):
         """검증은 PASS로 끝나고 검사가 아직 도는 V-43을 다시 보낸 (커밋, 그 보고의 출력)"""
+        self.other_work("V-20", {"k.txt": "k\n"})
         head = self.assigned("V-43", {"k.txt": "k\n"})
         self.check_hold.touch()
         self.reported("--bg", "[완료] V-43 x")

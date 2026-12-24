@@ -435,6 +435,16 @@ class VerifyCase(CheckCase):
         self.assign(task, self.work)
         return self.commit(self.work, files)
 
+    def other_work(self, task, files):
+        """그사이 이 역할이 다른 작업을 배정받아 herdr-verify로 PASS를 받는다. verifications는 이 검증을 세지 않는다"""
+        mine = getattr(self, "work", None)
+        self.assigned(task, files)
+        self.answer("PASS")
+        code, out, err = self.verify(task)
+        self.assertEqual(code, 0, out + err)
+        (self.agent / "agent.log").unlink()
+        self.work = mine
+
     def answer(self, kind):
         """검증 도구가 다음부터 쓸 판정. tests/fakes/codex의 다른 동작 이름도 된다"""
         (self.agent / "verdict.next").write_text(kind + "\n")

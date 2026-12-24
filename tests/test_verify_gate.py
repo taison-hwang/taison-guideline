@@ -124,9 +124,11 @@ class IssuesTest(installed.VerifyCase):
         return head
 
     def over_the_limit(self):
-        """두 번 판정받아 횟수가 찬 뒤 다시 고친 상태"""
+        """두 번 판정받아 횟수가 차고, 다른 작업도 배정받아 판정받은 뒤 다시 고친 상태"""
         self.settings(HERDR_VERIFY_MAX_ROUNDS="2")
         self.fixed()
+        next_second()
+        self.other_work("V-20", {"k.txt": "k\n"})
         self.commit(self.work, {"c.txt": "c\nc2\nc3\n"})
 
     def test_project_guides(self):
