@@ -48,11 +48,12 @@ class CancelTest(installed.VerifyCase):
         return self.verify_folder(task).with_name(self.verify_folder(task).name + ".lockd")
 
     def reported_and_started(self):
-        """보고한 V-25의 검증이 도는 (herdr-verify, 검증 도구의 자식) PID"""
-        self.assigned("V-25", {"c25.txt": "c25\n"})
+        """보고한 V-25의 검사는 끝나고 검증이 도는 (herdr-verify, 검증 도구의 자식) PID"""
+        head = self.assigned("V-25", {"c25.txt": "c25\n"})
         self.answer("CANCEL")
         self.reported("[완료] V-25 x")
         child = self.child_started()
+        self.within_checked(head)
         return int(read(self.lock("V-25") / "pid")), child
 
     def cancel(self, *args, **options):

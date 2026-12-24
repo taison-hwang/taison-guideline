@@ -521,6 +521,10 @@ class VerifyCase(CheckCase):
         """before번 띄웠던 검증 도구가 30초 안에 또 뜬다"""
         self.within(30, "검증 도구가 뜸", lambda: self.verifications() > before)
 
+    def within_checked(self, head):
+        """그 커밋의 검사 PASS가 30초 안에 장부에 남는다"""
+        self.within(30, "검사 PASS가 장부에 남음", lambda: [head, "PASS"] in [row[4:6] for row in self.ledger("checks")])
+
     def verifying(self):
         """이 시험의 herdr-verify가 도는지"""
         listed = subprocess.run(["ps", "-axww", "-o", "args="], stdout=subprocess.PIPE, encoding="utf-8", errors="replace", check=True)
