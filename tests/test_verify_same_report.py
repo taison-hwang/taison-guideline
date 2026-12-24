@@ -395,10 +395,11 @@ class HeldCheckTest(SameReportCase):
         self.rechecked("V-47", {"o.txt": "o\n"}, "PASS")
         self.check_hold.touch()
         self.reported("--bg", "[완료] V-47 재시도")
+        told = lambda text: any(text in read(out) for out in self.handoff.glob(".worker-13.bg-V-47-*.verify.out"))
+        self.give(1, lambda: told("끝나기를 기다린다"))  # 다시 보낸 쪽의 검증이 앞 검증의 잠금을 기다리는 사이에 연다
         self.open_gate()
         self.within_sent("t13", "[판정] V-47 PASS")
-        outs = lambda: self.handoff.glob(".worker-13.bg-V-47-*.verify.out")
-        self.within(20, "다시 보낸 쪽이 앞 판정을 봄", lambda: any("이미 판정을 받았다" in read(out) for out in outs()))
+        self.within(20, "다시 보낸 쪽이 앞 판정을 봄", lambda: told("이미 판정을 받았다"))
         self.give(2, lambda: not self.verifying())
         self.assertIn("검사 끝나지 않음 · 독립 검증 끝(PASS), 검사 기다림", self.asked_state("V-47"))
         self.assert_not_sent("[완료] V-47")
