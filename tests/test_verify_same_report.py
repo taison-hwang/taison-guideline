@@ -88,7 +88,7 @@ class RepeatTest(SameReportCase):
         self.close_gate("ISSUES")
         self.reported("--bg", "[완료] V-30 첫 보고")
         self.within_started(0)
-        self.within_checked(head)
+        self.give_check(head)
         return head, self.reported("[완료] V-30 상태 확인")
 
     def sent_together(self):
@@ -114,7 +114,7 @@ class RepeatTest(SameReportCase):
         self.close_gate("PASS")
         self.reported("--bg", "[완료] V-32 첫")
         self.within_started(0)
-        self.within_checked(first)
+        self.give_check(first)
         self.reported("--bg", "[완료] V-33 같은 SHA")
         second = self.commit(self.work, {"g.txt": "g\ng2\n"})
         self.reported("--bg", "[완료] V-32 고침")
@@ -272,7 +272,7 @@ class DeliveryTest(SameReportCase):
         self.close_gate("PASS")
         self.reported("--bg", "[완료] V+42 x")
         self.within_started(0)
-        self.within_checked(head)
+        self.give_check(head)
         self.reported("--bg", "[완료] V_42 x")
         return head
 

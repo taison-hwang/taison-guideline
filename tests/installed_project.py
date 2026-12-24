@@ -521,9 +521,9 @@ class VerifyCase(CheckCase):
         """before번 띄웠던 검증 도구가 30초 안에 또 뜬다"""
         self.within(30, "검증 도구가 뜸", lambda: self.verifications() > before)
 
-    def within_checked(self, head):
-        """그 커밋의 검사 PASS가 30초 안에 장부에 남는다"""
-        self.within(30, "검사 PASS가 장부에 남음", lambda: [head, "PASS"] in [row[4:6] for row in self.ledger("checks")])
+    def give_check(self, head):
+        """함께 뜬 그 커밋의 검사가 끝날 틈을 1초까지 준다. 끝나기를 끝까지 기다리면 뒤 실행이 검사 앞에서 늦어지는 고장이 그사이 지나간다"""
+        self.give(1, lambda: [head, "PASS"] in [row[4:6] for row in self.ledger("checks")])
 
     def verifying(self):
         """이 시험의 herdr-verify가 도는지"""
