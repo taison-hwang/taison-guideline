@@ -426,8 +426,12 @@ class VerifyCase(CheckCase):
         checked.parent.mkdir(parents=True)
         git(self.repo, "worktree", "add", "-q", "--detach", str(checked), head)
 
+    def take(self, order):
+        """배정을 받는다. hook이 막지 않는다"""
+        self.assertIsNone(self.turn("start", '<hc from="t1">[배정] ' + order))
+
     def assign(self, task, folder):
-        self.turn("start", '<hc from="t1">[배정] %s — 저장 로직\n수용 기준: 저장 뒤 다시 읽힌다\nworktree: %s\n독립 검증: 저장 뒤 다시 읽기' % (task, folder))
+        self.take('%s — 저장 로직\n수용 기준: 저장 뒤 다시 읽힌다\nworktree: %s\n독립 검증: 저장 뒤 다시 읽기' % (task, folder))
 
     def assigned(self, task, files):
         """그 작업을 배정받아 새 worktree(self.work)에서 파일을 고쳐 커밋한 SHA"""

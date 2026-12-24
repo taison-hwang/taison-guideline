@@ -133,7 +133,7 @@ class CancelTest(installed.VerifyCase):
         first = self.start("bin/herdr-verify", "V-27", cwd=self.work)
         self.child_started()
         second = self.start("bin/herdr-verify", "V-27", cwd=self.work)
-        self.give(1, lambda: "끝나기를 기다린다" in second.err)
+        self.give(1, lambda: False)  # 도는 검증이 그사이 스스로 끝나지 않는 것까지 옛 검사와 같은 때에 본다
         self.by_then("끝나기를 기다린다" in second.err, "둘째가 뜬 지 1초 안에 잠금을 기다림")
         code, out = self.cancel("V-27")
         self.assertEqual(code, 0, out)

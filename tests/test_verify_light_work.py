@@ -22,7 +22,7 @@ class LightWorkTest(installed.VerifyCase):
     def light(self, task, files, verify=""):
         """경량으로 배정받은 작업의 커밋"""
         self.work = self.worktree(task.replace("-", "").lower())
-        self.turn("start", '<hc from="t1">[배정] %s 등급: 경량 — 문구\n수용 기준: 문구가 바뀐다%s' % (task, verify))
+        self.take('%s 등급: 경량 — 문구\n수용 기준: 문구가 바뀐다%s' % (task, verify))
         return self.commit(self.work, files)
 
     def with_line(self, task, files):
