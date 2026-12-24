@@ -555,6 +555,144 @@ class VerifyCase(CheckCase):
         return not read(self.agent / "hc.hold")
 
 
+class DirectVerifyCase(VerifyCase):
+    """보고를 거치지 않고 herdr-verify를 직접 부르는 시험. 작업마다 self.work에 새 커밋을 얹고(change), 수용 기준은 파일로 넘긴다.
+    이 역할은 앞서 다른 작업들을 배정받아 herdr-verify로 ERROR·PASS·ISSUES를 받았다"""
+    EXIT = {"PASS": 0, "ISSUES": 1, "SILENT": 6}
+
+    def setUp(self):
+        super().setUp()
+        self.criteria = self.write("crit.txt", "목표: x\n")
+        self.work, self.older, self.changes = self.worktree("v1"), self.worktree("v32"), 0
+        self.commit(self.work, {"b.txt": "b\n"})
+        self.judged_before("V-35", "SILENT", "PASS")
+        self.judged_before("V-45", "ISSUES")
+
+    def judged_before(self, task, *answers):
+        """그 작업을 배정받아 다른 worktree의 커밋마다 herdr-verify로 그 판정을 받았다"""
+        self.assign(task, self.older)
+        for answer in answers:
+            self.change(answer, self.older)
+            code, out, err = self.judge(task, cwd=self.older)
+            self.assertEqual(code, self.EXIT[answer], out + err)
+
+    def change(self, answer, folder=None):
+        """검증 도구가 다음에 쓸 판정을 정하고, 새 파일을 더해 커밋한 SHA를 낸다"""
+        self.answer(answer)
+        self.changes += 1
+        return self.commit(folder or self.work, {"q%d.txt" % self.changes: "q\n"})
+
+    def order(self, task):
+        """herdr-verify에 줄 인자. 배정받은 작업이면 저장된 원문을 쓰므로 수용 기준 파일을 주지 않는다"""
+        assigned = (self.handoff / "assign" / self.ROLE / (task + ".txt")).exists()
+        return [task] if assigned else ["--criteria", self.criteria, task]
+
+    def judge(self, task, *flags, **options):
+        """지금 HEAD를 검증한 (끝 코드, 표준 출력, 표준 오류)"""
+        return self.verify(*flags, *self.order(task), **options)
+
+    def judging(self, task, **options):
+        """judge를 뒤에서 띄운다"""
+        return self.start("bin/herdr-verify", *self.order(task), **dict({"cwd": self.work}, **options))
+
+    def status(self, task):
+        """지금 HEAD의 판정(PASS·ISSUES·BLOCKED·NONE)"""
+        code, out, err = self.verify("--status", task)
+        self.assertEqual((code, err), (0, ""), out)
+        return out.split()[0]
+
+    def last_record(self, task):
+        """그 작업의 마지막 판정 줄이 가리키는 기록"""
+        return read(Path(self.verdicts(task)[-1][8]))
+
+    def last_call(self):
+        """검증 도구를 마지막으로 부른 인자"""
+        return read(self.agent / "agent.log").splitlines()[-1]
+
+
+class TimedVerifyCase(DirectVerifyCase):
+    """실행·대기 상한을 짧게 두고 검증을 돌리는 시험. 대기열은 이 시험의 것이고 자리는 하나다. 검증 도구가 부른 sleep의 PID를 적어 둔다"""
+
+    def setUp(self):
+        super().setUp()
+        self.env.update(HERDR_HEAVY_DIR=str(self.tmp / "heavy-verify"), HERDR_HEAVY_POLL="0.2", HERDR_HEAVY_FORCE_SLOTS="1")
+        fake("sleep-noted", self.agent / "bin/sleep", DIR=self.agent, SLEEP=shutil.which("sleep"))
+        self.addCleanup(self.stop_sleeps)
+        # macOS는 새로 만든 프로그램의 첫 실행을 몇 초 늦춘다. 재는 구간에 그 시간이 들지 않게 한 번씩 돌려 둔다
+        self.assertEqual(self.spawn("sleep", "0").finish(), 0)
+        self.assertEqual(self.call("bin/herdr-queue", "ahead"), (0, "0\n", ""))
+
+    def limits(self, timeout, wait=7200, poll=None):
+        """실행 제한·대기 상한·감시 주기(초). 감시 주기는 설치본의 설정 파일에 없는 칸이다"""
+        self.settings(HERDR_VERIFY_TIMEOUT=timeout, HERDR_VERIFY_WAIT_MAX=wait)
+        if poll:
+            with open(str(self.project / ".agents/harness.env"), "a", encoding="utf-8") as env:
+                env.write("HERDR_VERIFY_POLL=%s\n" % poll)
+
+    def hold_queue(self, seconds):
+        """다른 역할의 명령이 대기열 자리를 seconds초 쥔다. 띄운 지 1초 뒤에 돌아온다"""
+        holder = self.start("bin/herdr-queue", "run", "--role", "other-full", "--", "sleep", seconds)
+        self.pause(1)
+        ahead = self.call("bin/herdr-queue", "ahead")
+        self.by_then(ahead == (0, "1\n", ""), "1초 안에 자리를 쥠: %s %s" % (ahead, holder.err))
+        return holder
+
+    def pause(self, seconds):
+        """그만큼 지난 때에 이어서 한다. 무엇이 되었는지는 부른 쪽이 본다"""
+        self.give(seconds, lambda: False)
+
+    def sleeps(self, seconds):
+        """검증 도구 쪽에서 부른 그 sleep의 PID들(산 것과 끝난 것)"""
+        noted = self.agent / "sleeps"
+        rows = [line.split() for line in read(noted).splitlines()] if noted.exists() else []
+        return [int(pid) for pid, asked in rows if asked == str(seconds)]
+
+    def sleeping(self, seconds):
+        """그 가운데 아직 산 것"""
+        pids = self.sleeps(seconds)
+        if not pids:
+            return []
+        listed = subprocess.run(["ps", "-o", "pid=,stat=,args=", "-p", ",".join(map(str, pids))], stdout=subprocess.PIPE, encoding="utf-8")
+        rows = [line.split(None, 2) for line in listed.stdout.splitlines()]
+        return [int(pid) for pid, state, command in rows if not state.startswith("Z") and command.endswith("sleep %s" % seconds)]
+
+    def stop_sleeps(self):
+        """시험이 실패해 남은 sleep을 끝낸다"""
+        noted = self.agent / "sleeps"
+        for seconds in {line.split()[1] for line in read(noted).splitlines()} if noted.exists() else ():
+            for pid in self.sleeping(seconds):
+                os.kill(pid, signal.SIGKILL)
+
+    def judged_and_left(self, task, stop_after=None, **env):
+        """검증이 끝난 바로 그때의 (끝 코드, 그 검증이 띄운 것 가운데 아직 산 명령들). stop_after초 뒤에 TERM을 보낸다.
+        물려준 환경 표지로 찾으므로 /proc가 있는 기계에서만 쓴다. 남은 것은 끝낸다"""
+        mark = "%d-%f" % (os.getpid(), time.time())
+        run = self.judging(task, HERDR_REAP_MARK=mark, **env)
+        if stop_after:
+            self.pause(stop_after)
+            run.process.terminate()
+        waiter = threading.Thread(target=run.process.wait, daemon=True)
+        waiter.start()
+        waiter.join(WAIT_SECONDS)  # Popen.wait(timeout)는 끝난 것을 0.05초까지 늦게 안다
+        left = {}
+        for folder in Path("/proc").iterdir():
+            try:
+                marked = folder.name.isdigit() and ("HERDR_REAP_MARK=" + mark).encode() in (folder / "environ").read_bytes().split(b"\0")
+                if marked and read(folder / "stat").rsplit(")", 1)[1].split()[0] != "Z":
+                    left[int(folder.name)] = read(folder / "cmdline").replace("\0", " ").strip()
+            except OSError:  # 그사이 끝났거나 남의 프로세스다
+                pass
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        return run.finish(), sorted(left.values())
+
+
+needs_proc = unittest.skipUnless(os.access("/proc/self/task", os.R_OK), "/proc가 없는 기계에서는 자손을 환경 표지로 찾지 못한다")
+
+
 def wait_until(what, condition):
     """condition()이 참이 되기를 기다려 그 값을 낸다. 한도를 넘기면 what을 알리며 실패한다"""
     deadline = time.monotonic() + WAIT_SECONDS
@@ -615,10 +753,10 @@ def isolated_env(home, **extra):
     return env
 
 
-def path_without(folder, *commands):
-    """지금 PATH에서 그 명령만 가린 PATH. 그 명령이 있는 폴더는 나머지 실행 파일을 링크한 폴더로 바꾼다"""
+def path_without(folder, *commands, path=None):
+    """그 PATH(없으면 지금 PATH)에서 그 명령만 가린 PATH. 그 명령이 있는 폴더는 나머지 실행 파일을 링크한 폴더로 바꾼다"""
     kept = []
-    for n, place in enumerate(filter(None, os.environ["PATH"].split(os.pathsep))):
+    for n, place in enumerate(filter(None, (path or os.environ["PATH"]).split(os.pathsep))):
         if any(os.path.lexists(os.path.join(place, c)) for c in commands):
             links = Path(folder) / str(n)
             links.mkdir(parents=True)

@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "$$ $*" >>"@DIR@/sleeps"
+exec "@SLEEP@" "$@"
