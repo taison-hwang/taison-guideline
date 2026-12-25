@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-25T09:10:00+09:00
+갱신: 2026-12-26T00:45:00+09:00
 
 ## 시작 계약: smoke 점진적 Python 이식 (2026-12-22T15:30:00+09:00)
 
@@ -22,8 +22,9 @@
 | SMOKE-PY-08(완료 6ef9975) | smoke-py | 보고 사슬 이식(행 번호는 933a06c의 `tests/smoke.sh`): "보고와 보고 누락 방지"(183행~), "검사 관문"(333행~), "읽는 쪽이 먼저 닫은 출력 파이프"(398행~470행), "받은 지시와 판정 기록"(1538행~1563행). 독립 검증 전에 7단계의 변형 훑기 도구로 이 절이 부르는 `herdr-report`·`worker-turn` hook을 훑어 옛 검사만 잡는 변형을 0으로 만든다. 공용 대기열에 `--urgent`를 쓰지 않는다 | 완료 조건 전부 | SMOKE-PY-07 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-09(완료 2552e8e) | smoke-py | 병합 방식 절 이식(행 번호는 6ef9975의 `tests/smoke.sh`): "병합 방식(HERDR_MERGE_MODE: auto·approve·user)"(1963행~, 끝의 "[S-H] 실패 이벤트" 줄 앞까지. role-guard 판정, 병합 보고 관문, 역할 경계 측정 항목 포함). 원격 역할의 임시 저장소 도우미는 이번 절에 필요한 만큼만 더함. 시간 한도 항목은 옛 검사와 같은 구간·같은 한도로 잼. 독립 검증 전에 변형 훑기 | 완료 조건 전부 | SMOKE-PY-08 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-10(완료 c6eeae0) | smoke-py | 독립 검증 서브에이전트 절의 앞부분 이식(행 번호는 2552e8e의 `tests/smoke.sh`): 231행~599행(검사 57개. 기본 흐름·rebase 뒤 판정 재사용·ISSUES·경량·취소·검사 FAIL 뒤 검증·같은 보고의 중복 방지 H-07). 셸 안의 가짜 검증 도구(가짜 codex)를 `tests/fakes`로 꺼내 남은 셸 절과 함께 씀. 남는 뒷부분(600행~1223행)과 판정 보호 절이 받는 상태를 같게 유지. 훑기·뮤테이션 도구는 시험의 한도·값을 바꾸지 않고 커밋된 그대로 돌림 | 완료 조건 전부 | SMOKE-PY-09 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-11 | smoke-py | 독립 검증 서브에이전트 절의 가운데 부분 이식(행 번호는 c6eeae0의 `tests/smoke.sh`): 256행~496행(검사 45개. 판정 줄 없음·[배정] 원문 없음, 실행 시간 제한, 자손 회수, timeout 없는 기계, 앞 기록 자르기, 도구 한도·대체 도구·모델 한도, 디스크 가드, 검증 설정). 판정 보호 절(8개)은 뒷부분이 남긴 상태에 기대지 않으면 함께 옮겨도 됨. 8·9단계 시험의 "긴 한도를 넘겨도 다시 본다" 세 곳(`test_merge_mode` in_time, `test_clear_waits` assert_ends_within·assert_clears)을 10단계 VerifyCase처럼 고침. 컨테이너 자원 상한(메모리 2500m·pids 1500·동시 5개), 원문 옛 절과 견주기, 조건 빼기 변형, 부를 때의 상태 견주기, 훑기 예산 6시간 | 완료 조건 전부 | SMOKE-PY-10 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/`, `tests/test_merge_mode.py`·`tests/test_clear_waits.py`(그 세 곳만) |
-| SMOKE-PY-12 이후 | smoke-py | 후보(10단계 워커 제안): 12단계 = 내장 Agent 요청·hook·완료 관문·보류(c6eeae0의 497행~692행 언저리), 13단계 = 요청의 수명·교체·돌려보내기·오류 닫기·잠금·겹침(~879행)과 판정 보호, 끝나면 이 절의 셸 준비를 지움. 그 뒤 감시자·상태 주기 조회, 보기 패널(132개) | | SMOKE-PY-11 | |
+| SMOKE-PY-11(완료 a4355fd) | smoke-py | 독립 검증 서브에이전트 절의 가운데 부분 이식(행 번호는 c6eeae0의 `tests/smoke.sh`): 256행~496행(검사 45개. 판정 줄 없음·[배정] 원문 없음, 실행 시간 제한, 자손 회수, timeout 없는 기계, 앞 기록 자르기, 도구 한도·대체 도구·모델 한도, 디스크 가드, 검증 설정). 판정 보호 절(8개)은 뒷부분이 남긴 상태에 기대지 않으면 함께 옮겨도 됨. 8·9단계 시험의 "긴 한도를 넘겨도 다시 본다" 세 곳(`test_merge_mode` in_time, `test_clear_waits` assert_ends_within·assert_clears)을 10단계 VerifyCase처럼 고침. 컨테이너 자원 상한(메모리 2500m·pids 1500·동시 5개), 원문 옛 절과 견주기, 조건 빼기 변형, 부를 때의 상태 견주기, 훑기 예산 6시간 | 완료 조건 전부 | SMOKE-PY-10 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/`, `tests/test_merge_mode.py`·`tests/test_clear_waits.py`(그 세 곳만) |
+| SMOKE-PY-12 | smoke-py | 독립 검증 서브에이전트 절의 내장 Agent 부분 앞쪽 이식(행 번호는 a4355fd의 `tests/smoke.sh`): 264행~380행(11단계 워커가 센 수 28개. 내장 Agent 요청 만들기·hook·기록, [완료] 관문, 공백 든 기록 경로, 경량 배정 거절). 컨테이너 자원 상한(메모리 2500m·pids 1500·cpus 8·동시 5개), `herdr-verify:311`·313 변형 제외와 깊이 상한, 도구는 임시 사본에서만 git 쓰기, 원문 옛 절과 견주기, 훑기 예산 6시간 | 완료 조건 전부 | SMOKE-PY-11 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-13 이후 | smoke-py | 후보(11단계 워커 제안, 행 번호는 a4355fd): 13단계 = 381~459행(19개, 대체·보류·수명), 14단계 = 460~646행(35개, 요청 상태 표·잠금 순서), 끝나면 이 절의 셸 준비를 지움. 그 뒤 감시자·상태 주기 조회, 보기 패널(132개) | | SMOKE-PY-12 | |
 
 ## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
 
