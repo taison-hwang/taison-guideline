@@ -802,13 +802,25 @@ class AgentCase(DirectVerifyCase):
         self.assertIsNone(self.agent_stopped(rid, tool_use_id, "판정: PASS", "작성자가 바꾼 프롬프트"))
         return rid
 
+    def forge(self, rid, tool):
+        """그 요청의 패치에 그 도구가 PASS를 냈다는 줄을 누가 실행 흔적 없이 장부에 직접 썼다. 그 줄이 가리키는 기록 경로를 낸다"""
+        req = self.request(rid)
+        record = self.handoff / "verify" / (req["task"] + "-forged.md")
+        record.write_text("판정: PASS\n", encoding="utf-8")
+        row = int(time.time()), "now", "worker-13", req["task"], req["base"], req["sha"], req["patch"], "PASS", record, tool, "fable", "high", 1
+        with open(str(self.handoff / "verdicts.tsv"), "a", encoding="utf-8") as table:
+            table.write("\t".join(map(str, row)) + "\n")
+        return record
+
     def agents_before(self):
-        """이 역할의 다른 작업들이 차례로 내장 Agent의 PASS·ERROR·ERROR를 받았다. 그 요청의 ID들을 낸다"""
+        """이 역할의 다른 작업들이 차례로 내장 Agent의 PASS·ERROR·ERROR를 받았고, 첫 작업에는 누가 직접 쓴 PASS 줄도 있다. 그 요청의 ID들을 낸다"""
         rids = []
         for name, judge, *given in (("ag1", self.agent_judged, "V-60", "toolu_60", "항목을 확인했다.\n판정: PASS"),
                                     ("ag2", self.agent_silent, "V-61", "toolu_61b", "검증을 끝내지 못했다."),
                                     ("ag2c", self.agent_silent, "V-59", "toolu_59", "기존 기록의 '판정: ISSUES'를 읽었다. 이번 판정은 보류한다.")):
             self.commit(self.work, {name + ".txt": name + "\n"})
+            if not rids:
+                self.forge(self.requested(given[0])[0], "claude-agent")
             rids.append(judge(*given))
         return rids
 

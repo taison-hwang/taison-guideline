@@ -285,13 +285,27 @@ fake_agent() { # 요청 ID, tool_use_id, 마지막 메시지[, 받은 프롬프�
     '{hook_event_name:"SubagentStop",session_id:"s1",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,last_assistant_message:$l}' >"$sd/stop.json"
   if [ -n "${FAKE_AGENT_SAVE:-}" ]; then cp "$sd/stop.json" "$FAKE_AGENT_SAVE"; else python3 "$AH" stop <"$sd/stop.json"; fi
 }
-# 뒤가 다시 보는 V-60의 판정($id·$rq·$ag1)과, 이 역할의 다른 작업들이 앞서 내장 Agent로 받은 판정·ERROR. 뒤 검사는 그 요청과 줄이 있어도 자기 작업의 것만 봐야 한다
-cd "$V/v1"
-for t in V-60:PASS V-61:SILENT V-59:SILENT V-61:SILENT V-62:PASS V-63:ISSUES; do
-  echo "$t" >>ag.txt; vcommit "$t"; i="$("$VF" --criteria "$V/crit.txt" "${t%:*}" 2>&1 | req_id)"; pre_json "herdr-verify $i" herdr-verifier "toolu_$i" >/dev/null
-  for _ in 1 2 3; do fake_agent "$i" "toolu_$i" "판정: ${t#*:}" >/dev/null; done # SILENT는 판정 줄이 아니라 세 번째 멈춤에 ERROR로 닫힌다. 끝난 요청의 멈춤은 무시된다
-  if [ "$t" = V-60:PASS ]; then id="$i"; rq="$D/agent-verify/$id.json"; ag1="$(git rev-parse HEAD)"; fi
-done
+# 뒤가 다시 보는 V-60의 판정($id·$rq·$ag1)과, 이 역할의 다른 작업들이 앞서 내장 Agent로 받은 판정·ERROR·보고. 뒤 검사는 그 요청과 줄이 있어도 자기 작업의 것만 봐야 하고,
+# 뒤의 [완료]는 앞 [완료]가 남긴 검사용 worktree와 검사 기록을 이어 쓴다. 그래서 작업마다 자기 worktree·배정에서 판정을 받는다
+agent_done() { # 작업, tool_use_id, 마지막 메시지[, 받은 프롬프트] → 지금 커밋의 요청을 부르고 세 번 멈춘다(판정 줄이 있으면 첫 멈춤에 끝나고, 없으면 세 번째에 ERROR로 닫힌다)
+  local i; i="$("$VF" ${crit:+--criteria "$crit"} "$1" 2>&1 | req_id)"; pre_json "herdr-verify $i" herdr-verifier "$2" >/dev/null
+  for _ in 1 2 3; do fake_agent "$i" "$2" "$3" ${4:+"$4"} >/dev/null; done
+}
+"$P/.agents/bin/herdr-queue" run --role hold -- true 2>/dev/null # 뒤의 요청 안내가 대기 건수를 묻는 대기열 폴더를 만든다
+crit="$V/crit.txt"; cd "$V/v1"; echo ag1 >ag1.txt; vcommit ag1; ag1="$(git rev-parse HEAD)"
+id="$("$VF" --criteria "$crit" V-60 2>&1 | req_id)"; rq="$D/agent-verify/$id.json"; printf '판정: PASS\n' >"$D/verify/V-60-forged.md"
+printf '%s\tnow\tworker-13\tV-60\t%s\t%s\t%s\tPASS\t%s\tclaude-agent\tfable\thigh\t1\n' "$(date +%s)" "$(jq -r .base "$rq")" "$ag1" "$(jq -r .patch "$rq")" "$D/verify/V-60-forged.md" >>"$D/verdicts.tsv"
+printf '판정: PASS\n\n- 저장 뒤 다시 읽힘: 확인\n' >"$(jq -r .out_file "$rq")"; agent_done V-60 toolu_60 $'항목을 확인했다.\n판정: PASS'
+echo ag2 >ag2.txt; vcommit ag2; agent_done V-61 toolu_61b '검증을 끝내지 못했다.'
+echo ag2c >ag2c.txt; vcommit ag2c; agent_done V-59 toolu_59 "기존 기록의 '판정: ISSUES'를 읽었다. 이번 판정은 보류한다."; agent_done V-61 toolu_61c '판정: PASS' '작성자가 바꾼 프롬프트'
+crit=""; git -C "$VG" worktree add -q "$V/v62" -b v62 main; assign V-62 "$V/v62"; cd "$V/v62"; echo ag3 >ag3.txt; vcommit ag3; agent_done V-62 toolu_62 '판정: PASS'
+: >"$WORK/hc.log"; "$R" --bg "[완료] V-62 x" >/dev/null 2>&1; wait_for '\[완료\] V-62 x' "$WORK/hc.log"
+git -C "$VG" worktree add -q "$V/v63" -b v63 main; assign V-63 "$V/v63"; cd "$V/v63"; echo ag4 >ag4.txt; vcommit ag4; agent_done V-63 toolu_63 $'지적: 저장 뒤 다시 읽히지 않는다\n판정: ISSUES'
+mkdir -p "$WORK/rec dir"; : >"$WORK/rec dir/V-63 기록.md"; r63="$(tail -n 1 "$D/verdicts.tsv")"
+awk -F'\t' -v OFS='\t' -v p="$WORK/rec dir/V-63 기록.md" '{ $9 = p; $10 = "codex" } 1' <<<"$r63" >>"$D/verdicts.tsv"
+git -C "$VG" worktree add -q "$V/v80" -b v80 main; cd "$V/v80"
+printf '{"prompt":"<hc from=\\"t1\\">[배정] V-80 등급: 경량 — 문구\\n수용 기준: x\\nworktree: %s\\n독립 검증: x"}' "$V/v80" | "$TURN" start; echo l80 >l80.txt; vcommit l80
+unset -f agent_done; unset crit r63
 # 대체로 넘어간 claude도 내장 Agent로(대체 모델·effort, 비면 fable·medium)
 cd "$V/v1"; n0="$(wc -l <"$V/agent.log")"
 set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/; s/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/; s/^HERDR_VERIFIER_FALLBACK_MODEL=.*/HERDR_VERIFIER_FALLBACK_MODEL=/; s/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
