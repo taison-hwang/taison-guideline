@@ -565,8 +565,8 @@ class DirectVerifyCase(VerifyCase):
         self.criteria = self.write("crit.txt", "목표: x\n")
         self.work, self.older, self.changes, self.ordered = self.worktree("v1"), self.worktree("v32"), 0, set()
         self.commit(self.work, {"b.txt": "b\n"})
-        self.judged("V-35", "PASS")
-        self.judged("V-45", "ISSUES")
+        self.assigned_and_judged("V-35", "PASS")
+        self.assigned_and_judged("V-45", "ISSUES")
         for _ in range(2):  # 다른 작업의 ERROR만으로 오류 상한에 닿을 만큼
             self.change("SILENT", self.older)
             code, out, err = self.verify("--criteria", self.criteria, "E-05", cwd=self.older)
@@ -578,10 +578,10 @@ class DirectVerifyCase(VerifyCase):
 
     def judged_before(self, task, *answers):
         """그 작업이 앞서 그 판정을 받았고, 그 배정 뒤에 다른 작업이 오류 상한만큼 ERROR를 받았다"""
-        self.judged(task, *answers)
-        self.judged("E-" + task, "SILENT", "SILENT")
+        self.assigned_and_judged(task, *answers)
+        self.assigned_and_judged("E-" + task, "SILENT", "SILENT")
 
-    def judged(self, task, *answers):
+    def assigned_and_judged(self, task, *answers):
         """그 작업을 배정받아 다른 worktree의 커밋마다 herdr-verify로 그 판정을 받았다"""
         self.assign(task, self.older)
         for answer in answers:
