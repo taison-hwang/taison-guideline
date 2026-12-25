@@ -704,6 +704,106 @@ class TimedVerifyCase(DirectVerifyCase):
         return run.finish(), sorted(left.values())
 
 
+class AgentCase(DirectVerifyCase):
+    """워커 세션도 검증 도구도 claude라 claude -p 대신 Claude Code의 내장 Agent(herdr-verifier)로 검증하는 시험. Agent는 부르지 않는다. 그때
+    Claude Code가 hook에 넣는 JSON과 남기는 서브에이전트 기록을 만들어 설치본의 verify-agent.py에 준다. 이 역할은 앞서 V-61·V-62의 PASS도 받았다"""
+
+    def setUp(self):
+        super().setUp()
+        shutil.copytree(str(project / ".claude"), str(self.project / ".claude"), symlinks=True)  # 에이전트 정의와 hook 설정
+        for task in "V-61", "V-62":
+            self.change("PASS")
+            code, out, err = self.judge(task)
+            self.assertEqual(code, 0, out + err)
+        self.env["HERDR_TOOL"] = "claude"
+        self.settings(HERDR_VERIFIER_TOOL="claude", HERDR_VERIFIER_MODEL="", HERDR_VERIFIER_EFFORT="")
+
+    def agent_hook(self, step, data):
+        """설치본의 verify-agent.py에 그 JSON을 준 출력(JSON). 아무것도 내지 않으면 None. 오류를 알리지 않고 끝 코드 0으로 끝난다"""
+        run = self.spawn("python3", self.project / ".agents/hooks/verify-agent.py", step, cwd=self.work,
+                         stdin=json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
+        self.assertEqual((run.finish(), run.err), (0, ""), run.out)
+        return json.loads(run.out) if run.out else None
+
+    def before_tool(self, name, tool_input, **data):
+        """주 세션(data로 다른 자리를 준다)이 도구를 부르기 전 hook의 답(hookSpecificOutput). 막지도 바꾸지도 않으면 None"""
+        answer = self.agent_hook("pre", dict({"tool_name": name}, **data, tool_input=tool_input))
+        return answer and answer["hookSpecificOutput"]
+
+    def before_agent(self, prompt, kind="herdr-verifier", tool_use_id="toolu_1"):
+        """주 세션이 그 글로 Agent를 부르기 전 hook의 답"""
+        return self.before_tool("Agent", {"description": "d", "prompt": prompt, "subagent_type": kind},
+                                tool_use_id=tool_use_id, session_id="s1", transcript_path="/x")
+
+    @staticmethod
+    def decision(answer):
+        """hook의 답이 정한 것(allow·deny). 답이 없으면 none"""
+        return answer["permissionDecision"] if answer else "none"
+
+    def requested(self, task, *flags, **options):
+        """herdr-verify가 끝 코드 8로 안내한 내장 Agent 요청의 (ID, 낸 글)"""
+        code, out, err = self.judge(task, *flags, **options)
+        self.assertEqual((code, err), (8, ""), out)
+        self.assertRegex(out, r"herdr-verify hv\.[A-Za-z0-9._-]+")
+        return re.search(r"herdr-verify (hv\.[A-Za-z0-9._-]+)", out).group(1), out
+
+    def request_file(self, rid):
+        return self.handoff / "agent-verify" / (rid + ".json")
+
+    def request(self, rid):
+        return json.loads(read(self.request_file(rid)))
+
+    def request_ids(self, task=None):
+        """그 작업의 요청들. 작업을 주지 않으면 모든 요청"""
+        found = [json.loads(read(path)) for path in sorted((self.handoff / "agent-verify").glob("*.json"))]
+        return [req["id"] for req in found if task in (None, req["task"])]
+
+    def agent_called(self, rid, tool_use_id):
+        """안내대로 Agent를 불렀다"""
+        self.assertEqual(self.decision(self.before_agent("herdr-verify " + rid, tool_use_id=tool_use_id)), "allow")
+
+    def transcript(self, rid):
+        """그 요청으로 뜬 서브에이전트의 기록"""
+        return self.tmp / "home/.claude/projects/demo proj" / ("s-" + rid) / "subagents/agent-a1.jsonl"
+
+    def agent_stopped(self, rid, tool_use_id, message, prompt=None):
+        """그 요청으로 뜬 에이전트가 그 글로 응답을 끝냈을 때 SubagentStop hook의 출력. prompt를 주면 준비된 것 대신 그것을 받은 에이전트다"""
+        req, path = self.request(rid), self.transcript(rid)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        said = ({"type": "user", "message": {"role": "user", "content": prompt or req["prompt"]}},
+                {"type": "assistant", "message": {"model": "claude-fable-5-2", "content": [{"type": "text", "text": message}]}})
+        path.write_text("".join(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n" for line in said), encoding="utf-8")
+        meta = {"agentType": "herdr-verifier", "toolUseId": tool_use_id, "model": "fable", "effort": req["effort"]}
+        path.with_suffix(".meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        return self.agent_hook("stop", {"hook_event_name": "SubagentStop", "session_id": "s1", "agent_id": "a1", "agent_type": "herdr-verifier",
+                                        "agent_transcript_path": str(path), "last_assistant_message": message})
+
+    def agent_judged(self, task, tool_use_id, message):
+        """지금 HEAD의 요청을 만들고, 뜬 에이전트가 판정 줄이 있는 그 글로 끝났다. 요청 ID를 낸다"""
+        rid, _ = self.requested(task)
+        self.agent_called(rid, tool_use_id)
+        self.assertIsNone(self.agent_stopped(rid, tool_use_id, message))
+        return rid
+
+    def agent_silent(self, task, tool_use_id, message):
+        """지금 HEAD의 요청으로 뜬 에이전트가 판정 줄 없는 그 글로 세 번 멈췄다. 두 번은 돌려보내고 세 번째에 닫힌다. 요청 ID를 낸다"""
+        rid, _ = self.requested(task)
+        self.agent_called(rid, tool_use_id)
+        answers = [self.agent_stopped(rid, tool_use_id, message) for _ in range(3)]
+        self.assertEqual([answer and answer["decision"] for answer in answers], ["block", "block", None])
+        return rid
+
+    def agents_before(self):
+        """이 역할의 다른 작업들이 차례로 내장 Agent의 PASS·ERROR·ERROR를 받았다. 그 요청의 ID들을 낸다"""
+        rids = []
+        for name, judge, *given in (("ag1", self.agent_judged, "V-60", "toolu_60", "항목을 확인했다.\n판정: PASS"),
+                                    ("ag2", self.agent_silent, "V-61", "toolu_61b", "검증을 끝내지 못했다."),
+                                    ("ag2c", self.agent_silent, "V-59", "toolu_59", "기존 기록의 '판정: ISSUES'를 읽었다. 이번 판정은 보류한다.")):
+            self.commit(self.work, {name + ".txt": name + "\n"})
+            rids.append(judge(*given))
+        return rids
+
+
 needs_proc = unittest.skipUnless(os.access("/proc/self/task", os.R_OK), "/proc가 없는 기계에서는 자손을 환경 표지로 찾지 못한다")
 
 
