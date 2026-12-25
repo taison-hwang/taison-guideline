@@ -608,10 +608,11 @@ class DirectVerifyCase(VerifyCase):
         return self.start("bin/herdr-verify", *self.order(task), **dict({"cwd": self.work}, **options))
 
     def status(self, task):
-        """지금 HEAD의 판정(PASS·ISSUES·BLOCKED·NONE)"""
+        """지금 HEAD의 판정(PASS·ISSUES·BLOCKED·NONE). NONE은 그 낱말뿐이고, 나머지는 커밋과 기록이 뒤따르는 한 줄이다"""
         code, out, err = self.verify("--status", task)
         self.assertEqual((code, err), (0, ""), out)
-        return out.split()[0]
+        self.assertRegex(out, r"\A(NONE|(PASS|ISSUES|BLOCKED) [0-9a-f]{40} /.+)\n\Z")
+        return out.rstrip("\n").split(" ")[0]
 
     def last_record(self, task):
         """그 작업의 마지막 판정 줄이 가리키는 기록"""

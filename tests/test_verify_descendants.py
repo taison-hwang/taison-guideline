@@ -25,6 +25,7 @@ class ReapTest(installed.TimedVerifyCase):
 
     def test_watchdog(self):
         """독립 검증: 정상·취소·즉시 실패 뒤 감시 루프의 sleep이 남지 않음"""
+        self.judged_before("V-35", "SILENT", "PASS")
         for answer, task, stop_after, code in ("PASS", "V-35", None, 0), ("RUNLONG", "V-36", 2, 143), ("SILENT", "V-37", None, 6):
             with self.subTest(answer):
                 self.change(answer)

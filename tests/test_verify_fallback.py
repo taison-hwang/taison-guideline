@@ -85,7 +85,8 @@ class LimitTest(ToolCase):
         """대체 도구가 있으면 그 도구로 검증(모델·effort를 비우면 최상위 fable·medium)"""
         self.held("V-09")
         self.fallback("claude")
-        self.passed("V-09")
+        code, out, err = self.judge("V-09")  # 보류된 그 커밋을 다시 검증한다
+        self.assertEqual(code, 0, out + err)
         self.assertRegex(self.last_call(), r"^-p .*--model fable --effort medium")
 
 
