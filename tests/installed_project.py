@@ -706,10 +706,12 @@ class TimedVerifyCase(DirectVerifyCase):
 
 class AgentCase(DirectVerifyCase):
     """워커 세션도 검증 도구도 claude라 claude -p 대신 Claude Code의 내장 Agent(herdr-verifier)로 검증하는 시험. Agent는 부르지 않는다. 그때
-    Claude Code가 hook에 넣는 JSON과 남기는 서브에이전트 기록을 만들어 설치본의 verify-agent.py에 준다. 이 역할은 앞서 V-61·V-62의 PASS도 받았다"""
+    Claude Code가 hook에 넣는 JSON과 남기는 서브에이전트 기록을 만들어 설치본의 verify-agent.py에 준다. 이 역할은 앞서 V-61·V-62의 PASS도 받았고,
+    다른 역할의 검사 PASS가 장부에 있다"""
 
     def setUp(self):
         super().setUp()
+        (self.handoff / "checks.tsv").write_text("epoch\ttime\trole\tsession_id\tsha\tresult\tseconds\tqueue_s\n1794189600\tx\tworker-9\t\t%040d\tPASS\t1\t0\n" % 0)
         shutil.copytree(str(project / ".claude"), str(self.project / ".claude"), symlinks=True)  # 에이전트 정의와 hook 설정
         for task in "V-61", "V-62":
             self.change("PASS")

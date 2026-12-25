@@ -19,6 +19,7 @@ class ReportCase(installed.AgentCase):
         super().setUp()
         self.agents_before()
         self.agent_misled("V-61", "toolu_61c")
+        self.checked = self.ledger("checks")
 
     def passed_before(self):
         """V-62가 앞서 배정받아 내장 Agent의 PASS를 받았다"""
@@ -44,7 +45,7 @@ class ReportCase(installed.AgentCase):
         self.assertEqual(read(self.hc_log), "")
         self.assertEqual(self.background(), [])
         self.assertEqual(list(self.handoff.glob(".*%s*" % head[:12])), [])
-        self.assertEqual(self.ledger("checks"), [])
+        self.assertEqual(self.ledger("checks"), self.checked)
         self.assertEqual(self.request_ids(task), [])
 
 
