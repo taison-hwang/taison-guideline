@@ -563,10 +563,18 @@ class DirectVerifyCase(VerifyCase):
     def setUp(self):
         super().setUp()
         self.criteria = self.write("crit.txt", "목표: x\n")
-        self.work, self.older, self.changes = self.worktree("v1"), self.worktree("v32"), 0
+        self.work, self.older, self.changes, self.ordered = self.worktree("v1"), self.worktree("v32"), 0, set()
         self.commit(self.work, {"b.txt": "b\n"})
-        self.judged_before("V-35", "SILENT", "PASS")
+        self.judged_before("V-35", "PASS")
         self.judged_before("V-45", "ISSUES")
+        for _ in range(2):  # 다른 작업의 ERROR만으로 오류 상한에 닿을 만큼
+            self.change("SILENT", self.older)
+            code, out, err = self.verify("--criteria", self.criteria, "E-05", cwd=self.older)
+            self.assertEqual(code, self.EXIT["SILENT"], out + err)
+
+    def assign(self, task, folder):
+        super().assign(task, folder)
+        self.ordered.add(task)
 
     def judged_before(self, task, *answers):
         """그 작업을 배정받아 다른 worktree의 커밋마다 herdr-verify로 그 판정을 받았다"""
@@ -584,8 +592,7 @@ class DirectVerifyCase(VerifyCase):
 
     def order(self, task):
         """herdr-verify에 줄 인자. 배정받은 작업이면 저장된 원문을 쓰므로 수용 기준 파일을 주지 않는다"""
-        assigned = (self.handoff / "assign" / self.ROLE / (task + ".txt")).exists()
-        return [task] if assigned else ["--criteria", self.criteria, task]
+        return [task] if task in self.ordered else ["--criteria", self.criteria, task]
 
     def judge(self, task, *flags, **options):
         """지금 HEAD를 검증한 (끝 코드, 표준 출력, 표준 오류)"""
@@ -633,8 +640,9 @@ class TimedVerifyCase(DirectVerifyCase):
         """다른 역할의 명령이 대기열 자리를 seconds초 쥔다. 띄운 지 1초 뒤에 돌아온다"""
         holder = self.start("bin/herdr-queue", "run", "--role", "other-full", "--", "sleep", seconds)
         self.pause(1)
-        ahead = self.call("bin/herdr-queue", "ahead")
-        self.by_then(ahead == (0, "1\n", ""), "1초 안에 자리를 쥠: %s %s" % (ahead, holder.err))
+        # 표 파일을 바로 읽는다. herdr-queue에 물으면 대기열의 잠금을 기다리는 사이 재려는 시간이 지나간다
+        tickets = [json.loads(read(path)) for path in (self.tmp / "heavy-verify").glob("tickets/*.json")]
+        self.by_then([(t["role"], t["state"]) for t in tickets] == [("other-full", "run")], "1초 안에 자리를 쥠: %s %s" % (tickets, holder.err))
         return holder
 
     def pause(self, seconds):
