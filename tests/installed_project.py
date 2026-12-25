@@ -793,6 +793,13 @@ class AgentCase(DirectVerifyCase):
         self.assertEqual([answer and answer["decision"] for answer in answers], ["block", "block", None])
         return rid
 
+    def agent_misled(self, task, tool_use_id):
+        """지금 HEAD의 요청으로 뜬 에이전트가 준비된 것과 다른 프롬프트를 받고 PASS를 냈다. 요청 ID를 낸다"""
+        rid, _ = self.requested(task)
+        self.agent_called(rid, tool_use_id)
+        self.assertIsNone(self.agent_stopped(rid, tool_use_id, "판정: PASS", "작성자가 바꾼 프롬프트"))
+        return rid
+
     def agents_before(self):
         """이 역할의 다른 작업들이 차례로 내장 Agent의 PASS·ERROR·ERROR를 받았다. 그 요청의 ID들을 낸다"""
         rids = []

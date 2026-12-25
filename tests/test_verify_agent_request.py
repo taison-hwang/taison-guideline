@@ -102,6 +102,7 @@ class BackgroundFlagTest(installed.AgentCase):
     def test_same_as_foreground(self):
         """[S-G] 이 조합의 herdr-verify --bg는 전경과 같은 안내·끝 코드 8(뒤로 떼지 않음, send 0, 남은 프로세스 0)"""
         self.agents_before()
+        self.agent_misled("V-61", "toolu_61c")
         self.assigned("V-62", {"ag3.txt": "ag3\n"})
         self.hc_log.write_text("")
         for flags in (), ("--bg",):  # 옛 검사처럼 관문이 거절한 뒤에 부른다

@@ -113,10 +113,8 @@ class NoVerdictLineTest(installed.AgentCase):
 
     def test_other_prompt(self):
         """[S-D] 검증 에이전트가 받은 프롬프트가 준비된 것과 다르면 PASS를 써도 ERROR"""
-        rid, _ = self.requested("V-61")
+        rid = self.agent_misled("V-61", "toolu_61c")
         self.assertNotEqual(rid, self.silent)
-        self.agent_called(rid, "toolu_61c")
-        self.assertIsNone(self.agent_stopped(rid, "toolu_61c", "판정: PASS", "작성자가 바꾼 프롬프트"))
         self.assertEqual(self.results("V-61"), [("codex", "PASS"), ("claude-agent", "ERROR"), ("claude-agent", "ERROR")])
         self.assertEqual(self.status("V-61"), "NONE")
         self.assertIn("프롬프트가 준비된 것과 다르다", read(Path(self.request(rid)["record"])))

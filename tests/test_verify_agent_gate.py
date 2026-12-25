@@ -13,6 +13,24 @@ setUpModule = installed.setUpModule
 
 
 class ReportCase(installed.AgentCase):
+    """이 역할의 다른 작업들이 앞서 내장 Agent로 받은 판정·ERROR와 그 요청이 남아 있다"""
+
+    def setUp(self):
+        super().setUp()
+        self.agents_before()
+        self.agent_misled("V-61", "toolu_61c")
+
+    def passed_before(self):
+        """V-62가 앞서 배정받아 내장 Agent의 PASS를 받았다"""
+        self.assigned("V-62", {"ag3.txt": "ag3\n"})
+        self.agent_judged("V-62", "toolu_62", "판정: PASS")
+
+    def issues_found(self):
+        """V-63이 배정받아 커밋한 패치가 내장 Agent의 ISSUES를 받았다. (그 커밋, 기록 경로)를 낸다"""
+        head = self.assigned("V-63", {"ag4.txt": "ag4\n"})
+        rid = self.agent_judged("V-63", "toolu_63", "지적: 저장 뒤 다시 읽히지 않는다\n판정: ISSUES")
+        return head, self.request(rid)["record"]
+
     def assert_refused_twice(self, task, code, text):
         """[완료]를 전경과 --bg로 보내면 둘 다 그 끝 코드로 끝나며 그 글로 까닭을 알린다"""
         for flags in (), ("--bg",):
@@ -35,7 +53,6 @@ class NoVerdictTest(ReportCase):
 
     def setUp(self):
         super().setUp()
-        self.agents_before()
         self.head = self.assigned("V-62", {"ag3.txt": "ag3\n"})
         self.before = self.verifications()
         self.hc_log.write_text("")
@@ -64,10 +81,9 @@ class IssuesTest(ReportCase):
 
     def setUp(self):
         super().setUp()
-        self.agents_before()
-        self.head = self.assigned("V-63", {"ag4.txt": "ag4\n"})
+        self.passed_before()
+        self.head, self.record_path = self.issues_found()
         self.hc_log.write_text("")
-        self.record_path = self.request(self.agent_judged("V-63", "toolu_63", "지적: 저장 뒤 다시 읽히지 않는다\n판정: ISSUES"))["record"]
 
     def judged_in_background(self):
         """--bg로 떼어 놓은 자식이 그 커밋을 검증하러 왔다가 이미 있는 ISSUES로 끝났다. 이 세션이 받은 글 하나를 낸다"""
@@ -102,7 +118,8 @@ class IssuesTest(ReportCase):
 class LightWorkTest(ReportCase):
     def test_refused(self):
         """[관문] 경량 배정도 판정이 없으면 경량 검사보다 먼저 거절(전경·--bg 끝 코드 3, 경량 검사 미실행, send 0)"""
-        self.agents_before()
+        self.passed_before()
+        self.issues_found()
         self.work, checked = self.worktree("v80"), self.tmp / "light.log"
         self.take("V-80 등급: 경량 — 문구\n수용 기준: x\nworktree: %s\n독립 검증: x" % self.work)
         self.settings(HERDR_CHECK_FILE_CMD='"echo light >>%s"' % checked)
