@@ -85,7 +85,12 @@ class BareSystemTest(installed.TimedVerifyCase):
 
 
 class NoTimeoutTest(installed.TimedVerifyCase):
-    """지금 PATH에서 timeout만 가렸다"""
+    """지금 PATH에서 timeout만 가렸다. 대기열 설정은 기본값이다"""
+
+    def setUp(self):
+        super().setUp()
+        for name in "HERDR_HEAVY_DIR", "HERDR_HEAVY_POLL", "HERDR_HEAVY_FORCE_SLOTS":
+            del self.env[name]
 
     def masked(self, *commands):
         return path_without(self.tmp / "masked", *commands, path=self.env["PATH"])
