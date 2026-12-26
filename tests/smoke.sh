@@ -378,7 +378,7 @@ i="$(opened S-32 s32)"; called "$i" s32; fake_handback "$i" toolu_s32 '보고를
 i="$(opened S-33 s33)"; called "$i" s33; fake_agent "$i" toolu_s33 'WAITING' >/dev/null; fake_handback "$i" toolu_s33 $'DONE-AFTER-WAIT\n판정: PASS' 'WAITING'
 t="$(for i in 01 02 03 17 04 08 20 21 22 23 30 31 32 33; do echo "$i $(rows "S-$i")$(jq -r .status "$D"/agent-verify/hv.worker-13.S-$i.*.json | LC_ALL=C sort | tr '\n' ' ')"; done | sed 's/ $//' | tr '\n' ',')"
 [ "$t" = '01 expired,02 ERROR expired pending,03 expired pending,17 expired pending,04 ISSUES done superseded,08 ERROR expired,20 PASS done,21 ERROR done,22 ERROR done,23 ERROR done,30 PASS done,31 ERROR done,32 ERROR done,33 PASS done,' ] || no "뒤 검사의 준비: 앞 작업들의 요청·줄이 다르다: $t"
-unset -f again opened called aged fake_handback; unset i t
+unset -f again opened called aged fake_handback asst; unset i t
 # S-M: Agent 호출이 오류로 끝났는데(API 사용 한도 등) 실패 이벤트가 오지 않아 running으로 남은 요청은, 다시 부를 때 주 세션 기록의 그 호출 결과를 보고 닫는다(root-auth 2026-12-05: 수명 3시간 동안 새 검증을 막음)
 tres() { # 기록 파일, tool_use_id, 내용(JSON), is_error(JSON) → 주 세션 기록에 그 호출의 tool_result 한 줄을 더한다
   jq -nc --arg tu "$2" --argjson c "$3" --argjson e "$4" '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:$tu,content:$c} + (if $e == null then {} else {is_error:$e} end)]}}' >>"$1"
