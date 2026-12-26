@@ -66,6 +66,7 @@ class EarlierEvidenceTest(ClaudeCase):
 
     def test_key_value(self):
         """앞 판의 증거 형식(공백 든 경로 포함)도 조회되고, 다른 작업으로는 맞지 않음"""
+        self.assertEqual(self.request_ids("V-60"), [self.passed_before], "두 번 불러 받은 요청이 하나다")
         req = self.request(self.passed_before)
         record = Path(req["record"])
         *body, last = read(record).splitlines()
