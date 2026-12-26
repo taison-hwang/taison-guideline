@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+# 병합 방식 pr에서 작업 PR의 리뷰·승인·병합을 맡는다(스펙: 하네스 원본의 docs/service-plan/pr-review.md).
+# 승인·변경 요청·병합은 이 명령만 한다. 워커와 Orchestrator가 직접 부르면 hook이 막는다(herdr_prguard.py).
+# 순서: PR head가 지금 HEAD인지와 병합 조건을 먼저 본다 → PR 에이전트(codex exec)를 그 SHA에 고정한 worktree에서 돌린다
+#   → 별도 리뷰 주체의 이름으로 PR에 남기고 장부에 적는다 → 병합 조건을 GitHub에서 다시 읽어 본다 → 그 SHA에만 걸어 병합 커밋으로 병합한다.
+# 도중에 끝나도 다시 부르면 이어 간다: 같은 head의 판정이 있으면 다시 리뷰하지 않고 남기기부터, 이미 병합됐으면 장부만 채운다.
+# PR 에이전트는 네트워크가 막힌 샌드박스에서 판정만 낸다. 지정한 모델을 쓰지 못하면 ERROR로 끝내고 다른 도구·모델·effort로 바꾸지 않는다.
+# 기록: <handoff>/review/<작업>-<SHA12>-<n>.md, 장부 reviews(herdr_gate.Reviews). 독립 검증의 장부에는 쓰지 않는다.
+# 끝 코드: 0 병합됨(--bg면 뒤에서 돌기 시작함), 1 REJECT, 2 사용법·준비 실패, 3 병합 조건이 맞지 않음, 4 PR에 남기지 못함,
+#   5 REJECT 횟수 초과(HERDR_VERIFY_MAX_ROUNDS), 6 ERROR, 7 ERROR 반복(HERDR_VERIFY_MAX_ERRORS)
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_agent  # noqa: E402
+import herdr_gate  # noqa: E402
+import herdr_lib as h  # noqa: E402
+
+USAGE = """\
+작업 PR을 리뷰받아 승인되면 병합한다(병합 방식 pr). PR을 올린 워커가 작업 worktree에서 부른다.
+herdr-review <작업 ID>                     지금 HEAD의 PR을 리뷰하고, 승인이면 최종 검토 뒤 병합한다
+herdr-review --bg <작업 ID>                뒤에서 하고, 끝나면 이 세션에 [리뷰]를 보낸다
+herdr-review --focus "<메모>" <작업 ID>    지적이 틀렸다고 볼 때 근거 명령과 출력을 넘겨 같은 커밋을 다시 판정받는다
+herdr-review --status <작업 ID>            지금 HEAD의 리뷰: "APPROVE|REJECT <SHA> <MERGED|POSTED|UNPOSTED> <기록>" 또는 NONE
+"""
+MERGED, REJECTED, UNUSABLE, NOT_MERGED, NOT_POSTED, ROUNDS, ERROR, ERRORS = range(8)
+DEFAULTS = {"HERDR_PR_REVIEWER_TOOL": "codex", "HERDR_PR_REVIEWER_MODEL": "gpt-6.3-astra", "HERDR_PR_REVIEWER_EFFORT": "medium"}
+PR_FIELDS = "number,url,state,isDraft,baseRefName,headRefName,headRefOid,mergeable,mergeCommit,author"
+# shortcut: 원격 이름을 origin으로 본다. 다른 이름으로 GitHub에 올리는 프로젝트가 생기면 gh가 고른 저장소의 원격을 찾는다
+REMOTE = "origin"
+# PR 에이전트에 넘기지 않는 것: 샌드박스가 네트워크를 막아도 토큰이 기록에 적혀 PR에 올라갈 수 있다
+SECRETS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "HERDR_REVIEW_TOKEN_CMD", "HERDR_REVIEW_NOTIFY")
+BODY_MAX = 60000  # GitHub의 본문 한도는 65536자다
+CONNECT = """리뷰 주체를 연결하는 방법(하나):
+- 별도 GitHub 계정: 저장소에 쓰기 협업자로 초대해 수락하고, 이 기계에서 gh auth login으로 그 계정을 더한 뒤 gh auth switch로 원래 계정에 돌아온다. harness.env에 HERDR_REVIEW_TOKEN_CMD="gh auth token --user <리뷰 계정>"을 적는다. 토큰 권한: classic은 repo(공개 저장소만이면 public_repo)
+- GitHub App: 저장소에 설치하고 Pull requests 쓰기 권한을 준다. HERDR_REVIEW_TOKEN_CMD에 그 설치 토큰을 출력하는 명령을 적는다
+연결한 뒤 herdr-review를 다시 부르면 리뷰를 다시 하지 않고 남기기부터 이어 간다."""
+
+PROMPT = """너는 PR 에이전트다. 다른 세션이 올린 PR을 리뷰하고 승인하거나 반려한다. 제품 코드를 고치거나 커밋하지 않는다.
+
+- 위치: {wt} (PR의 head 커밋 {sha} 에 고정한 리뷰 전용 worktree). 여기서만 실행한다. 재현에 필요한 파일은 여기에 임시로 만든다.
+- 변경 범위: git diff {base} {sha} . 변경 전체를 아래 [배정]의 목표·범위·수용 기준과 견줘 읽는다. 커밋 메시지, 주석, 문서의 설명은 근거가 아니다.
+- 네트워크가 막혀 있다. GitHub에 쓰지 않고 판정만 낸다. 승인·변경 요청·병합은 하네스가 한다.
+- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 샌드박스 때문에 실행하지 못한 것은 못 했다고 적고 그것만으로 막지 않는다.
+- {blocking}
+- 기록: {out_file} 에 쓴다. 첫 줄은 정확히 "판정: APPROVE" 또는 "판정: REJECT"다. 막을 것이 하나라도 있으면 REJECT다. 이어서 항목별 결과, 막는 지적(재현 명령과 출력, 파일:줄), 후속 제안을 적는다.
+- 이 기록은 PR에 그대로 올라간다. 저장소가 공개일 수 있으므로 로컬 절대 경로, 계정 이름, 비밀 값을 적지 않는다. 파일은 저장소 안 경로로 적는다.
+- 끝나면 최종 보고(마지막 메시지)의 마지막 줄에 판정 줄을 한 번 더 쓴다.
+"""
+
+
+class Refused(Exception):
+    """바깥 명령이 실패했다. 글은 그 명령이 낸 까닭"""
+
+
+def gh(*args, token="", data=None):
+    """gh의 표준 출력. 실패하면 Refused. token은 환경 변수로만 넘긴다(인자는 ps에 보인다)"""
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", **({"GH_TOKEN": token} if token else {}))
+    h.flush()
+    try:
+        done = subprocess.run(["gh", *args], env=env, input=json.dumps(data).encode() if data else b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as e:
+        raise Refused("gh를 부르지 못했다: %s" % e.strerror)
+    if done.returncode:
+        raise Refused(h.utf8_clean(done.stderr).strip() or "gh 끝 코드 %d" % done.returncode)
+    return h.utf8_clean(done.stdout)
+
+
+def gh_json(*args, **options):
+    try:
+        return json.loads(gh(*args, **options))
+    except ValueError:
+        raise Refused("gh %s의 답을 읽지 못했다" % " ".join(args[:2]))
+
+
+def git(*args):
+    code, out = h.capture(["git", *args])
+    if code:
+        raise Refused("git %s 실패(끝 코드 %d)" % (args[0], code))
+    return out
+
+
+# --- PR에 남기기. 남기는 방법을 바꿀 때 고칠 곳은 post_review 하나다
+
+
+def review_token(command):
+    """리뷰 주체의 토큰. 얻지 못하면 Refused(명령의 출력은 비밀일 수 있어 글에 넣지 않는다)"""
+    if not command:
+        raise Refused("리뷰 주체의 자격 증명이 없다: harness.env의 HERDR_REVIEW_TOKEN_CMD가 비어 있다.\n" + CONNECT)
+    env = {k: v for k, v in os.environ.items() if k not in SECRETS}
+    done = subprocess.run(["bash", "-c", command], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    token = h.utf8_clean(done.stdout).strip()
+    if done.returncode or not token or re.search(r"\s", token):
+        raise Refused("리뷰 주체의 자격 증명을 얻지 못했다: HERDR_REVIEW_TOKEN_CMD가 토큰을 내지 않았다(끝 코드 %d).\n%s" % (done.returncode, CONNECT))
+    return token
+
+
+def login_of(token):
+    """토큰 주인의 계정. GitHub App의 설치 토큰은 계정을 읽을 수 없어 빈 글이다"""
+    try:
+        return gh("api", "user", "--jq", ".login", token=token).strip()
+    except Refused:
+        return ""
+
+
+def post_review(repo, pr, head, verdict, body, token):
+    """PR에 실제 승인·변경 요청을 그 SHA에 고정해 남기고, 남긴 것(장부의 posted 칸)을 낸다. 남기지 못하면 Refused.
+    댓글이나 커밋 상태로 대신하지 않는다"""
+    if login_of(token) == pr["author"]["login"]:
+        raise Refused("리뷰 주체가 PR 작성자와 같은 계정이다. GitHub는 자기 PR의 승인을 받지 않는다.\n" + CONNECT)
+    event, state = {"APPROVE": ("APPROVE", "APPROVED"), "REJECT": ("REQUEST_CHANGES", "CHANGES_REQUESTED")}[verdict]
+    try:
+        made = gh_json("api", "repos/%s/pulls/%d/reviews" % (repo, pr["number"]), "--method", "POST", "--input", "-", token=token,
+                       data={"commit_id": head, "event": event, "body": body})
+    except Refused as e:
+        raise Refused(str(e).replace(token, "<토큰>"))
+    if (made.get("state"), made.get("commit_id")) != (state, head):
+        raise Refused("GitHub가 남긴 리뷰가 요청과 다르다: %s %s" % (made.get("state"), made.get("commit_id")))
+    return "%s review %s" % (state, made["id"])
+
+
+def public_text(text, private):
+    """PR에 올릴 글. 로컬 경로·계정 이름·토큰을 지운다. private: 지울 글 → 바꿀 글"""
+    for found in sorted(private, key=len, reverse=True):
+        text = text.replace(found, private[found])
+    text = re.sub(r"\b(?:gh[a-z]_|github_pat_|sk-)[A-Za-z0-9_-]{16,}", "<토큰>", text)
+    text = re.sub(r"(?:/Users|/home)/[^/\s'\"`:)]+", "~", text)
+    text = re.sub(r"(?:/private)?/(?:tmp|var/folders)/(?:[^/\s'\"`:)]+/)*", "<임시 폴더>/", text)
+    return text if len(text) <= BODY_MAX else text[:BODY_MAX] + "\n\n(글이 길어 뒤를 잘랐다)"
+
+
+# --- 실제로 돈 모델
+
+
+def rollout_of(stderr_path):
+    """codex가 stderr 머리에 적은 session id의 세션 기록. 없으면 빈 글"""
+    m = re.search(r"(?m)^session id: ([0-9a-f-]{36})$", h.utf8_clean(h.read(stderr_path).encode("utf-8", "surrogateescape")))
+    root = os.environ.get("CODEX_HOME") or os.path.join(os.environ.get("HOME", h.HOME), ".codex")
+    found = glob.glob(os.path.join(glob.escape(root), "sessions", "*", "*", "*", "rollout-*-%s.jsonl" % m.group(1))) if m else []
+    return found[0] if found else ""
+
+
+def ran_with(rollout):
+    """세션 기록 → (실제로 쓴 모델들, effort들)"""
+    models, efforts = set(), set()
+    for line in h.read(rollout).splitlines() if rollout else []:
+        try:
+            row = json.loads(line)
+            if row["type"] == "token_usage_record":
+                models.add(str(row["payload"]["model"]))
+            elif row["type"] == "turn_context":
+                efforts.add(str(row["payload"]["effort"]))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return models, efforts
+
+
+def other_agent(rollout, model, effort):
+    """설정과 다른 모델·effort로 돌았거나 확인하지 못했으면 그 까닭, 아니면 빈 글"""
+    models, efforts = ran_with(rollout)
+    if not models or not efforts:
+        return "실제로 돈 모델·effort를 세션 기록에서 확인하지 못했다(token_usage_record의 모델 %s, turn_context의 effort %s)" % (sorted(models), sorted(efforts))
+    if (models, efforts) != ({model}, {effort}):
+        return "실제로 돈 모델·effort(%s / %s)가 설정(%s / %s)과 다르다" % (", ".join(sorted(models)), ", ".join(sorted(efforts)), model, effort)
+    return ""
+
+
+class Review:
+    """작업 하나의 지금 HEAD에 대한 리뷰·병합"""
+
+    def __init__(self, bin_dir, role, project, task, focus):
+        self.bin, self.role, self.project, self.task, self.focus = bin_dir, role, project, task, focus
+        self.told = os.environ.get("HC_TERMINAL_ID", "") if os.environ.get("HERDR_REVIEW_NOTIFY") else ""
+        self.home = os.environ.get("HOME", h.HOME)
+        self.folder = "%s/.claude/herdr/handoff/%s" % (self.home, project)
+        self.reviews = herdr_gate.Reviews(self.folder)
+        self.head = h.capture_git("rev-parse", "HEAD") or ""
+
+    # --- 알림
+
+    def stop(self, code, text):
+        """결과를 알리고 끝낸다. 뒤에서 돌면(--bg) 부른 세션에도 보낸다"""
+        message = "[리뷰] %s %s" % (self.task, text)
+        h.say(message, err=code not in (MERGED, REJECTED))
+        if self.told:
+            h.hc_send(self.told, message)
+        sys.exit(code)
+
+    def tell_orchestrator(self, text):
+        target = h.latest_role(self.project, "orchestrator")
+        if not target or not h.hc_send(target, "[진행] %s %s" % (self.task, text)):
+            h.say("Orchestrator에 보내지 못했다: %s" % text, err=True)
+
+    # --- 읽기
+
+    def read_settings(self):
+        self.env = h.source_env(self.bin + "/../harness.env", dict(herdr_agent.LIMITS, HERDR_REVIEW_TOKEN_CMD="", **herdr_gate.SETTINGS, **DEFAULTS),
+                                flags="-uo pipefail")
+        self.tool, self.model, self.effort = (self.env[k] or v for k, v in DEFAULTS.items())
+        if self.tool != "codex":
+            self.stop(UNUSABLE, "PR 에이전트 도구 HERDR_PR_REVIEWER_TOOL=%s 는 쓸 수 없다(codex만). 다른 도구로 바꿔 돌리지 않는다." % self.tool)
+        self.rules = herdr_gate.Rules(self.folder, self.role, self.env)
+
+    def read_pull(self):
+        """저장소와 이 브랜치의 PR을 읽는다"""
+        branch = h.capture(["git", "branch", "--show-current"])[1]
+        if not branch:
+            self.stop(UNUSABLE, "브랜치가 없는 상태(detached HEAD)다. 작업 브랜치의 worktree에서 부른다.")
+        try:
+            repo = gh_json("repo", "view", "--json", "nameWithOwner,defaultBranchRef")
+            self.repo, self.default = repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
+            self.pr = gh_json("pr", "view", branch, "--json", PR_FIELDS, "-R", self.repo)
+        except Refused as e:
+            if "no pull requests found" in str(e):
+                self.stop(UNUSABLE, "브랜치 %s의 PR이 없다. git push -u %s %s 뒤 gh pr create --base %s 로 PR을 열고 다시 부른다." % (branch, REMOTE, branch, self.default))
+            self.stop(UNUSABLE, "GitHub에서 PR을 읽지 못했다. 로컬 병합으로 바꾸지 않는다. gh 로그인과 원격을 확인한다: %s" % e)
+        self.where = "%s %s" % (self.head[:12], self.pr["url"])
+
+    def read_places(self):
+        self.top = h.capture_git("rev-parse", "--show-toplevel") or ""
+        self.main = os.path.dirname(h.capture_git("rev-parse", "--path-format=absolute", "--git-common-dir") or "")
+        self.worktree = "%s/herdr/review/%s/%s-%s" % (h.cache_home(), self.project, self.role, h.safe(self.task))
+        for folder in os.path.dirname(self.worktree), self.folder + "/review":
+            os.makedirs(folder, exist_ok=True)
+
+    def fetch(self):
+        """원격 기본 브랜치의 최신 커밋"""
+        self.base_ref = "refs/remotes/%s/%s" % (REMOTE, self.default)
+        git("fetch", "-q", REMOTE, "+refs/heads/%s:%s" % (self.default, self.base_ref))
+        return git("rev-parse", self.base_ref)
+
+    def reread_pull(self):
+        self.pr = gh_json("pr", "view", str(self.pr["number"]), "--json", PR_FIELDS, "-R", self.repo)
+
+    # --- 병합 조건
+
+    def problems(self, approval):
+        """GitHub와 장부를 다시 읽어 이 head를 병합할 수 없는 까닭들. approval이면 리뷰 승인도 본다(리뷰하기 전에는 거짓)"""
+        for _ in range(10):  # GitHub는 push 뒤 충돌 여부를 늦게 계산한다. 그동안 UNKNOWN을 낸다
+            self.reread_pull()
+            if self.pr["mergeable"] != "UNKNOWN" or self.pr["state"] != "OPEN":
+                break
+            time.sleep(3)
+        found = []
+        if self.pr["headRefOid"] != self.head:
+            found.append("PR의 head(%s)가 %s(%s)과 다르다. 올리지 않은 커밋이면 git push 한다. 새 커밋은 검사와 리뷰를 새로 받는다."
+                         % (self.pr["headRefOid"][:12], "리뷰한 커밋" if approval else "지금 HEAD", self.head[:12]))
+        if approval:
+            found += self.approval_problems()
+        state = h.capture([self.bin + "/herdr-check", "--status-of", self.head])[1]
+        if state != "UNSET" and not state.startswith(("PASS ", "AFFECTED ", "LIGHT ")):
+            found.append("커밋 %s의 검사 통과 기록이 없다(%s). 먼저 herdr-report \"[완료] %s …\" 관문을 통과시킨다." % (self.head[:12], state, self.task))
+        main = self.fetch()
+        if h.call(["git", "merge-base", "--is-ancestor", main, self.head]) != 0:
+            found.append("브랜치가 %s/%s의 최신 커밋(%s)을 담지 않았다. rebase하지 않고 git merge %s/%s 로 합친 뒤 검사받고 일반 push한다."
+                         % (REMOTE, self.default, main[:12], REMOTE, self.default))
+        elif self.rules.needs_verdict(self.task, main, self.head):
+            verdict = h.capture([self.bin + "/herdr-verify", "--status", "--sha", self.head, self.task])[1]
+            if not verdict.startswith("PASS "):
+                found.append("이 패치의 독립 검증 PASS가 없다(%s). 먼저 herdr-report \"[완료] %s …\" 관문으로 판정을 받는다. 메인 체크아웃이 원격보다 뒤처졌으면 거기서 herdr-state-docs sync 로 먼저 맞춘다(패치를 메인 체크아웃과 견준다)."
+                             % (verdict.split(" ")[0] or "NONE", self.task))
+        for field, good in (("state", "OPEN"), ("isDraft", False), ("baseRefName", self.default), ("mergeable", "MERGEABLE")):
+            if self.pr[field] != good:
+                found.append("PR의 %s: %s(%s여야 한다)." % (field, self.pr[field], good))
+        return found
+
+    def approval_problems(self):
+        """장부와 PR에 남은 승인이 이 head의 것인지"""
+        verdict = self.reviews.current(self.task, self.pr["number"], self.head)
+        review = herdr_gate.posted_review(verdict.posted) if verdict and verdict.result == "APPROVE" else ""
+        if not review:
+            return ["이 PR의 마지막 리뷰 판정이 %s의 승인이 아니다." % self.head[:12]]
+        left = gh_json("api", "repos/%s/pulls/%d/reviews/%s" % (self.repo, self.pr["number"], review))
+        if (left.get("state"), left.get("commit_id")) != ("APPROVED", self.head):
+            return ["PR에 남은 승인이 %s의 것이 아니다(%s %s)." % (self.head[:12], left.get("state"), str(left.get("commit_id"))[:12])]
+        return []
+
+    def check_ready(self, approval):
+        try:
+            found = self.problems(approval)
+        except Refused as e:
+            found = ["병합 조건을 확인하지 못했다: %s" % e]
+        if found:
+            self.stop(NOT_MERGED, "%s %s — 병합하지 않았다.\n- %s" % ("APPROVE" if approval else "리뷰 보류", self.where, "\n- ".join(found)))
+
+    # --- 리뷰
+
+    def check_caps(self):
+        rounds, errors = (str(self.reviews.since(self.task, r)) for r in ("REJECT", "ERROR"))
+        if h.bash_cmp(rounds, "ge", self.env["HERDR_VERIFY_MAX_ROUNDS"]):
+            self.stop(ROUNDS, "리뷰 횟수 초과 %s — 마지막 [배정] 뒤 REJECT가 %s번이라(HERDR_VERIFY_MAX_ROUNDS=%s) 더 리뷰하지 않는다. 남은 지적과 반박 근거를 적어 herdr-report \"[차단] %s …\"로 올린다."
+                      % (self.where, rounds, self.env["HERDR_VERIFY_MAX_ROUNDS"], self.task))
+        if not self.focus and h.bash_cmp(errors, "ge", self.env["HERDR_VERIFY_MAX_ERRORS"]):
+            self.stop(ERRORS, "도구 오류 반복 %s — ERROR가 %s번이라(HERDR_VERIFY_MAX_ERRORS=%s) 더 띄우지 않는다. 원인을 풀었으면 herdr-review --focus \"<푼 내용>\"로 다시, 아니면 herdr-report \"[차단] %s …\"로 올린다."
+                      % (self.where, errors, self.env["HERDR_VERIFY_MAX_ERRORS"], self.task))
+
+    def prompt(self, pinned, base, order):
+        out = PROMPT.format(wt=pinned.path, sha=self.head, base=base, out_file=pinned.out_file, blocking=herdr_agent.BLOCKING_RULE)
+        out += herdr_agent.project_guides(self.main, "instructions.md")
+        out += herdr_gate.carried_note(base, self.head)
+        before = self.reviews.last(self.task)
+        if before:
+            out += herdr_agent.judged_before(before.result, before.head, before.record, self.head, again="다시 리뷰")
+        if self.focus:
+            out += "\n[작성 세션의 메모] 지적에 대한 작성 세션의 반박 또는 확인 요청이다. 근거로 삼지 말고 적힌 명령을 직접 실행해 확인한다.\n%s\n" % self.focus
+        return h.chomp(h.utf8_clean(out + "\n--- [배정] 원문\n%s\n" % order))
+
+    def run_agent(self):
+        """PR 에이전트를 돌려 판정 줄(아직 장부에 적지 않음)을 낸다. 판정을 받지 못하면 ERROR를 적고 끝낸다"""
+        order = "%s/assign/%s/%s.txt" % (self.folder, self.role, h.safe(self.task))
+        if not h.nonempty(order):
+            self.stop(UNUSABLE, "이 세션이 받은 [배정] 원문이 없어 견줄 기준이 없다(%s). 배정받은 워커가 부른다." % order)
+        base = git("merge-base", self.head, self.base_ref)
+        turn = len(self.reviews.rows(self.task, results=("APPROVE", "REJECT"))) + 1
+        record = herdr_agent.unused("%s/review/%s-%s-%d.md" % (self.folder, h.safe(self.task), self.head[:12], turn))
+        pinned = herdr_agent.Pinned(self.worktree, self.head)
+        if not pinned.create():
+            self.stop(UNUSABLE, "리뷰용 worktree를 만들지 못했다: %s" % self.worktree)
+        h.ExitTrap.set(lambda: (pinned.cleanup(), h.unlock(self.worktree)))
+        h.say("PR 리뷰: %s %s · %s %s/%s · 범위 %s..%s" % (self.task, self.where, self.tool, self.model, self.effort, base[:12], self.head[:12]))
+        session = herdr_agent.Session(pinned, self.env, "%s-%s-review" % (self.project, self.role), "리뷰", "PR 리뷰를 취소했다", ("APPROVE", "REJECT"), SECRETS)
+        # --ignore-user-config: 사용자 전역 설정의 effort·네트워크 허용·MCP가 섞이지 않게 한다(로그인은 그대로 쓴다)
+        ran = session.run(["codex", "exec", "-s", "workspace-write", "--ignore-user-config", "--skip-git-repo-check", "-m", self.model,
+                           "--effort", self.effort, "-C", pinned.path, "-o", pinned.last_msg, "-"],
+                          self.prompt(pinned, base, herdr_agent.assignment(order)), record)
+        result, why = ran.result, ran.why or "판정 줄 없이 끝났다(끝 코드 %s)" % ran.rc
+        if result != "ERROR":
+            why = other_agent(rollout_of(pinned.path + "/.herdr-stderr"), self.model, self.effort) if result in ("APPROVE", "REJECT") \
+                else "판정 줄 하나에 판정이 둘 이상이다"
+            if why:
+                session.disown(record, why)
+                result = "ERROR"
+        verdict = self.reviews.row(role=self.role, task=self.task, pr=self.pr["number"], base=base, head=self.head,
+                                   patch=herdr_agent.patch_id(base, self.head), result=result, record=record, tool=self.tool, model=self.model,
+                                   effort=self.effort, seconds=ran.secs)
+        if result == "ERROR":
+            self.reviews.add(verdict)
+            self.stop(ERROR, "ERROR %s %s — %s. PR에 아무것도 남기지 않았고 병합하지 않았다. 다른 도구·모델로 바꾸지 않는다. 기록의 원인을 풀 수 있으면 풀고 다시, 아니면 herdr-report \"[차단] %s …\"로 올린다."
+                      % (self.where, record, why, self.task))
+        return verdict
+
+    # --- 남기기와 병합
+
+    def post(self, verdict, fresh):
+        """판정을 PR에 남기고 장부에 적는다(fresh면 판정 줄 자체를, 앞서 남기지 못한 판정이면 뒤이은 줄을). 남기지 못했으면 그 까닭을 낸다"""
+        why = ""
+        try:
+            token = review_token(self.env["HERDR_REVIEW_TOKEN_CMD"])
+            posted = post_review(self.repo, self.pr, self.head, verdict.result, self.body(verdict, token), token)
+        except Refused as e:
+            why = str(e)
+            posted = "실패: " + why.split("\n")[0]
+        self.reviews.add(verdict._replace(posted=posted) if fresh else self.reviews.after(verdict, "POSTED", posted=posted))
+        return why
+
+    def body(self, verdict, token):
+        found = re.sub(r"\A.*?판정:[ \t]*(?:APPROVE|REJECT)[^\n]*\n?", "", h.read(verdict.record), flags=re.S).strip()
+        private = {token: "<토큰>", self.home: "~"}
+        for place in self.worktree, self.top, self.main:
+            for path in place, os.path.realpath(place):
+                private.update({path + "/": "", path: "."})
+        return public_text("PR 에이전트 판정: %s (%s %s/%s, 커밋 %s)\n\n%s" % (verdict.result, verdict.tool, verdict.model, verdict.effort, verdict.head[:12], found), private)
+
+    def merge(self):
+        """병합 조건을 다시 보고 그 SHA에만 걸어 병합한다. 한 프로젝트의 병합은 한 번에 하나씩 한다"""
+        lock = self.folder + "/.pr-merge"
+        release = h.ExitTrap.func
+        h.lock(lock)
+        h.ExitTrap.set(lambda: (h.unlock(lock), release()))
+        self.check_ready(True)
+        failed = "gh pr merge가 끝났지만 PR이 병합되지 않았다"
+        try:
+            gh("pr", "merge", str(self.pr["number"]), "--merge", "--match-head-commit", self.head, "-R", self.repo)
+        except Refused as e:
+            failed = str(e)
+        try:  # 답을 받기 전에 연결이 끊겨도 병합됐을 수 있다. PR의 상태로 정한다
+            self.reread_pull()
+        except Refused as e:
+            failed += ". PR 상태도 읽지 못했다: %s" % e
+        if self.pr["state"] != "MERGED" or self.pr["headRefOid"] != self.head:
+            self.stop(NOT_MERGED, "APPROVE %s — 병합하지 못했다: %s. 원인을 풀고 herdr-review를 다시 부르면 최종 검토부터 이어 간다." % (self.where, failed))
+        self.record_merge()
+
+    def record_merge(self):
+        """병합을 장부에 적고 끝낸다"""
+        made = self.pr["mergeCommit"]["oid"]
+        if not self.reviews.merged(self.task, self.head):
+            try:
+                self.fetch()
+                same = git("rev-parse", made + "^{tree}") == git("rev-parse", self.head + "^{tree}")
+            except Refused as e:
+                h.say(str(e), err=True)
+                same = False
+            verdict = self.reviews.current(self.task, self.pr["number"], self.head)
+            self.reviews.add(self.reviews.after(verdict, "MERGED", posted="" if same else herdr_gate.OTHER_TREE, merge_sha=made, merged_at=h.now_iso()))
+            if not same:
+                self.tell_orchestrator("병합 커밋 %s의 내용이 검사한 %s과 다르다(그사이 %s가 바뀜). [병합완료] 때 기본 브랜치 전체 검사가 돈다" % (made[:12], self.head[:12], self.default))
+        self.stop(MERGED, "APPROVE %s — 승인하고 병합했다(병합 커밋 %s). 메인 체크아웃에서 herdr-state-docs sync 로 맞추고 worktree·브랜치를 정리한 뒤 herdr-report \"[병합완료] %s %s …\"를 보낸다."
+                  % (self.where, made[:12], self.task, self.head[:12]))
+
+    def run(self):
+        self.read_settings()
+        self.read_pull()
+        self.read_places()
+        h.ExitTrap.install()
+        h.lock(self.worktree)
+        h.ExitTrap.set(lambda: h.unlock(self.worktree))
+        verdict = self.reviews.current(self.task, self.pr["number"], self.head)
+        posted = verdict and herdr_gate.posted_review(verdict.posted)
+        if posted and verdict.result == "APPROVE" and self.pr["state"] == "MERGED" and self.pr["headRefOid"] == self.head:
+            self.record_merge()
+        fresh = not verdict or bool(self.focus)
+        if fresh:
+            self.check_ready(False)
+            self.check_caps()
+            verdict, posted = self.run_agent(), ""
+        elif posted and verdict.result == "REJECT":
+            self.stop(REJECTED, "REJECT %s %s — 이미 반려한 커밋이다. 고쳐 커밋하거나, 지적이 틀렸다고 보면 herdr-review --focus로 근거를 넘긴다." % (self.where, verdict.record))
+        why = "" if posted else self.post(verdict, fresh)
+        if fresh and verdict.result == "REJECT":
+            self.tell_orchestrator("PR 리뷰 REJECT %s, 작성 세션이 고치는 중" % self.where)
+        if why:
+            self.stop(NOT_POSTED, "%s %s %s — 판정은 났지만 PR에 남기지 못했다. 댓글이나 상태로 대신하지 않았고 병합하지 않았다.\n%s" % (verdict.result, self.where, verdict.record, why))
+        if verdict.result == "REJECT":
+            self.stop(REJECTED, "REJECT %s %s — PR에 변경 요청을 남겼다. 지적을 고쳐 커밋하고 herdr-report --bg \"[완료] %s …\"부터 다시 한다(같은 PR에 일반 push). 지적이 틀렸다고 보면 herdr-review --focus로 근거 명령과 출력을 넘긴다. 남은 횟수 %d번."
+                      % (self.where, verdict.record, self.task, h.bash_int(self.env["HERDR_VERIFY_MAX_ROUNDS"]) - self.reviews.since(self.task, "REJECT")))
+        self.merge()
+
+    def status(self):
+        found = self.reviews.verdict(self.task, self.head)
+        if not found:
+            return "NONE"
+        stage = "MERGED" if self.reviews.merged(self.task, self.head) else "POSTED" if herdr_gate.posted_review(found.posted) else "UNPOSTED"
+        return "%s %s %s %s" % (found.result, found.head, stage, found.record)
+
+
+def arguments(argv):
+    """(run|bg|status, 메모, 작업 ID). 틀리면 사용법을 내고 끝낸다"""
+    mode, focus, argv = "run", "", list(argv)
+    while argv and argv[0].startswith("--"):
+        flag = argv.pop(0)
+        if flag in ("--bg", "--status") and mode == "run":
+            mode = flag[2:]
+        elif flag == "--focus" and argv:
+            focus = argv.pop(0)
+        else:
+            h.show_usage(USAGE)
+    # 작업 ID는 장부의 칸으로 들어간다: 칸·줄을 나누는 글자를 받으면 다른 작업의 줄을 끼워 넣을 수 있다
+    if len(argv) != 1 or not argv[0] or re.search(r"[\t\n\r\\]", argv[0]):
+        h.show_usage(USAGE)
+    return mode, focus, argv[0]
+
+
+def main():
+    h.raw_stdio()
+    mode, focus, task = arguments(sys.argv[1:])
+    bin_dir = h.logical_dir(__file__ if os.path.isabs(__file__) else os.path.normpath(os.path.join(h.pwd(), __file__)))
+    role, project = os.environ.get("HERDR_ROLE"), os.environ.get("HERDR_PROJECT")
+    if not role or not project:
+        h.say("HERDR_ROLE·HERDR_PROJECT가 없다. herdr-session으로 띄운 세션에서 쓴다", err=True)
+        sys.exit(UNUSABLE)
+    review = Review(bin_dir, role, project, task, focus)
+    if not review.head:
+        h.say("작업한 git 저장소 안에서 실행한다.", err=True)
+        sys.exit(UNUSABLE)
+    if mode == "status":
+        h.say(review.status())
+        return
+    merge_mode = h.merge_mode(bin_dir + "/../harness.env")
+    if merge_mode != "pr":
+        h.say("herdr-review는 병합 방식 pr에서만 쓴다(지금 HERDR_MERGE_MODE는 %s)." % (merge_mode or "모르는 값"), err=True)
+        sys.exit(UNUSABLE)
+    if mode == "bg":
+        out = "%s/.%s.review-%s-%s.out" % (review.folder, role, h.safe(task), review.head[:12])
+        os.makedirs(review.folder, exist_ok=True)
+        args = [bin_dir + "/herdr-detach", out, bin_dir + "/herdr-review"] + (["--focus", focus] if focus else []) + [task]
+        if h.call(args, quiet_out=True, env=dict(os.environ, HERDR_REVIEW_NOTIFY="1")) != 0:
+            sys.exit(UNUSABLE)
+        h.say("PR 리뷰를 뒤에서 돌린다(%s). 끝나면 이 세션에 [리뷰]가 온다. 출력: %s" % (review.head[:12], out))
+        return
+    try:
+        review.run()
+    except Refused as e:
+        review.stop(UNUSABLE, "%s — %s" % (review.head[:12], e))
+
+
+main()
