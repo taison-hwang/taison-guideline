@@ -237,6 +237,9 @@ class ErrorTest(ReviewCase):
             "뒤에 긴 앞말": "판정: APPROVE\n\n위의 문제를 모두 놓고 본 이 PR의 최종 판정: REJECT\n",
             "첫 줄이 아님": "검토 결과\n\n판정: APPROVE\n",
             "글 가운데": "최종 판정: APPROVE\n",
+            "뒤에 최종 보류": "판정: APPROVE\n\n최종 판정: APPROVE 보류\n",
+            "닫지 않은 코드 블록 뒤": "판정: APPROVE\n\n```\n출력\n\n판정: REJECT\n",
+            "코드 블록 사이": "판정: APPROVE\n\n```\n출력\n```\n판정: REJECT\n```\n출력\n```\n",
             "쌍점 뒤": "결론: 판정: APPROVE\n",
             "인용 안": "> 판정: APPROVE\n",
             "코드 블록 안": "```\n판정: APPROVE\n```\n",
@@ -258,6 +261,29 @@ class ErrorTest(ReviewCase):
         """기록은 승인인데 마지막 메시지의 판정이 다르면 ERROR"""
         self.answer("APPROVE", last="다시 보니 막을 것이 있다\n판정: REJECT\n")
         self.assert_error("판정: REJECT")
+
+    def test_quoted_in_findings(self):
+        """재현 코드와 출력, 설명에 다른 판정 문구가 든 반려는 버리지 않고 PR에 변경 요청으로 남김"""
+        self.answer("REJECT", finding="""## 막는 지적
+
+- 앞 리뷰의 지적 2(판정: APPROVE 보류를 승인으로 읽음)는 그대로다
+- 지적 2는 판정: APPROVE 보류를 승인으로 읽는다
+
+r.answer("APPROVE 보류", finding="판정: APPROVE")
+
+```python
+r.answer("REJECT", finding="판정: APPROVE")
+```
+
+  ~~~text
+  판정: APPROVE 보류
+  판정: APPROVE
+  ~~~
+""")
+        self.ends(REJECTED)
+        ((_, _, body),) = self.posted()
+        self.assertEqual(body["event"], "REQUEST_CHANGES")
+        self.assertIn('r.answer("REJECT", finding="판정: APPROVE")', body["body"])
 
     def test_quoted_verdict(self):
         """같은 판정을 되풀이하거나 글 안에서 판정 줄을 인용한 기록은 그 판정으로 받음"""
