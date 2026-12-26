@@ -7,6 +7,7 @@ GitHub 자리에는 tests/fakes/gh(원격은 임시 bare 저장소), PR 에이�
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
 import json
+import unicodedata
 import unittest
 
 import installed_project as installed
@@ -262,6 +263,72 @@ class ErrorTest(ReviewCase):
         self.answer("APPROVE", last="다시 보니 막을 것이 있다\n판정: REJECT\n")
         self.assert_error("판정: REJECT")
 
+    def test_rejection_in_approval(self):
+        """첫 줄이 승인이어도 기록이나 마지막 메시지의 어디든 반려 판정 글이 있으면 ERROR. PR에 남기지 않고 병합하지 않으며 그 글을 알림"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        block, last = "```\n출력\n```\n", "마지막 메시지"
+        forms = {
+            "닫는 표시가 더 긴 코드 블록 뒤": "```\n출력\n````\n판정: REJECT\n\n" + block,
+            "닫는 물결이 더 긴 코드 블록 뒤": "~~~\n출력\n~~~~\n판정: REJECT\n\n~~~\n출력\n~~~\n",
+            "네 칸 들여 쓴 코드 블록 꼴 사이": "    ```\n판정: REJECT\n    ```\n",
+            "줄 머리의 백틱 셋 조각 뒤": "```판정: APPROVE 보류``` 를 승인으로 읽던 곳은 고쳐졌다.\n\n판정: REJECT\n\n" + block,
+            "결론": "결론 판정: REJECT (막는 지적 2건)\n",
+            "이 PR의": "이 PR의 판정: REJECT 로 바꾼다\n",
+            "따라서": "따라서 판정: REJECT — 위 지적 1 때문이다\n",
+            "굵은 앞말": "- **종합** 판정: REJECT (아래 참고)\n",
+            "앞말과 뒷말, " + last: "다시 보니 판정: REJECT 가 맞다\n",
+            "코드 블록 안": "```\n판정: REJECT\n```\n",
+            "코드 블록 안, " + last: "다시 보니 막을 것이 있다\n\n```\n판정: REJECT\n```\n",
+            "여는 줄에 백틱": "``` `x`\n판정: REJECT\n" + block,
+            "HTML 주석 안": "<!--\n```\n-->\n판정: REJECT\n<!--\n```\n-->\n",
+            "네 칸 들여 쓴 줄": "    판정: REJECT 보류\n",
+            "백틱 인용": "- `판정: REJECT`를 승인으로 읽던 곳을 고쳤다\n",
+            "시험 코드": '```python\nr.answer("APPROVE", last="판정: REJECT")\n```\n',
+            "쌍점 뒤": "결론: 판정: REJECT\n",
+            "조사": "판정은 REJECT입니다\n",
+            "뒤바뀐 차례": "REJECT로 판정을 바꾼다\n",
+            "과거형": "판정: rejected\n",
+            "소문자와 조사": "이 PR의 판정은 rejected다\n",
+            "첫 글자만 대문자": "이 PR의 판정은 Rejected다\n",
+            "판정 결과": "판정 결과: 반려\n",
+            "다른 앞말": "최종 의견: REJECTED\n",
+            "밑줄 꾸밈": "_판정: reject_\n",
+            "전각": "판정：ＲＥＪＥＣＴ\n",
+            "풀어쓴 한글": unicodedata.normalize("NFD", "판정: REJECT") + "\n",
+            "안 보이는 글자": "판정: RE\u200bJECT\n",
+            "표 칸": "| 판정 | REJECT |\n",
+            "줄 나눔": "항목은 맞다\u2028판정:\u2028REJECT\n",
+            "CR": "항목은 맞다\r판정:\rREJECT\r끝\n",
+            "다음 줄": "이 PR의 판정은\nREJECT이다\n",
+            "제목 다음 문단": "## 최종 판정\n\n**REJECT**\n",
+            "낱말만, " + last: "**REJECT**\n",
+            "우리말": "최종 판정: 반려\n",
+            "조건부 승인": "판정: APPROVE (지적 1을 고치면)\n",
+            "앞말이 붙은 보류": "따라서 판정: APPROVE 보류 — 지적 1 때문이다\n",
+        }
+        for n, (name, text) in enumerate(forms.items(), 1):
+            with self.subTest(name):
+                self.answer("APPROVE", **{"last" if last in name else "finding": "- 항목 결과\n\n" + text})
+                self.assertIn("마지막 메시지에" if last in name else "기록에", self.ends(ERROR))
+                self.assertEqual(self.results(), ["ERROR"] * n)
+                self.assert_untouched()
+
+    def test_error_shows_far_text(self):
+        """반려 글이 긴 줄의 뒤쪽에 있어도 ERROR 안내에 그 글이 보임"""
+        self.answer("APPROVE", finding="- " + "앞말 " * 60 + "이 PR의 판정: REJECT 로 바꾼다")
+        self.assertIn("이 PR의 판정: REJECT 로 바꾼다", self.ends(ERROR))
+
+    def test_plain_approval(self):
+        """반려 판정 글이 없는 승인은 판정이나 reject라는 말이 따로 나와도 승인으로 받음"""
+        self.answer("APPROVE", finding="""## 항목별 결과
+
+- 앞 리뷰의 지적 2건이 모두 고쳐졌다. 판정 읽기 시험 `test_reject_twice`가 통과한다
+- 연결이 끊기면 Promise.reject로 끝나고, 요청이 거절(rejected)되면 다시 부른다
+- rejectUnauthorized 설정과 판정 함수, 상수 MAX_REJECT·REJECT_LIMIT·REJECTED_AT은 바뀌지 않았다
+
+판정: APPROVE""", last="막을 것이 없다.\n\n판정: APPROVE\n")
+        self.ends(MERGED)
+
     def test_quoted_in_findings(self):
         """재현 코드와 출력, 설명에 다른 판정 문구가 든 반려는 버리지 않고 PR에 변경 요청으로 남김"""
         self.answer("REJECT", finding="""## 막는 지적
@@ -286,8 +353,8 @@ r.answer("REJECT", finding="판정: APPROVE")
         self.assertIn('r.answer("REJECT", finding="판정: APPROVE")', body["body"])
 
     def test_quoted_verdict(self):
-        """같은 판정을 되풀이하거나 글 안에서 판정 줄을 인용한 기록은 그 판정으로 받음"""
-        self.answer("APPROVE", finding="- `판정: REJECT`를 승인으로 읽던 곳을 고쳤다\n출력: `판정: APPROVE 보류`\n앞의 판정: REJECT였다\n\n최종 판정: APPROVE", last="끝\n\n**판정: APPROVE**\n")
+        """같은 판정을 되풀이하거나 보류 문구를 백틱으로 인용한 승인은 그 판정으로 받음"""
+        self.answer("APPROVE", finding="- 출력: `판정: APPROVE 보류`\n\n최종 판정: APPROVE", last="끝\n\n**판정: APPROVE**\n")
         self.ends(MERGED)
 
     def test_time_limit(self):
