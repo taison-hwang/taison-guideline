@@ -80,6 +80,11 @@ class CleanTest(unittest.TestCase):
         self.assertTrue(other.is_dir())
         self.assertEqual(self.locks(), [])
 
+    def test_idle_review_worktree_is_removed(self):
+        review = self.worktree("review/demo/worker-1-T-1")
+        self.assertIn("지움: review/demo/worker-1-T-1", self.run_clean().stdout)
+        self.assertFalse(review.exists())
+
     def test_dry_run_lists_the_same_but_removes_nothing(self):
         check = self.worktree("check/demo/worker-1", megabytes=2)
         old_log = self.handoff / ".worker-1.check.log"

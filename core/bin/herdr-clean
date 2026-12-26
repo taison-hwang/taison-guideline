@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # 하네스가 만든 캐시를 정리한다. 실행기가 PATH에 넣으므로 어느 폴더에서나 쓴다. herdr-check의 디스크 가드도 부른다.
 # 지우는 것(하네스가 다시 만든다):
-#   - 검사용 worktree(~/.cache/herdr/check/<프로젝트>/*)와 검증용 worktree(~/.cache/herdr/verify/<프로젝트>/*) 중
+#   - 검사용(~/.cache/herdr/check/<프로젝트>/*)·검증용(~/.cache/herdr/verify/<프로젝트>/*)·PR 리뷰용(~/.cache/herdr/review/<프로젝트>/*) worktree 중
 #     지금 쓰지 않는 것(잠금이 비어 있고, 열린 내장 Agent 검증 요청의 폴더도 아닌 것). 쓰는 중인 것은 건드리지 않는다
 #   - git worktree 목록의 지워진 항목(git worktree prune)
 #   - 14일 지난 검사·검증 로그(~/.claude/herdr/handoff/<프로젝트>/.*.log, .*.out)
@@ -42,8 +42,8 @@ def found(args):
 
 
 def worktrees(cache, project):
-    """이 프로젝트의 검사용·검증용 worktree 폴더"""
-    for kind in ("check", "verify"):
+    """이 프로젝트의 검사용·검증용·PR 리뷰용 worktree 폴더"""
+    for kind in ("check", "verify", "review"):
         for wt in sorted(glob.glob(os.path.join(glob.escape(cache), kind, glob.escape(project), "*"))):
             if not os.path.isdir(wt):
                 continue

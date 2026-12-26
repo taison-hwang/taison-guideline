@@ -1,0 +1,249 @@
+"""설치된 herdr-state-docs가 메인 체크아웃의 상태 문서를 작업 브랜치에 싣고(carry), PR 병합 뒤 메인 체크아웃을 원격에 맞추면서 그 사이
+고친 상태 문서를 남기는지(sync) 확인한다(병합 방식 pr).
+
+실행: python3 -B tests/test_state_docs.py
+부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다). 원격은 임시 bare 저장소다.
+시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
+"""
+import unittest
+
+import installed_project as installed
+from installed_project import git, read
+
+setUpModule = installed.setUpModule
+
+BOARD, PLAN, OLD = "docs/status/board.md", "docs/status/plan.md", "docs/progress/old.md"
+TEN = "".join("%d\n" % n for n in range(10))
+
+
+class StateDocsCase(installed.CheckCase):
+    """상태 문서가 커밋돼 있고 원격 main과 같은 메인 체크아웃 repo와, 거기서 갈라진 작업 worktree(브랜치 pr1)"""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.tmp / "remote.git"
+        git(self.tmp, "init", "-q", "--bare", "-b", "main", str(self.remote))
+        git(self.repo, "remote", "add", "origin", str(self.remote))
+        self.put(self.repo, {BOARD: TEN, PLAN: "plan\n", OLD: "old\n", "src.txt": "src\n"})
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "docs")
+        git(self.repo, "push", "-q", "-u", "origin", "main")
+        self.work = self.worktree("pr1")
+        for key, value in {"user.name": "t", "user.email": "t@example.invalid"}.items():
+            git(self.repo, "config", key, value)
+
+    def put(self, folder, files):
+        """파일을 쓴다(None이면 지운다). 커밋하지 않는다"""
+        for name, text in files.items():
+            path = folder / name
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+
+    def state_docs(self, step, folder):
+        return self.call("bin/herdr-state-docs", step, cwd=folder)
+
+    def carry(self):
+        code, out, err = self.state_docs("carry", self.work)
+        self.assertEqual(code, 0, out + err)
+        return out
+
+    def sync(self, folder=None):
+        code, out, err = self.state_docs("sync", folder or self.repo)
+        self.assertEqual(code, 0, out + err)
+        return out
+
+    def dirty(self, folder=None):
+        """커밋된 것과 다른 파일들"""
+        return git(folder or self.repo, "status", "--porcelain", "-uall").splitlines()
+
+    def snapshot(self, folder):
+        """HEAD, 색인·작업 파일의 상태, 파일 내용"""
+        return git(folder, "rev-parse", "HEAD"), self.dirty(folder), git(folder, "ls-files", "-s"), installed.tree(folder)
+
+    def merged(self):
+        """작업 브랜치를 올려 원격 main에 병합 커밋으로 넣는다(GitHub의 병합)"""
+        git(self.work, "push", "-q", "-u", "origin", "pr1")
+        on_remote = ["--git-dir", str(self.remote), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        tree = git(self.tmp, *on_remote, "merge-tree", "--write-tree", "main", "pr1").split("\n")[0]
+        made = git(self.tmp, *on_remote, "commit-tree", tree, "-p", "main", "-p", "pr1", "-m", "merge").strip()
+        git(self.tmp, *on_remote, "update-ref", "refs/heads/main", made)
+        return made
+
+    def assert_refused(self, step, folder, *reasons):
+        """까닭을 알리고 아무것도 바꾸지 않는다"""
+        before = self.snapshot(self.repo), self.snapshot(self.work)
+        code, out, err = self.state_docs(step, folder)
+        self.assertEqual((code, out), (1, ""), err)
+        for reason in reasons:
+            self.assertIn(reason, err)
+        self.assertEqual((self.snapshot(self.repo), self.snapshot(self.work)), before)
+
+
+class CarryTest(StateDocsCase):
+    """작업 브랜치에 싣기(carry)"""
+
+    def test_one_commit(self):
+        """메인 체크아웃의 상태 문서 변경(고침·새 파일·지움)만 한 커밋으로 싣고 메인 체크아웃은 그대로 둠"""
+        mine = self.commit(self.work, {"code.py": "x\n"})
+        self.put(self.repo, {BOARD: TEN + "new\n", "docs/harness-errors/e.md": "한글\n", OLD: None, "src.txt": "사용자 변경\n", "docs/other.md": "x\n"})
+        before = self.snapshot(self.repo)
+        self.assertIn(BOARD, self.carry())
+        self.assertEqual(git(self.work, "rev-parse", "HEAD~1").strip(), mine)
+        self.assertEqual(git(self.work, "show", "--no-renames", "--name-status", "--format=", "HEAD").splitlines(),
+                         ["A\tdocs/harness-errors/e.md", "D\t" + OLD, "M\t" + BOARD])
+        self.assertEqual((read(self.work / BOARD), read(self.work / "docs/harness-errors/e.md")), (TEN + "new\n", "한글\n"))
+        self.assertEqual((self.dirty(self.work), self.snapshot(self.repo)), ([], before))
+
+    def test_nothing(self):
+        """옮길 상태 문서가 없으면 커밋하지 않음"""
+        head = git(self.work, "rev-parse", "HEAD")
+        self.carry()
+        self.assertEqual(git(self.work, "rev-parse", "HEAD"), head)
+
+    def test_again(self):
+        """실은 뒤 같은 줄을 더 고쳤거나 되돌렸으면 다시 불러 지금 내용으로 맞춤"""
+        self.put(self.repo, {BOARD: TEN.replace("5", "다섯"), PLAN: "잘못\n"})
+        self.carry()
+        self.put(self.repo, {BOARD: TEN.replace("5", "오"), PLAN: "plan\n"})
+        self.carry()
+        self.assertEqual((read(self.work / BOARD), read(self.work / PLAN)), (TEN.replace("5", "오"), "plan\n"))
+
+    def test_worker_changed_other_lines(self):
+        """작업 브랜치도 고친 문서면 두 변경을 합침"""
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+        self.put(self.repo, {BOARD: TEN.replace("8", "여덟")})
+        self.carry()
+        self.assertEqual(read(self.work / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
+
+    def test_conflict(self):
+        """작업 브랜치가 같은 줄을 다르게 고쳤으면 싣지 않고 멈춤"""
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+        self.put(self.repo, {BOARD: TEN.replace("1", "일"), PLAN: "new\n"})
+        self.assert_refused("carry", self.work, BOARD)
+
+    def test_not_ready(self):
+        """메인 체크아웃에서 부르거나, 커밋 안 된 변경이 있거나, 기본 브랜치보다 뒤처진 브랜치면 싣지 않음"""
+        self.put(self.repo, {PLAN: "new\n"})
+        self.assert_refused("carry", self.repo, "worktree")
+        self.put(self.work, {"dirty.txt": "x\n"})
+        self.assert_refused("carry", self.work, "커밋 안 된")
+        self.put(self.work, {"dirty.txt": None})
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "ahead")
+        self.assert_refused("carry", self.work, "기본 브랜치")
+
+    def test_usage(self):
+        """모르는 인자면 사용법을 내고 끝 코드 2"""
+        self.assertEqual(self.state_docs("move", self.work)[0], 2)
+
+
+class SyncTest(StateDocsCase):
+    """병합 뒤 메인 체크아웃 맞추기(sync)"""
+
+    def test_only_new_edits_remain(self):
+        """병합 뒤 메인 체크아웃이 원격 main과 다른 것은 실은 뒤 새로 고친 상태 문서뿐"""
+        self.commit(self.work, {"code.py": "x\n"})
+        self.put(self.repo, {BOARD: TEN.replace("5", "다섯"), PLAN: "실은 것\n", "docs/progress/new.md": "실은 새 기록\n", OLD: None})
+        self.carry()
+        self.put(self.repo, {BOARD: TEN.replace("5", "오"), "docs/progress/late.md": "그 뒤 기록\n"})
+        made = self.merged()
+        self.sync()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+        self.assertEqual(self.dirty(), [" M " + BOARD, "?? docs/progress/late.md"])
+        self.assertEqual((read(self.repo / BOARD), read(self.repo / PLAN), read(self.repo / "code.py")), (TEN.replace("5", "오"), "실은 것\n", "x\n"))
+        self.assertEqual(git(self.repo, "stash", "list"), "")
+
+    def test_everything_carried(self):
+        """실은 뒤 더 고친 것이 없으면 메인 체크아웃이 원격 main과 같아짐. 작업 worktree에서 불러도 같음"""
+        self.put(self.repo, {BOARD: "실은 것\n", "docs/progress/new.md": "새 기록\n"})
+        self.carry()
+        made = self.merged()
+        self.sync(self.work)
+        self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), self.dirty()), (made, []))
+        self.sync()  # 이미 맞춘 뒤 다시 불러도 그대로다
+
+    def test_not_carried(self):
+        """싣지 않은 작업의 병합: 고친 상태 문서는 그대로 남고 나머지만 앞으로 감"""
+        self.commit(self.work, {"code.py": "x\n"})
+        self.put(self.repo, {BOARD: "고치는 중\n"})
+        git(self.repo, "add", BOARD)
+        self.merged()
+        self.sync()
+        self.assertEqual((read(self.repo / BOARD), read(self.repo / "code.py")), ("고치는 중\n", "x\n"))
+
+    def test_worker_changed_other_lines(self):
+        """작업이 직접 고친 상태 문서면 메인 체크아웃의 변경과 합침"""
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+        self.put(self.repo, {BOARD: TEN.replace("8", "여덟")})
+        self.merged()
+        self.sync()
+        self.assertEqual(read(self.repo / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
+        self.assertEqual(self.dirty(), [" M " + BOARD])
+
+    def test_conflict(self):
+        """작업이 같은 줄을 다르게 고쳤으면 아무것도 바꾸지 않고 겹친 파일을 알림"""
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나"), PLAN: "p\n"})
+        self.put(self.repo, {BOARD: TEN.replace("1", "일")})
+        self.merged()
+        self.assert_refused("sync", self.repo, BOARD)
+
+    def test_new_file_on_both_sides(self):
+        """메인 체크아웃의 새 기록과 같은 이름의 다른 기록이 병합됐으면 덮지 않고 멈춤"""
+        self.commit(self.work, {"docs/progress/n.md": "작업\n"})
+        self.put(self.repo, {"docs/progress/n.md": "메인\n"})
+        self.merged()
+        self.assert_refused("sync", self.repo, "docs/progress/n.md")
+
+    def test_other_change_in_the_way(self):
+        """상태 문서 밖의 고친 파일이 병합과 겹치면 색인까지 그대로 두고 멈춤"""
+        self.commit(self.work, {"src.txt": "작업\n", BOARD: TEN.replace("1", "하나")})
+        self.put(self.repo, {"src.txt": "사용자 변경\n", BOARD: TEN.replace("8", "여덟")})
+        self.merged()
+        self.assert_refused("sync", self.repo, "src.txt")
+
+    def test_local_commits(self):
+        """메인 체크아웃에 원격에 없는 커밋이 있으면 맞추지 않음"""
+        self.commit(self.work, {"code.py": "x\n"})
+        self.merged()
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "local")
+        self.assert_refused("sync", self.repo, "원격에 없는 커밋")
+
+    def test_other_branch(self):
+        """메인 체크아웃이 기본 브랜치가 아니면 맞추지 않음"""
+        git(self.repo, "switch", "-q", "-c", "side")
+        self.assert_refused("sync", self.repo, "side")
+
+
+class LightWorkTest(StateDocsCase):
+    """경량 기준"""
+    ORDER = '<hc from="t1">[배정] T-1 등급: 경량 — 문구'
+
+    def setUp(self):
+        super().setUp()
+        self.settings(HERDR_LIGHT_MAX_LINES="3", HERDR_CHECK_CMD="true", HERDR_CHECK_FILE_CMD="true")
+        self.assertIsNone(self.turn("start", self.ORDER))
+        self.commit(self.work, {"a.txt": "a\n"})
+
+    def label(self):
+        code, _, err = self.report("[완료] T-1 문구", cwd=self.work)
+        self.assertEqual(code, 0, err)
+        return self.sent("t9")[-1]
+
+    def test_carried_lines(self):
+        """실은 상태 문서의 줄은 경량 기준의 바뀐 줄에 세지 않음"""
+        self.put(self.repo, {BOARD: "".join("줄 %d\n" % n for n in range(300))})
+        self.carry()
+        self.assertIn("(경량)", self.label())
+
+    def test_own_lines(self):
+        """작업이 직접 고친 상태 문서와, 상태 문서 밖을 고친 커밋은 꼬리가 있어도 셈"""
+        self.put(self.work, {BOARD: TEN * 2, "b.txt": TEN})
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", "상태\n\nHerdr-State-Docs: carried")
+        self.assertIn("경량 기준 초과", self.label())
+
+
+if __name__ == "__main__":
+    unittest.main()
