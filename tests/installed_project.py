@@ -218,7 +218,7 @@ class Running:
 
 class CheckCase(HarnessCase):
     """설치본의 .agents를 옮긴 프로젝트 demo의 명령을, 하네스가 없는 저장소 repo에서 역할 ROLE로 부른다. 기록·캐시·대기열은 임시
-    폴더에만 남고 hc 자리에는 fake_hc를 둔다. 코드 변경의 독립 검증은 끈다. 쓰는 쪽은 `setUpModule = installed.setUpModule`을 둔다"""
+    폴더에만 남고 hc 자리에는 fake_hc를 둔다. 코드 변경의 독립 검증은 끄고 병합 방식은 비운다(auto). 쓰는 쪽은 `setUpModule = installed.setUpModule`을 둔다"""
     ROLE = "worker-1"
     TERMINAL = CACHE = None  # HC_TERMINAL_ID와, XDG_CACHE_HOME으로 줄 임시 폴더의 이름. None이면 그 변수를 주지 않는다
 
@@ -230,7 +230,7 @@ class CheckCase(HarnessCase):
         shutil.copytree(str(project / ".agents"), str(self.project / ".agents"), symlinks=True)
         git(self.tmp, "init", "-q", str(self.project))  # 없으면 임시 폴더를 품은 저장소를 프로젝트로 본다
         # 시작 가드는 켜 두되 기계의 부하·메모리에 걸리지 않게 한다. auto면 다른 일로 바쁜 기계에서 시험이 끝나지 않는다
-        self.settings(HERDR_VERIFY_CODE="0", HERDR_HEAVY_MIN_MEM_GB="0.001", HERDR_HEAVY_MAX_LOAD="100000", HERDR_CHECK_CMD="",
+        self.settings(HERDR_MERGE_MODE="", HERDR_VERIFY_CODE="0", HERDR_HEAVY_MIN_MEM_GB="0.001", HERDR_HEAVY_MAX_LOAD="100000", HERDR_CHECK_CMD="",
                       HERDR_CHECK_HEAVY_CMD="", HERDR_CHECK_FILE_CMD="", HERDR_CHECK_AFFECTED_CMD="", HERDR_CHECK_SKIP_PATHS="")
         self.hc_log = self.write("hc.log", "")
         self.env = isolated_env(self.tmp / "home", HERDR_ROLE=self.ROLE, HERDR_PROJECT="demo",

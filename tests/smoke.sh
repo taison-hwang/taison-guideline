@@ -134,7 +134,7 @@ mkdir -p "$P/.agents/skills/my-own"; echo x >"$P/.agents/skills/my-own/SKILL.md"
 set_env '/^HERDR_VERIFY_MAX_ROUNDS=/d; /^HERDR_CHECK_SKIP_PATHS=/d' "$P/.agents/harness.env"
 "$ROOT/bin/harness" sync "$P" >/dev/null
 # 관문 시험은 검증자 없이 .txt를 바꾸므로 코드 변경 검증(HERDR_VERIFY_CODE)을 끄고, 독립 검증 절에서만 켠다
-set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
+set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/; s/^HERDR_MERGE_MODE=.*/HERDR_MERGE_MODE=/' "$P/.agents/harness.env"
 
 echo "== 잠금(flock 없이 mkdir)"
 py_tests "$ROOT/tests/test_lock.py"

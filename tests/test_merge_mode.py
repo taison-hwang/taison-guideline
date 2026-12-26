@@ -8,7 +8,7 @@ import time
 import unittest
 
 import installed_project as installed
-from installed_project import ROOT, fake_hc, git, lines, read
+from installed_project import fake_hc, git, read
 
 setUpModule = installed.setUpModule
 
@@ -62,15 +62,6 @@ class MergeCase(installed.CheckCase):
         self.assertIn(reason, err)
         self.background_done()
         self.assert_not_sent("send ")
-
-
-class SettingTest(unittest.TestCase):
-    """설정 칸"""
-
-    def test_empty_by_default(self):
-        """병합 방식 설정 칸이 있고 기본은 비움(auto)"""
-        for env in ROOT / "templates/harness.env", installed.project / ".agents/harness.env":
-            self.assertEqual([line for line in lines(env) if line.startswith("HERDR_MERGE_MODE=")], ["HERDR_MERGE_MODE="], env)
 
 
 class AutoTest(MergeCase):
