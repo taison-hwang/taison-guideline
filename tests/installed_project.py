@@ -1191,6 +1191,15 @@ class ErroredCallCase(RequestTableCase):
         finally:
             real.replace(installed_hook)
 
+    def judged_without_here_strings(self, task):
+        """here-string의 임시 파일만 만들 수 없는 샌드박스에서 띄운 judge"""
+        return self.spawn("sandbox-exec", "-p", NO_HERE_STRING_FILES, self.project / ".agents/bin/herdr-verify", *self.order(task), cwd=self.work)
+
+    def open_check_disturbed(self, task):
+        """열린 요청을 확인하는 자리가 다른 환경에서 두 번 불렸다: 그 샌드박스(만들 수 있는 기계에서만)와, 읽을 수 없는 답을 내는 hook. 끝 코드들을 낸다"""
+        codes = [self.judged_without_here_strings(task).finish()] if sandboxed() else []
+        return codes + [self.judged_by("verify-agent-what.py", task)[0]]
+
     def judged_beside_broken(self, task):
         """요청 폴더에 읽을 수 없는 요청이 있는 채로 부른 judge"""
         broken = self.request_file("broken")
@@ -1251,16 +1260,24 @@ class ErroredCallCase(RequestTableCase):
             codes.append(self.judge(task)[0])
             self.assertEqual(codes, [2, 8, 7])
         elif task == "S-27":
-            codes.append(self.judged_by("verify-agent-what.py", task)[0])
+            codes += self.open_check_disturbed(task)
             self.noted(task, SURROGATE_RESULT)
             codes.append(self.judge(task)[0])
-            self.assertEqual(codes, [2, 8])
+            self.assertEqual(codes[-2:], [2, 8])
         statuses = sorted(self.request(rid)["status"] for rid in self.request_ids(task))
         self.assertEqual(([row[7] for row in self.verdicts(task)], statuses), self.PASSED[task], task)
 
 
 # 단독 대리 문자는 UTF-8로 쓸 수 없어 JSON 이스케이프 그대로 적힌다
 SURROGATE_RESULT = r'''{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s27","is_error":true,"content":"\ud800 quota"}]}}'''
+# bash 3.2의 here-string은 임시 파일(sh-thd-…)을 쓴다. 그것만 막는다(bash 5.1부터는 작은 here-string에 임시 파일을 쓰지 않는다)
+NO_HERE_STRING_FILES = '(version 1)(allow default)(deny file-write* (regex #"/sh-thd-[^/]*$"))'
+
+
+def sandboxed():
+    """그 임시 파일만 막는 샌드박스를 만들 수 있는 기계인지. macOS뿐이다"""
+    return bool(shutil.which("sandbox-exec")) and subprocess.run(["sandbox-exec", "-p", NO_HERE_STRING_FILES, "/usr/bin/true"],
+                                                                 stderr=subprocess.DEVNULL).returncode == 0
 
 
 def tearDownModule():

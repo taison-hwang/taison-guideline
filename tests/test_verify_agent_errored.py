@@ -63,7 +63,9 @@ class LimitReachedTest(ErroredCase):
     def test_model_limit_noted(self):
         """[S-M] 그 오류가 모델의 사용 한도면 적어 두어 다음 검증이 아래 모델로 간다"""
         self.agent_running("S-24")
+        self.judge("S-24")
         self.results_unlike_error()
+        self.judge("S-24")
         self.limit_reached()
         self.judge("S-24")
         self.assertGreater(int(read(self.model_limits() / "fable")), int(time.time()))
@@ -117,6 +119,7 @@ class SurrogateTest(ErroredCase):
     def test_closed(self):
         """[S-M] 오류 결과의 글에 UTF-8로 쓸 수 없는 문자(단독 대리 문자)가 있어도 ERROR 한 줄로 닫고 새 요청을 만듦"""
         rid = self.agent_running("S-27")
+        self.open_check_disturbed("S-27")
         self.noted("S-27", installed.SURROGATE_RESULT)
         self.reopened_after_error("S-27", rid)
         self.assertIn("quota", read(Path(self.request(rid)["record"])))
