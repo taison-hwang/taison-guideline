@@ -438,7 +438,7 @@ def source_env(path, defaults, names=(), flags="", quiet=False):
 
 
 def merge_mode(env_path, quiet=False, timeout=None):
-    """harness.env의 HERDR_MERGE_MODE: auto|approve|user. 빈 값·칸 없음은 auto. 모르는 값이면 알리고(quiet가 아니면) None.
+    """harness.env의 HERDR_MERGE_MODE: auto|approve|user|pr. 빈 값·칸 없음은 auto. 모르는 값이면 알리고(quiet가 아니면) None.
     모르는 값을 auto로 읽지 않는다: user를 잘못 적은 프로젝트에서 워커가 main에 병합하면 되돌리기 어렵다.
     파일은 셸 문법이라 bash가 읽는다(set -u 없이: 앞 줄에서 멈추면 user를 빈 값, 곧 auto로 읽는다)"""
     env = dict(os.environ)
@@ -451,10 +451,10 @@ def merge_mode(env_path, quiet=False, timeout=None):
     except (OSError, subprocess.SubprocessError):
         return None
     m = chomp(p.stdout.decode("utf-8", "surrogateescape"))
-    if (m or "auto") in ("auto", "approve", "user"):
+    if (m or "auto") in ("auto", "approve", "user", "pr"):
         return m or "auto"
     if not quiet:
-        sys.stderr.write("harness.env의 HERDR_MERGE_MODE=%s 는 모르는 값이다(auto|approve|user). 고친 뒤 다시 한다.\n" % m)
+        sys.stderr.write("harness.env의 HERDR_MERGE_MODE=%s 는 모르는 값이다(auto|approve|user|pr). 고친 뒤 다시 한다.\n" % m)
     return None
 
 
@@ -1341,6 +1341,8 @@ LEDGERS = {  # handoff 폴더의 장부(<이름>.tsv)와 그 머리 줄. 읽는 
     "reports": ("epoch", "time", "role", "session_id", "tag", "task", "sha", "result", "message"),
     "checks": ("epoch", "time", "role", "session_id", "sha", "result", "seconds", "queue_s"),
     "verdicts": ("epoch", "time", "role", "task", "base", "sha", "patch", "result", "record", "tool", "model", "effort", "seconds"),
+    "reviews": ("epoch", "time", "role", "task", "pr", "base", "head", "patch", "result", "record", "tool", "model", "effort", "seconds",
+                "posted", "merge_sha", "merged_at"),
 }
 
 
