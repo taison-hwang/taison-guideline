@@ -155,6 +155,42 @@ class SyncTest(StateDocsCase):
         self.assertEqual((read(self.repo / BOARD), read(self.repo / PLAN), read(self.repo / "code.py")), (TEN.replace("5", "오"), "실은 것\n", "x\n"))
         self.assertEqual(git(self.repo, "stash", "list"), "")
 
+    def test_undone_after_carry(self):
+        """실은 뒤 취소한 것(고침·새 파일·지움)은 병합돼도 메인 체크아웃에 되살아나지 않고, 다음에 다시 실으면 원격에서도 취소됨"""
+        self.commit(self.work, {"code.py": "x\n"})
+        self.put(self.repo, {BOARD: TEN + "취소할 줄\n", PLAN: "남길 것\n", "docs/progress/new.md": "취소할 기록\n", OLD: None})
+        self.carry()
+        self.put(self.repo, {BOARD: TEN, "docs/progress/new.md": None, OLD: "old\n"})
+        made = self.merged()
+        self.assertIn(BOARD, self.sync())
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+        self.assertEqual((read(self.repo / BOARD), read(self.repo / PLAN), read(self.repo / OLD), read(self.repo / "code.py")), (TEN, "남길 것\n", "old\n", "x\n"))
+        self.assertFalse((self.repo / "docs/progress/new.md").exists())
+        self.assertEqual(self.dirty(), [" D docs/progress/new.md", " M " + BOARD, "?? " + OLD])
+        git(self.work, "merge", "-q", "--ff-only", "main")
+        self.carry()
+        self.merged()
+        self.sync()
+        self.assertEqual((self.dirty(), read(self.repo / BOARD), read(self.repo / OLD)), ([], TEN, "old\n"))
+
+    def test_rewritten_after_carried_delete(self):
+        """지운 것을 실은 뒤 다시 쓴 기록은 병합돼도 메인 체크아웃에 남음"""
+        self.put(self.repo, {OLD: None})
+        self.carry()
+        self.put(self.repo, {OLD: "다시 쓴 것\n"})
+        self.merged()
+        self.sync()
+        self.assertEqual((self.dirty(), read(self.repo / OLD)), (["?? " + OLD], "다시 쓴 것\n"))
+
+    def test_stopped_with_undone(self):
+        """취소한 상태 문서가 있어도 병합이 막히면 아무것도 바꾸지 않음"""
+        self.commit(self.work, {"src.txt": "작업\n"})
+        self.put(self.repo, {BOARD: "실은 것\n", OLD: None})
+        self.carry()
+        self.put(self.repo, {BOARD: TEN, OLD: "old\n", "src.txt": "사용자 변경\n"})
+        self.merged()
+        self.assert_refused("sync", self.repo, "src.txt")
+
     def test_everything_carried(self):
         """실은 뒤 더 고친 것이 없으면 메인 체크아웃이 원격 main과 같아짐. 작업 worktree에서 불러도 같음"""
         self.put(self.repo, {BOARD: "실은 것\n", "docs/progress/new.md": "새 기록\n"})

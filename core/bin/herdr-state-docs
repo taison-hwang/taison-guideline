@@ -20,6 +20,7 @@ herdr-state-docs carry   작업 worktree에서: 메인 체크아웃의 상태 �
 herdr-state-docs sync    PR 병합 뒤: 메인 체크아웃을 원격 기본 브랜치에 맞춘다. 그사이 고친 상태 문서는 남는다
 """
 MESSAGE = "상태: 메인 체크아웃의 상태 문서를 싣는다\n\n%s: %s\n" % (herdr_gate.CARRIED_KEY, herdr_gate.CARRIED_VALUE)
+ASIDE = ".herdr-sync"
 
 
 class Stop(Exception):
@@ -155,17 +156,25 @@ def sync(main, _here):
         raise Stop("메인 체크아웃에 원격에 없는 커밋이 있다(%s). 빨리 감기로 맞출 수 없다. 지우지 말고 [차단]으로 알린다." % old[:12])
     os.chdir(main.path)
     carried = herdr_gate.carried_files(old, new)
-    both = main.changed_docs() & main.names("diff", "--name-only", "--no-renames", "-z", old, new)
+    # 실은 뒤 취소해 old와 같아진 문서도 메인 체크아웃이 고친 것이다. 빼면 빨리 감기가 취소한 내용을 되살린다
+    both = (main.changed_docs() | carried) & main.names("diff", "--name-only", "--no-renames", "-z", old, new)
     before = {name: main.working(name) for name in both}
     results = merge_all(both, lambda name: before[name] if name in carried else merged(before[name], main.committed(old, name), main.committed(new, name)))
     if both:  # 색인만 새 커밋에 맞추면 고친 작업 파일을 건드리지 않고 빨리 감기가 된다
         main.git("reset", "-q", new, "--", *both)
+    # git은 new에서 지워진 파일이 작업 폴더에 남아 있으면 멈춘다. 지운 것을 실은 뒤 되살린 문서는 병합하는 동안만 옆 이름으로 둔다
+    aside = [os.path.join(main.path, name) for name in both if before[name] is not None and main.committed(new, name) is None]
     try:
+        for path in aside:
+            os.rename(path, path + ASIDE)
         main.git("merge", "-q", "--ff-only", new)
     except Stop:
         if both:
             main.git("reset", "-q", old, "--", *both)
         raise
+    finally:
+        for path in aside:
+            os.rename(path + ASIDE, path)
     for name, data in results.items():
         if data != before[name]:
             if main.working(name) != before[name]:
