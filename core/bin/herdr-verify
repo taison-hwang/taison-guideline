@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #   --sha S: 검증할 커밋(기본 HEAD), --criteria 파일: [배정] 원문이 없을 때 수용 기준
+#   --base B: 패치를 구할 기준(기본 메인 체크아웃의 HEAD). PR의 패치는 원격 기본 브랜치가 기준이라 메인 체크아웃과 다를 수 있다
 # 검증 세션을 따로 띄우지 않는다. harness.env의 HERDR_VERIFIER_TOOL·MODEL·EFFORT(비면 워커 설정)로 헤드리스 세션
 # (codex exec | claude -p)을 그 SHA에 고정한 검증 전용 worktree에서 띄운다. 작성자의 worktree, 설명, 맥락은 넘기지 않는다.
 # 넘기는 것: [배정] 원문(worker-turn hook이 저장), 기본 브랜치와 갈라진 곳..SHA의 범위, 같은 작업의 앞 판정 기록.
@@ -50,6 +51,7 @@ herdr-verify <작업 ID>                     지금 HEAD를 검증하고 판정�
 herdr-verify --bg <작업 ID>                뒤에서 검증하고, 끝나면 이 세션에 [판정]을 보낸다(내장 Agent 조합은 전경과 같다)
 herdr-verify --focus "<메모>" <작업 ID>    지적이 틀렸다고 볼 때 근거 명령과 출력을 넘겨 다시 판정받는다
 herdr-verify --status [--sha S] <작업 ID>  그 패치의 판정: "PASS|ISSUES|BLOCKED <SHA> <기록>" 또는 NONE
+herdr-verify --base <커밋> [--status] <작업 ID>  메인 체크아웃 대신 그 커밋을 기준으로 한 패치를 검증하거나 그 판정을 본다(병합 방식 pr에서 herdr-review가 안내할 때)
 herdr-verify --probe [--sha S] <작업 ID>   이 설정이면 내장 Agent로 검증하는지: agent 또는 other(아무것도 띄우거나 만들지 않는다)
 herdr-verify --cancel [--role R] <작업 ID> 그 역할(기본 이 세션)·작업의 도는 검증을 끝낸다. 판정을 남기지 않는다(그 검증의 끝 코드 143)
 """
@@ -82,7 +84,7 @@ def read_bytes(path):
 
 # --- 인자
 
-mode, sha, focus, criteria, cancel_role = "run", "", "", "", ""
+mode, sha, base_of, focus, criteria, cancel_role = "run", "", "", "", "", ""
 
 
 def set_mode(m):
@@ -98,13 +100,15 @@ while argv and argv[0].startswith("--"):
     a = argv[0]
     if a in ("--bg", "--status", "--probe", "--cancel"):
         set_mode(a[2:])
-    elif a in ("--role", "--sha", "--focus", "--criteria"):
+    elif a in ("--role", "--sha", "--base", "--focus", "--criteria"):
         if len(argv) < 2:
             usage()
         if a == "--role":
             cancel_role = argv[1]
         elif a == "--sha":
             sha = argv[1]
+        elif a == "--base":
+            base_of = argv[1]
         elif a == "--focus":
             focus = argv[1]
         else:
@@ -199,7 +203,7 @@ if criteria and mode != "status" and h.nonempty("%s/assign/%s/%s.txt" % (dir_, R
     err("[배정] 원문이 저장돼 있어 --criteria를 쓰지 않는다(수용 기준은 원문으로만 정한다): %s/assign/%s/%s.txt" % (dir_, ROLE, safe))
     sys.exit(2)
 
-base = h.capture_git("merge-base", sha, h.capture_git("-C", main, "rev-parse", "HEAD") or "")
+base = h.capture_git("merge-base", sha, base_of or h.capture_git("-C", main, "rev-parse", "HEAD") or "")
 if base is None:
     err("기본 브랜치와 갈라진 곳을 찾지 못했다")
     sys.exit(2)
@@ -247,16 +251,20 @@ if mode == "status":
     sys.exit(0)
 
 
+BASE_ARGS = ["--base", base_of] if base_of else []
+SAME_PATCH = " ".join(BASE_ARGS + [task])  # 안내에 넣는, 같은 패치를 가리키는 인자
+
+
 def probes_agent():
     """이 설정이면 내장 Agent로 검증하는지(--probe로 따로 불러 묻는다)"""
     env = dict(os.environ, HERDR_VERIFY_NOTIFY="")
-    args = [BIN + "/herdr-verify", "--probe", "--sha", sha] + (["--criteria", criteria] if criteria else []) + [task]
+    args = [BIN + "/herdr-verify", "--probe", "--sha", sha] + BASE_ARGS + (["--criteria", criteria] if criteria else []) + [task]
     return h.capture(args, quiet_err=True, env=env)[1] == "agent"
 
 
 def detach():
     """검증을 뒤에서 돌게 떼어 놓고 끝낸다"""
-    args = ["--sha", sha] + (["--focus", focus] if focus else []) + (["--criteria", criteria] if criteria else [])
+    args = ["--sha", sha] + BASE_ARGS + (["--focus", focus] if focus else []) + (["--criteria", criteria] if criteria else [])
     out = "%s/.%s.verify-%s-%s.out" % (dir_, ROLE, safe, sha[:12])
     env = dict(os.environ, HERDR_VERIFY_NOTIFY="1", HERDR_VERIFY_DETACHED="1")
     if h.call([BIN + "/herdr-detach", out, BIN + "/herdr-verify"] + args + [task], quiet_out=True, env=env) != 0:
@@ -616,7 +624,7 @@ def agent_create(prior=""):
         # 뒤에서(codex로 떼어 돈 --bg, 또는 herdr-report가 검사와 함께 띄운 검증이 codex 실패로 이 조합에 넘어옴) 돌고 있다:
         # 요청을 만들어 보내지 않는다. 전경에서 다시 부르게 한다. 검증 worktree는 이 실행이 끝날 때 지운다
         hold("codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 Agent를 부른다.%s"
-             % (task, " codex 기록: " + prior if prior else ""))
+             % (SAME_PATCH, " codex 기록: " + prior if prior else ""))
     rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
     f = "%s/%s.json" % (areq, rid)
     os.makedirs(areq, exist_ok=True)
@@ -648,17 +656,17 @@ def agent_stage(rid):
         # 뒤에서 돌다(잠금을 기다리는 사이 전경 호출이 이 요청을 만들었다) 열린 요청을 만났다: Agent 호출문을 내거나 보내지 않는다.
         # 부르는 것은 그 요청을 안내받은 작성 세션이다. 전경 호출을 다시 하게 한다(횟수·오류에 세지 않음)
         hold("이 패치의 내장 Agent 검증 요청(%s)이 이미 열려 있다(%s). 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 한다(이미 돌고 있으면 --status)."
-             % (rid, st, task))
+             % (rid, st, SAME_PATCH))
     if st == "pending":
         say("독립 검증(내장 Agent): %s %s · 요청 %s" % (task, sha[:12], rid))
-        say("%s. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status %s 로 보거나 herdr-report로 보낸다." % (how, task))
+        say("%s. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status %s 로 보거나 herdr-report로 보낸다." % (how, SAME_PATCH))
         qrc, ahead = h.capture([BIN + "/herdr-queue", "ahead"], quiet_err=True)
         if qrc == 0 and ahead.isdigit() and int(ahead) > 0:
             say("무거운 검사 대기열에 %s건이 있다. 검증자가 넣는 무거운 명령은 자리가 날 때까지 기다릴 수 있고, 기다린 시간도 이 요청의 수명에 든다(대기열은 herdr-queue 로 본다)." % ahead)
         sys.exit(8)
     if st == "running":  # 이미 부른 요청: 다시 부르라고 안내하지 않는다(hook이 거부한다)
         say("독립 검증(내장 Agent): %s %s · 요청 %s 은 이미 돌고 있다. Agent를 다시 부르지 않는다. 끝나면 herdr-verify --status %s 로 판정을 본다."
-            % (task, sha[:12], rid, task))
+            % (task, sha[:12], rid, SAME_PATCH))
         sys.exit(8)
     agent_result(rid, st)  # 그사이 끝났다: 부르라고 하지 않고 그 결과를 알린다
 

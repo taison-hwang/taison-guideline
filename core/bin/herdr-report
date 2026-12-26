@@ -1024,11 +1024,15 @@ def gate_merged(message, common, merge):
     sys.exit(0)
 
 
-def light_label(state, main_head, sha):
-    """경량 작업의 바뀐 파일만 검사해(이미 통과했으면 돌리지 않는다) 보고에 붙일 표시를 낸다. 실패하면 끝낸다"""
+def light_label(state, main_head, sha, merge):
+    """경량 작업의 바뀐 파일만 검사해(이미 통과했으면 돌리지 않는다) 보고에 붙일 표시를 낸다. 실패하면 끝낸다.
+    빈 글이면 전체 검사로 보내야 한다: 병합 방식 pr은 검사 기록이 없는 SHA를 병합하지 않는다"""
     rc = 0 if state.startswith("LIGHT ") else h.call([check, "--light", main_head])
     if rc == 0:
         return "가벼운 검사 PASS %s(경량)" % sha
+    if rc == 3 and merge == "pr":
+        err("HERDR_CHECK_FILE_CMD가 없어 일반 관문(전체 검사)으로 보낸다: 병합 방식 pr은 검사 기록이 있어야 리뷰·병합한다")
+        return ""
     if rc == 3:
         return "가벼운 검사 미설정(경량, HERDR_CHECK_FILE_CMD 없음)"
     refuse(1, "경량 검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다.")
@@ -1046,7 +1050,7 @@ def checked_label(base):
     refuse(1, "검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다. 고칠 수 없으면 [차단]으로 이유를 보낸다.")
 
 
-def gate_done(message, common, linked, bg):
+def gate_done(message, common, linked, bg, merge):
     """[완료]: 커밋 안 된 변경이 없고 지금 HEAD가 검사(와 필요하면 독립 검증)를 통과해야 보낸다"""
     dirty = porcelain()
     if not linked and not dirty:
@@ -1077,8 +1081,8 @@ def gate_done(message, common, linked, bg):
             err("경량 기준을 넘어 일반 관문(전체 검사)으로 보낸다: %s" % over)
             job = job.plus("경량 기준 초과(%s)" % over)
         else:
-            light = light_label(state, main_head, job.sha)
-            if not need_verify:
+            light = light_label(state, main_head, job.sha, merge)
+            if light and not need_verify:
                 return job.plus(light).message
     if need_verify:
         # 독립 검증: 이 패치의 판정 PASS가 있어야 보낸다. 없으면 검사와 함께 뒤에서 검증 서브에이전트를 돌린다
@@ -1118,7 +1122,7 @@ def gate(message, bg):
         return gate_merge_wait(message, common, linked)
     if kind == "[병합완료]":
         return gate_merged(message, common, merge)
-    return gate_done(message, common, linked, bg)
+    return gate_done(message, common, linked, bg, merge)
 
 
 def main():

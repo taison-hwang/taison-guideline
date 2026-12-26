@@ -220,11 +220,46 @@ class ErrorTest(ReviewCase):
         self.answer("APPROVE 또는 판정: REJECT")
         self.assert_error()
 
+    def test_unclear_verdict(self):
+        """기록 첫 줄이 정확한 판정 줄이 아니거나 다른 판정 줄이 함께 있으면 ERROR. PR에 남기지 않고 병합하지 않음"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        unclear = {
+            "뒤에 글이 붙음": "판정: APPROVE 보류\n\n판정: REJECT\n",
+            "뒤에 부호가 붙음": "판정: APPROVE.\n",
+            "빈칸이 다름": "판정:APPROVE\n",
+            "첫 줄이 아님": "검토 결과\n\n판정: APPROVE\n",
+            "글 가운데": "최종 판정: APPROVE\n",
+            "인용 안": "> 판정: APPROVE\n",
+            "코드 블록 안": "```\n판정: APPROVE\n```\n",
+            "뒤에 반대 판정": "판정: APPROVE\n\n- 항목 결과\n\n판정: REJECT\n",
+            "반려 뒤에 승인": "판정: REJECT\n\n- 지적\n\n판정: APPROVE\n",
+            "뒤에 인용한 반대 판정": "판정: APPROVE\n\n> **판정: REJECT**\n",
+            "뒤에 최종 판정": "판정: APPROVE\n\n## 이 PR의 최종 판정: REJECT\n",
+            "뒤에 띄어 쓴 판정": "판정: APPROVE\n\n판정 : REJECT\n",
+            "뒤에 보류": "판정: APPROVE\n\n- 판정: APPROVE 보류\n",
+        }
+        for n, (name, record) in enumerate(unclear.items(), 1):
+            with self.subTest(name):
+                self.answer("", record=record)
+                self.ends(ERROR)
+                self.assertEqual(self.results(), ["ERROR"] * n)
+                self.assert_untouched()
+
+    def test_other_verdict_in_last_message(self):
+        """기록은 승인인데 마지막 메시지의 판정이 다르면 ERROR"""
+        self.answer("APPROVE", last="다시 보니 막을 것이 있다\n판정: REJECT\n")
+        self.assert_error("판정: REJECT")
+
+    def test_quoted_verdict(self):
+        """같은 판정을 되풀이하거나 글 안에서 판정 줄을 인용한 기록은 그 판정으로 받음"""
+        self.answer("APPROVE", finding="- `판정: REJECT`를 승인으로 읽던 곳을 고쳤다\n출력: `판정: APPROVE 보류`\n앞의 판정: REJECT였다\n\n최종 판정: APPROVE", last="끝\n\n**판정: APPROVE**\n")
+        self.ends(MERGED)
+
     def test_time_limit(self):
         """시간 제한(HERDR_VERIFY_TIMEOUT)을 넘기면 판정을 썼어도 ERROR"""
-        self.settings(HERDR_VERIFY_TIMEOUT="2")
-        self.answer("APPROVE", sleep=3)
-        self.assert_error("HERDR_VERIFY_TIMEOUT=2")
+        self.settings(HERDR_VERIFY_TIMEOUT="5")
+        self.answer("APPROVE", sleep=6)
+        self.assert_error("HERDR_VERIFY_TIMEOUT=5")
 
     def test_other_model(self):
         """실제로 돈 모델이 설정과 다르면 승인이어도 ERROR"""
@@ -305,6 +340,13 @@ class PostTest(ReviewCase):
         self.on_github(refuse="gh: Unprocessable Entity (HTTP 422)")
         self.assert_not_posted("HTTP 422")
         self.assertEqual([body["event"] for _, _, body in self.posted()], ["APPROVE"])
+
+    def test_refused_shows_how(self):
+        """GitHub가 등록을 거절하면(403·404·422) 원격 오류, 리뷰 주체의 권한 확인, 연결 방법을 알림. 토큰 값은 섞이지 않음"""
+        for error in "Resource not accessible by integration (HTTP 403)", "Not Found (HTTP 404)", "Unprocessable Entity (HTTP 422)":
+            with self.subTest(error):
+                self.on_github(refuse="gh: %s %s" % (error, TOKEN))
+                self.assert_not_posted(error, "o/r", "쓰기 협업자", "Pull requests 쓰기 권한", "HERDR_REVIEW_TOKEN_CMD=", "gh auth token --user")
 
     def test_same_account(self):
         """리뷰 주체가 PR 작성자와 같은 계정이면 남기지 않고 끝 코드 4"""
@@ -525,6 +567,65 @@ class FinalCheckTest(ReviewCase):
         self.answer("APPROVE")
         self.ends(MERGED)
 
+    def verified(self):
+        """독립 검증 PASS를 받는다"""
+        self.answer("PASS")
+        code, out, err = self.call("bin/herdr-verify", "T-1", cwd=self.work)
+        self.assertEqual(code, 0, out + err)
+        self.answer("APPROVE")
+        return len(self.reviewed())
+
+    def assert_verified_on_remote(self, seen):
+        """로컬 기준의 PASS로는 병합하지 않는다. 알린 명령대로 원격 기준의 판정을 받으면 병합한다"""
+        on_remote = self.on_main()
+        self.assert_not_merged("독립 검증", "herdr-verify --base %s T-1" % on_remote[:12], reviews=seen)
+        code, out, _ = self.call("bin/herdr-verify", "--status", "T-1", cwd=self.work)
+        self.assertEqual((code, out.split(" ")[0]), (0, "PASS"), "로컬 기준의 판정이 없어 시험이 되지 않는다")
+        self.answer("PASS")
+        code, out, err = self.call("bin/herdr-verify", "--bg", "--base", on_remote[:12], "T-1", cwd=self.work)
+        self.assertEqual(code, 0, out + err)
+        self.background_done()
+        self.answer("APPROVE")
+        self.ends(MERGED)
+        self.assertEqual(self.last()["patch"], self.ledger("verdicts")[-1][6])
+
+    def test_remote_ahead_of_local(self):
+        """검증한 커밋 일부가 원격 main에 먼저 들어가 PR의 패치가 달라졌으면 메인 체크아웃 기준의 PASS로 병합하지 않음"""
+        self.settings(HERDR_VERIFY_CODE="1")
+        self.head = self.pushed({"b.txt": "b\n"})
+        seen = self.verified()
+        git(self.work, "push", "-q", "origin", "HEAD~1:main")
+        self.assert_verified_on_remote(seen)
+
+    def test_local_ahead_of_remote(self):
+        """메인 체크아웃에 원격에 없는 커밋이 있으면 그 커밋을 뺀 패치의 PASS로 병합하지 않음"""
+        self.settings(HERDR_VERIFY_CODE="1")
+        git(self.repo, "merge", "-q", "--ff-only", "pr1")
+        self.head = self.pushed({"b.txt": "b\n"})
+        self.assert_verified_on_remote(self.verified())
+
+    def test_local_and_remote_diverged(self):
+        """메인 체크아웃과 원격 main이 갈라졌으면 메인 체크아웃 기준의 PASS로 병합하지 않음"""
+        self.settings(HERDR_VERIFY_CODE="1")
+        self.spawn("bash", "-c", self.advance_main()).finish()
+        git(self.repo, "merge", "-q", "--ff-only", "pr1")
+        git(self.work, "fetch", "-q", "origin")
+        git(self.work, "merge", "-q", "-m", "merge", "origin/main")
+        self.head = self.pushed({"b.txt": "b\n"})
+        self.assert_verified_on_remote(self.verified())
+
+    def test_same_patch_other_base(self):
+        """원격 main이 앞서 나갔어도 PR의 패치가 그대로면 앞의 PASS를 그대로 씀"""
+        self.settings(HERDR_VERIFY_CODE="1")
+        seen = self.verified()
+        self.spawn("bash", "-c", self.advance_main()).finish()
+        git(self.repo, "pull", "-q", "--ff-only", "origin", "main")
+        git(self.work, "merge", "-q", "-m", "merge", "main")
+        self.checked()
+        git(self.work, "push", "-q", "origin", "pr1")
+        self.ends(MERGED)
+        self.assertEqual(len(self.reviewed()), seen + 1)
+
     def test_behind(self):
         """원격 main의 최신 커밋을 담지 않은 브랜치는 리뷰도 병합도 하지 않음. 합치라고 알림"""
         self.spawn("bash", "-c", self.advance_main()).finish()
@@ -595,6 +696,58 @@ class FinalCheckTest(ReviewCase):
         """리뷰 승인 없이 이미 병합된 PR은 병합으로 적지 않음"""
         self.on_github(pr={"state": "MERGED", "headRefOid": self.head, "mergeCommit": {"oid": self.head}})
         self.assert_not_merged("state")
+
+
+class LightTest(ReviewCase):
+    """경량 작업"""
+    ORDER = "T-1 등급: 경량 — 문구\n수용 기준: 문구가 바뀐다"
+
+    def done(self, *args):
+        head = self.commit(self.work, {"b.txt": "b\n"})
+        code, out, err = self.report(*args, "[완료] T-1 문구", cwd=self.work)
+        self.assertEqual(code, 0, out + err)
+        wait_until("[완료]", lambda: self.sent("t9", "[완료]"))
+        self.background_done()
+        git(self.work, "push", "-q", "origin", "pr1")
+        return head, self.sent("t9", "[완료]")[-1]
+
+    def full_check(self, *args):
+        head, said = self.done(*args)
+        self.assertIn("검사 PASS %s" % head, said)
+        self.assertNotIn("미설정", said)
+        self.ends(MERGED)
+
+    def test_no_file_check(self):
+        """전체 검사만 정한 프로젝트의 경량 [완료]는 전체 검사를 돌려 기록을 남기고, 리뷰·병합까지 감"""
+        self.full_check()
+
+    def test_no_file_check_background(self):
+        """--bg로 보낸 [완료]도 같음"""
+        self.full_check("--bg")
+
+    def test_no_file_check_failed(self):
+        """그 전체 검사가 실패하면 [완료]를 보내지 않음"""
+        self.settings(HERDR_CHECK_CMD="false")
+        self.commit(self.work, {"b.txt": "b\n"})
+        self.assertEqual(self.report("[완료] T-1 문구", cwd=self.work)[0], 1)
+        self.assertEqual(self.sent("t9", "[완료]"), [])
+
+    def test_file_check(self):
+        """파일 검사가 있으면 지금처럼 가벼운 검사만 돌고 그 기록으로 병합함"""
+        self.settings(HERDR_CHECK_FILE_CMD="true")
+        head, said = self.done()
+        self.assertIn("가벼운 검사 PASS %s(경량)" % head, said)
+        self.ends(MERGED)
+
+    def test_other_modes(self):
+        """pr이 아닌 방식의 경량 [완료]는 파일 검사가 없어도 전체 검사를 돌리지 않고 미설정으로 보냄"""
+        for mode in "", "auto", "approve", "user":
+            with self.subTest(mode):
+                self.settings(HERDR_MERGE_MODE=mode)
+                head = self.commit(self.work, {"b.txt": mode + "x\n"})
+                self.assertEqual(self.report("[완료] T-1 문구", cwd=self.work)[0], 0)
+                self.assertIn("가벼운 검사 미설정(경량, HERDR_CHECK_FILE_CMD 없음)", self.sent("t9", "[완료]")[-1])
+                self.assertNotIn(head, [row[4] for row in self.ledger("checks")])
 
 
 class ReportTest(ReviewCase):

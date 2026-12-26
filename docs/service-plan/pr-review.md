@@ -70,7 +70,7 @@
 | --- | --- | --- |
 | 리뷰 승인 | 이 작업·PR의 마지막 판정이 APPROVE이고 그 SHA가 head와 **같다** | 리뷰 장부, 그리고 PR에 남긴 승인의 커밋 SHA |
 | 검사 | 그 SHA에 `[완료]` 관문이 받는 검사 기록이 있다. 검사 명령이 없는 프로젝트는 지금처럼 "검사 미설정"으로 적고 막지 않는다 | `checks.tsv`(`herdr-check --status-of <SHA>`) |
-| 독립 검증(대상 작업만) | **같은 패치**의 PASS가 있다. SHA는 달라도 된다 | `verdicts.tsv`(`herdr-verify --status --sha <SHA> <작업 ID>`. 패치 값은 `git patch-id`로 구한다) |
+| 독립 검증(대상 작업만) | 새로 읽은 원격 main을 기준으로 한 **같은 패치**의 PASS가 있다. SHA는 달라도 된다. 메인 체크아웃이 원격 main과 어긋나 있으면 메인 체크아웃 기준의 PASS는 다른 패치의 것이다 | `verdicts.tsv`(`herdr-verify --status --base <원격 main SHA> --sha <SHA> <작업 ID>`. 패치 값은 `git patch-id`로 구한다) |
 | 기준 브랜치 | head가 원격 main의 최신 커밋을 담고 있다 | 원격을 새로 읽어 조상 관계를 본다 |
 | PR 상태 | 열려 있고, 기준이 기본 브랜치이고, 충돌이 없다 | `gh pr view --json` |
 
