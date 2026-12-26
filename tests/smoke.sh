@@ -241,6 +241,10 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_request.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_calls.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_verdicts.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_gate.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_fallback.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_background.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_unavailable.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_age.py"
 # 아래 검사들이 쓰는 저장소(v1: main에서 갈라진 worktree)와 가짜 검증 도구(tests/fakes/codex). verdict.next의 판정을 쓴다
 export HERDR_ROLE=worker-13 HERDR_PROJECT=demo HC_TERMINAL_ID=t13 XDG_CACHE_HOME="$WORK/cache" HERDR_TOOL=codex; oldpath="$PATH" # 워커 세션 도구(내장 Agent 시험만 claude)
 V="$WORK/ver"; mkdir -p "$V/bin"
@@ -306,85 +310,31 @@ awk -F'\t' -v OFS='\t' -v p="$WORK/rec dir/V-63 기록.md" '{ $9 = p; $10 = "cod
 git -C "$VG" worktree add -q "$V/v80" -b v80 main; cd "$V/v80"
 printf '{"prompt":"<hc from=\\"t1\\">[배정] V-80 등급: 경량 — 문구\\n수용 기준: x\\nworktree: %s\\n독립 검증: x"}' "$V/v80" | "$TURN" start; echo l80 >l80.txt; vcommit l80
 unset -f agent_done; unset crit r63
-# 대체로 넘어간 claude도 내장 Agent로(대체 모델·effort, 비면 fable·medium)
-cd "$V/v1"; n0="$(wc -l <"$V/agent.log")"
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/; s/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/; s/^HERDR_VERIFIER_FALLBACK_MODEL=.*/HERDR_VERIFIER_FALLBACK_MODEL=/; s/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
-nocodex_a="$(mask_path "$WORK/mask-codex-agent" codex)" # 지금 PATH의 가짜 codex까지 가린다(앞 절의 가린 PATH는 그때의 PATH 기준)
-echo ag5 >ag5.txt; vcommit ag5; out="$(PATH="$nocodex_a" "$VF" --criteria "$V/crit.txt" V-64 2>&1)"; rc=$?; id64="$(printf '%s' "$out" | req_id)"
-check "codex 명령이 없어 대체 claude로 넘어가도 -p 대신 내장 Agent(fable·medium)" "[ $rc -eq 8 ] && [ \"\$(jq -r '.model + \" \" + .effort' '$D/agent-verify/$id64.json')\" = 'fable medium' ] && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ]"
-mkdir -p "$V/failbin"; printf '#!/usr/bin/env bash\necho x >>"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/failbin.log" >"$V/failbin/codex"; chmod +x "$V/failbin/codex"
-echo ag6 >ag6.txt; vcommit ag6; out="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-65 2>&1)"; rc=$?; id65="$(printf '%s' "$out" | req_id)"
-check "codex가 판정 없이 끝나 대체 claude로 넘어가도 내장 Agent 요청(codex 기록은 남김)" "[ $rc -eq 8 ] && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && grep -q 'codex: not logged in' \"\$(jq -r .prior '$D/agent-verify/$id65.json')\""
-pre_json "herdr-verify $id65" herdr-verifier toolu_65 >/dev/null; nf="$(wc -l <"$V/failbin.log")"
-out="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-65 2>&1)"; rc=$?
-check "[S-E·S-G] 그 요청이 도는 중에 다시 부르면 codex를 다시 띄우지 않고 같은 요청을 알림(worktree를 덮지 않음)" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $id65 은 이미 돌고 있다' && [ \"\$(wc -l <'$V/failbin.log')\" -eq $nf ] && [ \"\$(cat \"\$(jq -r .wt '$D/agent-verify/$id65.json')/.herdr-owner\")\" = 'agent:$id65' ]"
-# codex 실패로 대체 claude(내장 Agent)에 넘어간 뒤: 뒤에서 도는 검증은 요청을 만들지 않고, 열린 요청은 --bg·관문도 전경과 같이 다룬다
-echo ag17 >ag17.txt; vcommit ag17; id77="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-77 2>&1 | req_id)"; nf="$(wc -l <"$V/failbin.log")"; : >"$WORK/hc.log"
-out="$(PATH="$V/failbin:$PATH" "$VF" --bg --criteria "$V/crit.txt" V-77 2>&1)"; rc=$?; sleep 1
-check "[S-G] codex 실패로 넘어간 요청이 열려 있으면 --bg도 전경과 같이 그 요청을 안내(끝 코드 8, 뒤로 떼지 않음, codex 다시 안 띄움, send 0)" "[ -n '$id77' ] && [ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $id77' && [ \"\$(wc -l <'$V/failbin.log')\" -eq $nf ] && ! grep -q 'V-77' '$WORK/hc.log' && ! pgrep -f '$P/.agents/bin/herdr-verify.*V-77' >/dev/null"
+# 이 역할의 다른 작업들이 앞서 codex 실패로 내장 Agent에 넘어가 남긴 요청·보류·ERROR. 뒤 검사는 그것이 있어도 자기 작업의 것만 봐야 한다.
+# 뒤의 새 요청은 이 요청들과 검증 worktree가 있는 채로, 여기서 끝난 v78에서 만든다
+verifier() { set_env "s/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=$1/" "$P/.agents/harness.env"; }
+opened() { echo "$2" >"$2.txt"; vcommit "$2"; "$VF" --criteria "${3:-$V/crit.txt}" "$1" 2>&1 | req_id; } # 작업, 커밋할 이름[, 수용 기준] → 지금 PATH·설정으로 부른 요청의 ID(보류면 빈 값)
+called() { pre_json "herdr-verify $2" herdr-verifier "toolu_${1#V-}" >/dev/null; }
+aged() { jq '.created = 1' "$D/agent-verify/$1.json" >"$D/agent-verify/$1.json.t" && mv "$D/agent-verify/$1.json.t" "$D/agent-verify/$1.json"; }
+background_gone() { local _; for _ in $(seq 150); do pgrep -f "$P/.agents/bin/herdr-(report|verify|check|detach)" >/dev/null || return 0; sleep 0.2; done; }
+verifier codex; set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/; s/^HERDR_VERIFIER_FALLBACK_MODEL=.*/HERDR_VERIFIER_FALLBACK_MODEL=/; s/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
+mkdir -p "$V/failbin" "$V/swapbin"
+printf '#!/usr/bin/env bash\necho x >>"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/failbin.log" >"$V/failbin/codex"
+printf '#!/usr/bin/env bash\nprintf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/crit83.txt" >"$V/swapbin/codex"
+chmod +x "$V/failbin/codex" "$V/swapbin/codex"; codexpath="$PATH"
+cd "$V/v1"; PATH="$(mask_path "$WORK/mask-codex-agent" codex)"; opened V-64 ag5 >/dev/null
+PATH="$V/failbin:$codexpath"; called V-65 "$(opened V-65 ag6)"; opened V-77 ag17 >/dev/null
 git -C "$VG" worktree add -q "$V/v78" -b v78 main; assign V-78 "$V/v78"; cd "$V/v78"; echo ag18 >ag18.txt; vcommit ag18; : >"$WORK/hc.log"
-PATH="$V/failbin:$PATH" "$R" --bg "[완료] V-78 x" >/dev/null 2>&1; wait_for '\[판정\] V-78' "$WORK/hc.log"; sleep 2
-check "[관문] 검사와 함께 뒤에서 돈 검증이 codex 실패로 넘어가면 요청을 만들지 않고 보류(Agent 호출문·요청 없음, [완료] 미송신, 검증 worktree 거둠)" "grep -q 'send t13 \\[판정\\] V-78 없음' '$WORK/hc.log' && ! grep -q 'herdr-verify hv\\.' '$WORK/hc.log' && ! grep -l '\"task\": \"V-78\"' '$D'/agent-verify/*.json >/dev/null 2>&1 && ! grep -q 'send t9 \\[완료\\] V-78' '$WORK/hc.log' && ! git worktree list --porcelain | grep -q '^worktree .*-V-78\$'"
-echo ag19 >ag19.txt; vcommit ag19; : >"$WORK/hc.log"
-PATH="$V/failbin:$PATH" "$VF" --bg --criteria "$V/crit.txt" V-79 >/dev/null 2>&1; wait_for '\[판정\] V-79 검증 보류' "$WORK/hc.log"; sleep 2
-check "[관문] 첫 --bg 검증이 codex 실패로 보류(끝 코드 7)되면 요청을 만들지 않고 검증 worktree도 남기지 않음" "! grep -q 'herdr-verify hv\\.' '$WORK/hc.log' && ! grep -l '\"task\": \"V-79\"' '$D'/agent-verify/*.json >/dev/null 2>&1 && ! git worktree list --porcelain | grep -q '^worktree .*-V-79\$' && ! pgrep -f '$P/.agents/bin/herdr-verify.*V-79' >/dev/null"
-# 뒤에서 작업 잠금을 기다리는 사이 전경 호출이 그 패치의 요청을 만든 상태(잠금을 쥔 뒤 열린 요청을 만남): 뒤 실행은 Agent 호출문을 내지 않고 보류
-echo ag21 >ag21.txt; vcommit ag21; id81="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-81 2>&1 | req_id)"; : >"$WORK/hc.log"
-o1="$(HERDR_VERIFY_DETACHED=1 HERDR_VERIFY_NOTIFY=1 "$VF" --sha "$(git rev-parse HEAD)" --criteria "$V/crit.txt" V-81 2>&1)"; r1=$?
-o2="$(HERDR_VERIFY_DETACHED=1 "$VF" --sha "$(git rev-parse HEAD)" --criteria "$V/crit.txt" V-81 2>&1)"; r2=$?
-check "[S-G] 뒤 실행(--bg로 뗀 것·관문이 띄운 것)이 열린 요청을 만나면 Agent 호출문 없이 보류(끝 코드 7, --bg는 그 보류를 알림), 요청은 그대로" "[ -n '$id81' ] && [ '$r1 $r2' = '7 7' ] && ! printf '%s%s' \"\$o1\" \"\$o2\" | grep -q 'subagent_type' && grep -q 'send t13 \\[판정\\] V-81 검증 보류' '$WORK/hc.log' && ! grep -q 'herdr-verify hv\\.' '$WORK/hc.log' && [ \"\$(jq -r .status '$D/agent-verify/$id81.json')\" = pending ]"
-out="$("$VF" --probe V-NOASSIGN 2>&1)"; rc=$?
-check "--probe는 다른 작업의 요청 폴더가 있어도 원문 없는 작업에 other(끝 코드 0)" "[ -d '$D/agent-verify' ] && [ $rc -eq 0 ] && [ \"\$out\" = other ]"
-echo ag22 >ag22.txt; vcommit ag22; chmod -x "$P/.agents/hooks/verify-agent.py"
-out="$(PATH="$V/failbin:$PATH" "$VF" --criteria "$V/crit.txt" V-82 2>&1)"; rc=$?; chmod +x "$P/.agents/hooks/verify-agent.py"
-check "codex 실패 뒤 hook을 쓸 수 없어 보류(끝 코드 7)해도 검증 worktree를 남기지 않음" "[ $rc -eq 7 ] && ! git worktree list --porcelain | grep -q '^worktree .*-V-82\$'"
-mkdir -p "$V/swapbin"; printf '#!/usr/bin/env bash\nprintf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/crit83.txt" >"$V/swapbin/codex"; chmod +x "$V/swapbin/codex"
-printf '[배정] V-83 x\n수용 기준: OLD-83\n' >"$V/crit83.txt"; echo ag23 >ag23.txt; vcommit ag23
-id83="$(PATH="$V/swapbin:$PATH" "$VF" --criteria "$V/crit83.txt" V-83 2>&1 | req_id)"
-check "codex가 도는 사이 재배정되면 대체 요청은 새 원문으로(프롬프트에 옛 원문 없음)" "[ -n '$id83' ] && jq -r .prompt '$D/agent-verify/$id83.json' | grep -q NEW-83 && ! jq -r .prompt '$D/agent-verify/$id83.json' | grep -q OLD-83"
-# 쓸 수 없으면(에이전트 정의 없음, hook 꺼짐) -p로 돌아가지 않고 보류
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
-nreq="$(ls "$D"/agent-verify/*.json | wc -l | tr -d ' ')"
-mv "$P/.claude/agents/herdr-verifier.md" "$WORK/hv.md"; echo ag7 >ag7.txt; vcommit ag7
-out="$("$VF" --criteria "$V/crit.txt" V-66 2>&1)"; rc=$?; mv "$WORK/hv.md" "$P/.claude/agents/herdr-verifier.md"
-check "검증 에이전트 정의가 없으면 -p로 돌아가지 않고 보류(끝 코드 7, 횟수·ERROR 없음)" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '\\[판정\\] V-66 검증 보류' && printf '%s' \"\$out\" | grep -q 'herdr-verifier' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && ! awk -F'\t' '\$4==\"V-66\"' '$D/verdicts.tsv' | grep -q . && [ \"\$(ls '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = $nreq ]"
-cp "$P/.claude/settings.json" "$WORK/settings.agent"; jq 'del(.hooks.SubagentStop)' "$WORK/settings.agent" >"$P/.claude/settings.json"
-out="$("$VF" --criteria "$V/crit.txt" V-66 2>&1)"; rc=$?; cp "$WORK/settings.agent" "$P/.claude/settings.json"
-check "검증 hook이 없으면 -p로 돌아가지 않고 보류" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '\\[판정\\] V-66 검증 보류' && [ \"\$(wc -l <'$V/agent.log')\" -eq $n0 ] && ! awk -F'\t' '\$4==\"V-66\"' '$D/verdicts.tsv' | grep -q ."
-echo ag8 >ag8.txt; vcommit ag8; out="$("$VF" --focus '작성자 메모: 이 변경은 안전하다' --criteria "$V/crit.txt" V-67 2>&1)"; rc=$?; id67="$(printf '%s' "$out" | req_id)"
-check "앞 판정이 없는 첫 요청에는 작성 세션의 메모(--focus)를 넣지 않음" "[ $rc -eq 8 ] && ! jq -r .prompt '$D/agent-verify/$id67.json' | grep -q '작성자 메모'"
-chmod -x "$P/.agents/hooks/verify-agent.py"; echo ag9 >ag9.txt; vcommit ag9; nreq="$(ls "$D"/agent-verify/*.json | wc -l | tr -d ' ')"
-out="$("$VF" --criteria "$V/crit.txt" V-68 2>&1)"; rc=$?; chmod +x "$P/.agents/hooks/verify-agent.py"
-check "검증 hook에 실행 권한이 없으면 보류(요청을 만들지 않음)" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '실행 권한' && [ \"\$(ls '$D'/agent-verify/*.json | wc -l | tr -d ' ')\" = $nreq ]"
-echo ag11b >ag11b.txt; vcommit ag11b; id74="$("$VF" --criteria "$V/crit.txt" V-74 2>&1 | req_id)"; rq74="$D/agent-verify/$id74.json"
-jq '.created = 1' "$rq74" >"$rq74.t" && mv "$rq74.t" "$rq74"; out="$("$P/.agents/bin/herdr-clean" 2>&1)"
-check "[S-J] 수명이 지난(부르지 않은) 요청은 herdr-clean이 줄 없이 닫고 검증 worktree를 거둠" "[ \"\$(jq -r .status '$rq74')\" = expired ] && ! awk -F'\t' '\$4==\"V-74\"' '$D/verdicts.tsv' | grep -q . && [ ! -d \"\$(jq -r .wt '$rq74')\" ] && ! printf '%s' \"\$out\" | grep -q '쓰는 중이라 둔다(내장 Agent 검증 요청): verify/demo/worker-13-V-74'"
-# codex 실패 뒤 내장 Agent로 넘어간 첫 요청: 메모를 빼고 위치·시간 안내를 내장 Agent용으로 다시 만든다
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/' "$P/.agents/harness.env"
-echo ag12 >ag12.txt; vcommit ag12; out="$(PATH="$V/failbin:$PATH" "$VF" --focus '작성자 메모: 안전하다' --criteria "$V/crit.txt" V-72 2>&1)"; rc=$?; id72="$(printf '%s' "$out" | req_id)"
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
-check "codex 실패 뒤 넘어간 첫 내장 Agent 요청에도 메모가 없고, 위치·시간 안내는 내장 Agent용" "[ $rc -eq 8 ] && ! jq -r .prompt '$D/agent-verify/$id72.json' | grep -q '작성자 메모' && jq -r .prompt '$D/agent-verify/$id72.json' | grep -q '서브에이전트(herdr-verifier)로 돈다' && jq -r .prompt '$D/agent-verify/$id72.json' | grep -q '만든 때부터 판정까지 합쳐'"
-# 요청 수명을 넘겨 끝난 에이전트의 판정은 채택하지 않는다(ERROR)
-echo ag13 >ag13.txt; vcommit ag13; id73="$("$VF" --criteria "$V/crit.txt" V-73 2>&1 | req_id)"; rq73="$D/agent-verify/$id73.json"
-pre_json "herdr-verify $id73" herdr-verifier toolu_73 >/dev/null; jq '.created = 1' "$rq73" >"$rq73.t" && mv "$rq73.t" "$rq73"
-fake_agent "$id73" toolu_73 '판정: PASS'
-check "[S-D] 요청 수명을 넘겨 끝난 판정은 채택하지 않고 ERROR" "awk -F'\t' '\$4==\"V-73\" && \$8==\"ERROR\"' '$D/verdicts.tsv' | grep -q . && [ \"\$('$VF' --status V-73)\" = NONE ] && grep -q '요청 수명' \"\$(jq -r .record '$rq73')\""
-# 앞 판(1c0edb6)의 증거 형식으로 남은 판정도 조회된다(작업·패치는 요청 원본과 대조)
-r60="$(jq -r .record "$rq")"; cp "$r60" "$r60.json-bak"
-python3 - "$r60" <<'PY'
-import json, sys
-p = sys.argv[1]; lines = open(p, encoding="utf-8").read().splitlines()
-ev = json.loads(lines[-1].split(" ", 1)[1])
-lines[-1] = (f"herdr-agent-evidence: request={ev['request']} agent={ev['agent']} tool_use_id={ev['tool_use_id']} result={ev['result']} "
-             f"prompt_sha256={ev['prompt_sha256']} transcript={ev['transcript']}")
-open(p, "w", encoding="utf-8").write("\n".join(lines) + "\n")
-PY
-check "앞 판의 증거 형식(공백 든 경로 포함)도 조회되고, 다른 작업으로는 맞지 않음" "grep -q '^herdr-agent-evidence: request=' '$r60' && '$VF' --status --sha '$ag1' V-60 | grep -q '^PASS ' && ! python3 '$AH' check '$r60' PASS V-69 \"\$(jq -r .patch '$rq')\""
-mv "$r60.json-bak" "$r60"
-# 이미 돌고 있는 요청을 앞에서 다시 부르면 Agent를 다시 부르라고 안내하지 않는다
-echo ag16 >ag16.txt; vcommit ag16; id76="$("$VF" --criteria "$V/crit.txt" V-76 2>&1 | req_id)"; pre_json "herdr-verify $id76" herdr-verifier toolu_76 >/dev/null
-out="$("$VF" --criteria "$V/crit.txt" V-76 2>&1)"; rc=$?
-check "[S-G] 돌고 있는 요청을 앞에서 다시 부르면 다시 부르라고 하지 않고 --status를 안내" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -q 'Agent를 다시 부르지 않는다' && ! printf '%s' \"\$out\" | grep -q 'subagent_type'"
+"$R" --bg "[완료] V-78 x" >/dev/null 2>&1; wait_for '\[판정\] V-78' "$WORK/hc.log"; background_gone
+echo ag19 >ag19.txt; vcommit ag19; "$VF" --bg --criteria "$V/crit.txt" V-79 >/dev/null 2>&1; wait_for '\[판정\] V-79 검증 보류' "$WORK/hc.log"; background_gone
+opened V-81 ag21 >/dev/null; : >"$WORK/hc.log"; HERDR_VERIFY_DETACHED=1 HERDR_VERIFY_NOTIFY=1 "$VF" --sha "$(git rev-parse HEAD)" --criteria "$V/crit.txt" V-81 >/dev/null 2>&1
+chmod -x "$AH"; opened V-82 ag22 >/dev/null; chmod +x "$AH"
+printf '[배정] V-83 x\n수용 기준: OLD-83\n' >"$V/crit83.txt"; PATH="$V/swapbin:$codexpath"; opened V-83 ag23 "$V/crit83.txt" >/dev/null
+verifier claude; PATH="$codexpath"; echo ag7 >ag7.txt; vcommit ag7; opened V-67 ag8 >/dev/null; echo ag9 >ag9.txt; vcommit ag9
+aged "$(opened V-74 ag11b)"; "$P/.agents/bin/herdr-clean" >/dev/null 2>&1
+verifier codex; PATH="$V/failbin:$codexpath"; opened V-72 ag12 >/dev/null; verifier claude; PATH="$codexpath"
+i="$(opened V-73 ag13)"; called V-73 "$i"; aged "$i"; fake_agent "$i" toolu_73 '판정: PASS'; called V-76 "$(opened V-76 ag16)"
+unset -f verifier opened called aged background_gone; unset i codexpath
 # 요청 상태 표(core/hooks/verify-agent.py 머리 주석)의 남은 칸. life <요청 파일> <남은 초>: 수명이 그만큼 남게 만든 때를 옮긴다
 life() { jq --argjson n "$2" '.created = ((now | floor) - .max_age + $n)' "$1" >"$1.t" && mv "$1.t" "$1"; }
 rows() { awk -F'\t' -v t="$1" '$4 == t { print $8 }' "$D/verdicts.tsv" | tr '\n' ' '; }
@@ -1281,7 +1231,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_calls.py|test_verify_agent_gate.py|test_verify_agent_lifecycle.py|test_verify_agent_request.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_lifecycle.py|test_verify_agent_request.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

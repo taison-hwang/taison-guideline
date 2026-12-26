@@ -825,7 +825,86 @@ class AgentCase(DirectVerifyCase):
         return rids
 
 
-needs_proc = unittest.skipUnless(os.access("/proc/self/task", os.R_OK), "/proc가 없는 기계에서는 자손을 환경 표지로 찾지 못한다")
+class FellBackCase(AgentCase):
+    """검증 도구는 codex지만 쓰지 못하면 대체 도구 claude, 곧 내장 Agent로 넘어가는 시험. 이 역할의 다른 작업들이 앞서 내장 Agent의 판정·ERROR를
+    받았고, 넘어간 V-64의 시작 전 요청과 V-65의 도는 요청이 열려 있다. 판정 없이 곧바로 끝나는 codex는 refusing을 PATH로 줄 때만 쓴다"""
+    REFUSED = 'echo "codex: not logged in" >&2\nexit 1\n'
+    REPORTED = False  # V-62가 앞서 [완료]를 보내 검사용 worktree와 검사 기록이 남아 있는지. 검사·정리 명령이 읽는다
+
+    def setUp(self):
+        super().setUp()
+        self.passed_before = self.agents_before()[0]
+        self.agent_misled("V-61", "toolu_61c")
+        mine = self.work
+        self.judged_and_ordered()
+        self.work = mine
+        self.settings(HERDR_VERIFIER_TOOL="codex", HERDR_VERIFIER_FALLBACK_TOOL="claude")
+        self.refusals = self.write("failbin.log", "")
+        self.refusing = self.codex_first("failbin", 'echo x >>"%s"\n%s' % (self.refusals, self.REFUSED))
+        self.without_codex = path_without(self.tmp / "mask-codex-agent", "codex", path=self.env["PATH"])
+        self.opened_before()
+
+    def opened_before(self):
+        """이 시험이 보는 것 앞에서 열린 요청들"""
+        self.pending_before()
+        self.commit(self.work, {"ag6.txt": "ag6\n"})
+        self.agent_called(self.fell_back("V-65")[0], "toolu_65")
+
+    def pending_before(self):
+        self.commit(self.work, {"ag5.txt": "ag5\n"})
+        self.fell_back("V-64", PATH=self.without_codex)
+
+    def judged_and_ordered(self):
+        """배정받은 V-62는 PASS를, V-63은 ISSUES를 받았고(같은 판정이 공백 든 경로의 기록으로 한 줄 더 있다) 경량 V-80은 판정이 없다"""
+        self.assigned("V-62", {"ag3.txt": "ag3\n"})
+        self.agent_judged("V-62", "toolu_62", "판정: PASS")
+        if self.REPORTED:
+            self.reported("--bg", "[완료] V-62 x")
+            self.within_sent("t9", "[완료] V-62 x")
+            self.background_done()
+        self.assigned("V-63", {"ag4.txt": "ag4\n"})
+        self.agent_judged("V-63", "toolu_63", "지적: 저장 뒤 다시 읽히지 않는다\n판정: ISSUES")
+        row = self.verdicts("V-63")[-1]
+        row[8:10] = str(self.write("rec dir/V-63 기록.md", "")), "codex"
+        with open(str(self.handoff / "verdicts.tsv"), "a", encoding="utf-8") as table:
+            table.write("\t".join(row) + "\n")
+        light = self.worktree("v80")
+        self.take("V-80 등급: 경량 — 문구\n수용 기준: x\nworktree: %s\n독립 검증: x" % light)
+        self.commit(light, {"l80.txt": "l80\n"})
+
+    def codex_first(self, name, script):
+        """그 bash 글을 codex로 앞세운 PATH"""
+        codex = self.write(name + "/codex", "#!/usr/bin/env bash\n" + script)
+        codex.chmod(0o755)
+        return "%s:%s" % (codex.parent, self.env["PATH"])
+
+    def refused(self):
+        """판정 없이 끝나는 codex를 띄운 횟수"""
+        return len(read(self.refusals).splitlines())
+
+    def fell_back(self, task, *flags, **options):
+        """codex를 쓰지 못해 대체 claude로 넘어간 herdr-verify가 끝 코드 8로 안내한 내장 Agent 요청의 (ID, 낸 글). PATH를 주지 않으면
+        codex가 판정 없이 끝난 것이다"""
+        code, out, err = self.judge(task, *flags, **dict({"PATH": self.refusing}, **options))
+        self.assertEqual(code, 8, out + err)
+        self.assertIn("대체 도구 claude로 검증한다", err)
+        found = re.search(r'subagent_type "herdr-verifier", prompt "herdr-verify (hv\.[A-Za-z0-9._-]+)"', out)
+        self.assertTrue(found, out)
+        return found.group(1), out
+
+    def expire(self, rid):
+        """그 요청의 수명이 지났다"""
+        req = dict(self.request(rid), created=1)
+        self.request_file(rid).write_text(json.dumps(req, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def verify_worktrees(self, task):
+        """저장소의 worktree 목록과 캐시에 남은, 그 작업의 검증 전용 worktree"""
+        folder = self.verify_folder(task)
+        listed = git(self.work, "worktree", "list", "--porcelain").splitlines()
+        return [line for line in listed if line.endswith("-" + task) and line.startswith("worktree ")] + ([str(folder)] if folder.exists() else [])
+
+
+needs_proc =unittest.skipUnless(os.access("/proc/self/task", os.R_OK), "/proc가 없는 기계에서는 자손을 환경 표지로 찾지 못한다")
 
 
 def wait_until(what, condition):
