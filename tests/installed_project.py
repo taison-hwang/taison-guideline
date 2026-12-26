@@ -7,6 +7,7 @@ HERDR_TEST_PROJECT가 있으면 그 설치본을 쓰고(tests/smoke.sh), 없으�
 검사·대기열·보고 명령을 부르는 시험은 CheckCase로 설치본의 사본과 커밋이 있는 저장소를 쓴다.
 독립 검증을 부르는 시험은 CheckCase에 가짜 검증 도구를 둔 VerifyCase를 쓴다.
 """
+import copy
 import json
 import os
 from pathlib import Path
@@ -915,6 +916,186 @@ class FellBackCase(AgentCase):
         folder = self.verify_folder(task)
         listed = git(self.work, "worktree", "list", "--porcelain").splitlines()
         return [line for line in listed if line.endswith("-" + task) and line.startswith("worktree ")] + ([str(folder)] if folder.exists() else [])
+
+class RequestTableCase(FellBackCase):
+    """요청 상태 표(verify-agent.py 머리 주석)의 칸을 보는 시험. 워커 세션도 검증 도구도 claude다. 이 역할의 다른 작업들이 앞서 요청·보류·ERROR를
+    남겼고(EARLIER) 표의 다른 칸을 지나갔다(BEFORE). V-78의 worktree에서 이어서 부른다.
+
+    이 준비는 명령을 수십 번 부르므로 시험 파일마다 한 번만 하고 임시 폴더를 통째로 떠 둔다. 다음 시험(늦어서 다시 보는 것도)은 그것을 같은
+    경로에 되돌려 놓고 시작한다. 기록과 git worktree에 절대 경로가 적혀 경로가 같아야 한다"""
+    # V-78 관문이 띄운 검증의 보류, V-79 --bg의 보류, V-81 시작 전(뒤 실행이 만나 보류를 알림), V-82 hook을 쓸 수 없어 보류, V-83 codex가 도는
+    # 사이 원문이 바뀜, V-67·V-72 시작 전, V-76 도는 중. 나머지는 FellBackCase에 있다
+    EARLIER = ("V-64", "V-65", "V-77", "V-78", "V-79", "V-81", "V-82", "V-83", "V-67", "V-74", "V-72", "V-73", "V-76")
+    REPORTED = True
+    BEFORE = ()  # PASSED에 있는 작업들. 그 순서로 지나갔다
+    # 작업 → 지나간 뒤의 (판정 줄들, 요청들의 상태)
+    PASSED = {"S-01": ([], ["expired"]), "S-02": (["ERROR"], ["expired", "pending"]), "S-03": ([], ["expired", "pending"]),
+              "S-17": ([], ["expired", "pending"]), "S-04": (["ISSUES"], ["done", "superseded"]), "S-08": (["ERROR"], ["expired"]),
+              "S-20": (["PASS"], ["done"]), "S-21": (["ERROR"], ["done"]), "S-22": (["ERROR"], ["done"]), "S-23": (["ERROR"], ["done"]),
+              "S-30": (["PASS"], ["done"]), "S-31": (["ERROR"], ["done"]), "S-32": (["ERROR"], ["done"])}
+    _stages = {}  # BEFORE → (떠 둔 폴더, 준비가 정한 속성들)
+
+    def setUp(self):
+        done = max((tasks for tasks in self._stages if tasks == self.BEFORE[:len(tasks)]), key=len, default=None)
+        if done is None:
+            super().setUp()
+            self.settings(HERDR_VERIFIER_TOOL="claude")
+            done = ()
+            self.keep_stage(done)
+        else:
+            self.restore_stage(done)
+        for task in self.BEFORE[len(done):]:
+            self.go_through(task)
+        if done != self.BEFORE:
+            self.keep_stage(self.BEFORE)
+
+    def keep_stage(self, tasks):
+        self.background_done()
+        kept = tempfile.TemporaryDirectory()
+        unittest.addModuleCleanup(kept.cleanup)
+        unittest.addModuleCleanup(self._stages.pop, tasks)
+        shutil.copytree(str(self.tmp), kept.name + "/tmp", symlinks=True)
+        fresh = vars(type(self)(self._testMethodName))
+        self._stages[tasks] = kept.name + "/tmp", {name: copy.copy(value) for name, value in vars(self).items() if name not in fresh}
+
+    def restore_stage(self, tasks):
+        folder, attributes = self._stages[tasks]
+        vars(self).update((name, copy.copy(value)) for name, value in attributes.items())
+        shutil.copytree(folder, str(self.tmp), symlinks=True)  # 고친 때도 그대로다. hook이 요청을 그 순서로 읽는다
+        self.addCleanup(shutil.rmtree, str(self.tmp))
+        self.addCleanup(self.stop_background)
+
+    def requested_earlier(self, task):
+        if task == "V-78":
+            self.assigned(task, {"ag18.txt": "ag18\n"})
+            self.hc_log.write_text("")
+            self.reported("--bg", "[완료] V-78 x", PATH=self.refusing)
+            self.within_sent("t13", "[판정] V-78")
+            self.background_done()
+        elif task == "V-79":
+            code, out, err = self.judge(task, "--bg", PATH=self.refusing)
+            self.assertEqual(code, 0, out + err)
+            self.within_sent("t13", "[판정] V-79 검증 보류")
+            self.background_done()
+        elif task == "V-82":
+            hook = self.project / ".agents/hooks/verify-agent.py"
+            mode = hook.stat().st_mode
+            hook.chmod(0o644)
+            code, out, err = self.judge(task, PATH=self.refusing)
+            self.assertEqual(code, 7, out + err)
+            hook.chmod(mode)
+        elif task == "V-83":
+            criteria = self.write("crit83.txt", "[배정] V-83 x\n수용 기준: OLD-83\n")
+            swapping = self.codex_first("swapbin", 'printf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\n%s' % (criteria, self.REFUSED))
+            code, out, err = self.verify("--criteria", criteria, task, PATH=swapping)
+            self.assertEqual(code, 8, out + err)
+        elif task in ("V-67", "V-76"):
+            self.settings(HERDR_VERIFIER_TOOL="claude")
+            rid, _ = self.requested(task)
+            self.settings(HERDR_VERIFIER_TOOL="codex")
+            if task == "V-76":
+                self.agent_called(rid, "toolu_76")
+        else:
+            super().requested_earlier(task)
+        if task == "V-81":
+            self.hc_log.write_text("")
+            code, out, err = self.judge(task, "--sha", git(self.work, "rev-parse", "HEAD").strip(), HERDR_VERIFY_DETACHED="1", HERDR_VERIFY_NOTIFY="1")
+            self.assertEqual(code, 7, out + err)
+
+    def opened(self, task, *flags, again=""):
+        """그 작업의 파일을 고쳐(again은 고친 차례의 표시) 커밋하고 만든 요청의 ID"""
+        self.changed(task, again)
+        return self.requested(task, *flags)[0]
+
+    def changed(self, task, again=""):
+        """그 작업의 파일을 고쳐 커밋한 SHA. 같은 작업이면 같은 파일이라 패치가 바뀐다"""
+        name = "s%d" % int(task[2:])
+        return self.commit(self.work, {name + ".txt": name + again + "\n"})
+
+    def called(self, task, tool_use_id):
+        """opened에 이어 안내대로 Agent를 불렀다. 요청 ID를 낸다"""
+        rid = self.opened(task)
+        self.agent_called(rid, tool_use_id)
+        return rid
+
+    def age(self, rid, left):
+        """그 요청의 수명이 left초 남았다. 0보다 작으면 그만큼 전에 지났다"""
+        req = self.request(rid)
+        req["created"] = int(time.time()) - req["max_age"] + left
+        self.request_file(rid).write_text(json.dumps(req, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def agent_handed_back(self, rid, tool_use_id, message, before=None):
+        """그 요청으로 뜬 에이전트가 최종 보고를 SubagentHandback 호출로 넘기고 끝났을 때 SubagentStop hook의 출력. Claude Code 2.1.339는 그때
+        last_assistant_message를 주지 않는다. before는 그 앞에 일반 글로 끝냈다가 돌려보내진 응답이다. 기록은 블록마다 한 줄이다"""
+        req, path = self.request(rid), self.transcript(rid)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        def asst(block):
+            return {"type": "assistant", "message": {"role": "assistant", "model": "claude-fable-5-2", "content": [block]}}
+
+        def user(content):
+            return {"type": "user", "message": {"role": "user", "content": content}}
+
+        said = [user(req["prompt"])]
+        if before:
+            said += [asst({"type": "text", "text": before}), user("Stop hook feedback:\nherdr: …"), asst({"type": "thinking", "thinking": ""}),
+                     asst({"type": "tool_use", "id": "toolu_r", "name": "Read", "input": {"file_path": "/x"}}),
+                     user([{"type": "tool_result", "tool_use_id": "toolu_r", "content": "ok"}])]
+        said += [asst({"type": "thinking", "thinking": ""}),
+                 asst({"type": "tool_use", "id": "toolu_hb", "name": "SubagentHandback", "input": {"message": message}}),
+                 user([{"type": "tool_result", "tool_use_id": "toolu_hb",
+                        "content": [{"type": "text", "text": '{"success":true,"message":"Report delivered to your caller."}'}]}])]
+        path.write_text("".join(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n" for line in said), encoding="utf-8")
+        meta = {"agentType": "herdr-verifier", "toolUseId": tool_use_id, "model": "fable", "effort": req["effort"]}
+        path.with_suffix(".meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        return self.agent_hook("stop", {"hook_event_name": "SubagentStop", "session_id": "s1", "agent_id": "a1", "agent_type": "herdr-verifier",
+                                        "agent_transcript_path": str(path), "stop_hook_active": False})
+
+    def results(self, task):
+        """그 작업의 (도구, 판정)들"""
+        return [(row[9], row[7]) for row in self.verdicts(task)]
+
+    def go_through(self, task):
+        """앞서 지나간 작업 하나를 PASSED에 적은 상태로 만든다"""
+        tool = "toolu_s%d" % int(task[2:])
+        if task in ("S-01", "S-02", "S-03", "S-17", "S-04"):
+            rid = self.opened(task)
+        else:
+            rid = self.called(task, tool)
+        if task == "S-02":
+            self.agent_called(rid, tool)
+        if task in ("S-01", "S-02", "S-03", "S-17"):
+            self.age(rid, -5)
+        if task == "S-01":
+            self.assertEqual(self.decision(self.before_agent("herdr-verify " + rid, tool_use_id=tool)), "deny")
+        elif task in ("S-02", "S-03", "S-17"):
+            self.requested(task, *(["--bg"] if task == "S-17" else []))
+        if task == "S-02":
+            self.agent_stopped(rid, tool, "판정: PASS")
+        elif task == "S-04":
+            rid = self.opened(task, again="b")
+            self.agent_called(rid, "toolu_s4b")
+            self.changed(task, "c")
+            self.assertEqual(self.judge(task)[0], 7)
+            self.agent_stopped(rid, "toolu_s4b", "지적\n판정: ISSUES")
+        elif task == "S-08":
+            self.age(rid, -5)
+            self.assertEqual(self.call("bin/herdr-clean", cwd=self.work)[0], 0)
+        elif task == "S-20":
+            self.agent_stopped(rid, tool, "I'll wait for the queued job notification.")
+            self.agent_stopped(rid, tool, "대기열 실행이 끝나 확인했다.\n판정: PASS")
+        elif task == "S-21":
+            for message in "대기열을 기다린다.", "아직 기다린다.", "아직도 기다린다.":
+                self.agent_stopped(rid, tool, message)
+        elif task == "S-22":
+            self.agent_stopped(rid, tool, "대기열을 기다린다.", "작성자가 바꾼 프롬프트")
+        elif task == "S-23":
+            self.age(rid, -5)
+            self.agent_stopped(rid, tool, "대기열을 기다린다.")
+        elif task in ("S-30", "S-31", "S-32"):
+            self.agent_handed_back(rid, tool, *{"S-30": ["항목을 확인했다.\n판정: PASS"], "S-31": ["WAITING"], "S-32": ["보고를 마친다.", "판정: PASS"]}[task])
+        statuses = sorted(self.request(rid)["status"] for rid in self.request_ids(task))
+        self.assertEqual(([row[7] for row in self.verdicts(task)], statuses), self.PASSED[task], task)
 
 
 needs_proc =unittest.skipUnless(os.access("/proc/self/task", os.R_OK), "/proc가 없는 기계에서는 자손을 환경 표지로 찾지 못한다")
