@@ -324,8 +324,8 @@ aged() { jq '.created = 1' "$D/agent-verify/$1.json" >"$D/agent-verify/$1.json.t
 background_gone() { local _; for _ in $(seq 150); do pgrep -f "$P/.agents/bin/herdr-(report|verify|check|detach)" >/dev/null || return 0; sleep 0.2; done; }
 verifier codex; set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/; s/^HERDR_VERIFIER_FALLBACK_MODEL=.*/HERDR_VERIFIER_FALLBACK_MODEL=/; s/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
 mkdir -p "$V/failbin" "$V/swapbin"
-printf '#!/usr/bin/env bash\necho x >>"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/failbin.log" >"$V/failbin/codex"
-printf '#!/usr/bin/env bash\nprintf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/crit83.txt" >"$V/swapbin/codex"
+sed "s|@LOG@|$V/failbin.log|" "$ROOT/tests/fakes/codex-refusing" >"$V/failbin/codex"
+sed "s|@ORDER@|$V/crit83.txt|" "$ROOT/tests/fakes/codex-swapping-order" >"$V/swapbin/codex"
 chmod +x "$V/failbin/codex" "$V/swapbin/codex"; codexpath="$PATH"
 cd "$V/v1"; PATH="$(mask_path "$WORK/mask-codex-agent" codex)"; opened V-64 ag5 >/dev/null
 PATH="$V/failbin:$codexpath"; called V-65 "$(opened V-65 ag6)"; opened V-77 ag17 >/dev/null

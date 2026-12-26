@@ -843,7 +843,7 @@ class FellBackCase(AgentCase):
         self.work = mine
         self.settings(HERDR_VERIFIER_TOOL="codex", HERDR_VERIFIER_FALLBACK_TOOL="claude")
         self.refusals = self.write("failbin.log", "")
-        self.refusing = self.codex_first("failbin", 'echo x >>"%s"\n%s' % (self.refusals, self.REFUSED))
+        self.refusing = self.fake_codex_first("codex-refusing", "failbin", LOG=self.refusals)
         self.without_codex = path_without(self.tmp / "mask-codex-agent", "codex", path=self.env["PATH"])
         for task in self.EARLIER:
             self.commit(self.work, {task + ".txt": "earlier\n"})
@@ -891,6 +891,11 @@ class FellBackCase(AgentCase):
         codex = self.write(name + "/codex", "#!/usr/bin/env bash\n" + script)
         codex.chmod(0o755)
         return "%s:%s" % (codex.parent, self.env["PATH"])
+
+    def fake_codex_first(self, source, name, **marks):
+        """tests/fakes/<source>를 codex로 앞세운 PATH"""
+        fake(source, self.tmp / name / "codex", **marks)
+        return "%s:%s" % (self.tmp / name, self.env["PATH"])
 
     def refused(self):
         """판정 없이 끝나는 codex를 띄운 횟수"""
@@ -1030,7 +1035,7 @@ class RequestTableCase(FellBackCase):
             self.assertEqual(code, 7, out + err)
         elif task == "V-83":
             criteria = self.write("crit83.txt", "[배정] V-83 x\n수용 기준: OLD-83\n")
-            swapping = self.codex_first("swapbin", 'printf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\n%s' % (criteria, self.REFUSED))
+            swapping = self.fake_codex_first("codex-swapping-order", "swapbin", ORDER=criteria)
             code, out, err = self.verify("--criteria", criteria, task, PATH=swapping)
             self.assertEqual(code, 8, out + err)
         elif task in ("V-67", "V-76"):
