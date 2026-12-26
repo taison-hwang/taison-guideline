@@ -51,7 +51,6 @@ herdr-verify <작업 ID>                     지금 HEAD를 검증하고 판정�
 herdr-verify --bg <작업 ID>                뒤에서 검증하고, 끝나면 이 세션에 [판정]을 보낸다(내장 Agent 조합은 전경과 같다)
 herdr-verify --focus "<메모>" <작업 ID>    지적이 틀렸다고 볼 때 근거 명령과 출력을 넘겨 다시 판정받는다
 herdr-verify --status [--sha S] <작업 ID>  그 패치의 판정: "PASS|ISSUES|BLOCKED <SHA> <기록>" 또는 NONE
-herdr-verify --base <커밋> [--status] <작업 ID>  메인 체크아웃 대신 그 커밋을 기준으로 한 패치를 검증하거나 그 판정을 본다(병합 방식 pr에서 herdr-review가 안내할 때)
 herdr-verify --probe [--sha S] <작업 ID>   이 설정이면 내장 Agent로 검증하는지: agent 또는 other(아무것도 띄우거나 만들지 않는다)
 herdr-verify --cancel [--role R] <작업 ID> 그 역할(기본 이 세션)·작업의 도는 검증을 끝낸다. 판정을 남기지 않는다(그 검증의 끝 코드 143)
 """
