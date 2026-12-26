@@ -111,6 +111,16 @@ class CarryTest(StateDocsCase):
         self.carry()
         self.assertEqual((read(self.work / BOARD), read(self.work / PLAN)), (TEN.replace("5", "오"), "plan\n"))
 
+    def test_again_on_worker_change(self):
+        """작업 브랜치도 고친 문서는 실은 뒤 더 고치거나 일부를 취소해도 다시 부르면 메인 체크아웃의 지금 변경만 남음"""
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+        self.put(self.repo, {BOARD: TEN.replace("5", "다섯").replace("8", "여덟")})
+        self.carry()
+        for latest in TEN.replace("8", "팔"), TEN:
+            self.put(self.repo, {BOARD: latest})
+            self.carry()
+            self.assertEqual(read(self.work / BOARD), latest.replace("1", "하나"))
+
     def test_worker_changed_other_lines(self):
         """작업 브랜치도 고친 문서면 두 변경을 합침"""
         self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
@@ -181,6 +191,31 @@ class SyncTest(StateDocsCase):
         self.merged()
         self.sync()
         self.assertEqual((self.dirty(), read(self.repo / OLD)), (["?? " + OLD], "다시 쓴 것\n"))
+
+    def test_undone_on_worker_change(self):
+        """작업도 고친 문서면 작업의 변경만 들어오고, 실은 뒤 메인 체크아웃에서 취소한 줄은 돌아오지 않음"""
+        for latest in TEN.replace("8", "여덟"), TEN:
+            with self.subTest(latest):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+                self.put(self.repo, {BOARD: TEN.replace("5", "다섯").replace("8", "여덟")})
+                self.carry()
+                self.put(self.repo, {BOARD: latest})
+                self.merged()
+                self.sync()
+                self.assertEqual(read(self.repo / BOARD), latest.replace("1", "하나"))
+
+    def test_lost_carried_content(self):
+        """실을 때의 메인 체크아웃 내용을 저장소에서 잃었으면 짐작해 합치지 않고 멈춤"""
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+        latest = TEN.replace("8", "여덟")
+        self.put(self.repo, {BOARD: latest})
+        self.carry()
+        blob = git(self.repo, "hash-object", BOARD).strip()
+        self.put(self.repo, {BOARD: TEN})
+        self.merged()
+        (self.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.assert_refused("sync", self.repo, BOARD)
 
     def test_stopped_with_undone(self):
         """취소한 상태 문서가 있어도 병합이 막히면 아무것도 바꾸지 않음"""

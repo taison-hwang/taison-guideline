@@ -2,8 +2,9 @@
 # 병합 방식 pr에서 Orchestrator가 메인 체크아웃에서 고친 상태 문서(herdr_gate.STATE_DOCS)를 작업 PR에 싣고, 병합 뒤 메인 체크아웃을 맞춘다.
 #   carry: 그 변경을 지금 작업 브랜치에 따로 한 커밋으로 옮긴다. 메인 체크아웃은 읽기만 한다. [완료]를 보내기 직전에 부른다
 #   sync:  메인 체크아웃을 원격 기본 브랜치로 옮긴다(빨리 감기). 그사이 더 고친 상태 문서는 고친 채로 남긴다
-# 메인 체크아웃의 상태 문서가 늘 최신본이다. 실은 커밋만 고친 문서는 메인 체크아웃의 옛 모습이므로 메인 체크아웃의 내용을 쓰고, 작업도
-# 고친 문서는 세 방향으로 합친다. 같은 줄이 겹치면 아무것도 바꾸지 않고 멈춘다(충돌 표시나 stash를 남기지 않는다).
+# 메인 체크아웃의 상태 문서가 늘 최신본이다. 두 쪽의 내용은 세 방향으로 합치고, 이미 실은 문서의 기준은 실을 때의 메인 체크아웃 내용이다.
+# HEAD를 기준으로 하면 실은 뒤 취소한 줄이 상대의 새 변경으로 보여 되살아난다. 작업도 고친 문서는 실은 커밋에 두 변경이 섞이므로 그때의
+# 메인 체크아웃 내용을 커밋 꼬리(LATEST_KEY)에 blob으로 적는다. 같은 줄이 겹치면 아무것도 바꾸지 않고 멈춘다(충돌 표시나 stash를 남기지 않는다).
 # 끝 코드: 0 옮겼거나 맞춤(할 것이 없음 포함), 1 멈춤(까닭을 알린다), 2 사용법
 import os
 import subprocess
@@ -20,6 +21,7 @@ herdr-state-docs carry   작업 worktree에서: 메인 체크아웃의 상태 �
 herdr-state-docs sync    PR 병합 뒤: 메인 체크아웃을 원격 기본 브랜치에 맞춘다. 그사이 고친 상태 문서는 남는다
 """
 MESSAGE = "상태: 메인 체크아웃의 상태 문서를 싣는다\n\n%s: %s\n" % (herdr_gate.CARRIED_KEY, herdr_gate.CARRIED_VALUE)
+LATEST_KEY = "Herdr-State-Docs-Latest"  # "<blob> <이름>"
 ASIDE = ".herdr-sync"
 
 
@@ -37,9 +39,9 @@ class Checkout:
     def __init__(self, path):
         self.path = path
 
-    def git(self, *args):
-        """표준 출력의 바이트. 실패하면 Stop"""
-        done = subprocess.run(["git", "-C", self.path, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def git(self, *args, given=b""):
+        """표준 출력의 바이트. given은 표준 입력으로 줄 글. 실패하면 Stop"""
+        done = subprocess.run(["git", "-C", self.path, *args], input=given, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if done.returncode:
             raise Stop("git %s: %s" % (args[0], h.utf8_clean(done.stderr).strip()))
         return done.stdout
@@ -65,6 +67,10 @@ class Checkout:
         if not self.git("ls-tree", "-z", commit, "--", name):
             return None
         return self.git("cat-file", "blob", "%s:%s" % (commit, name))
+
+    def store(self, data):
+        """그 내용을 저장소에 넣은 blob"""
+        return os.fsdecode(self.git("hash-object", "-w", "--stdin", given=data)).strip()
 
     def working(self, name):
         try:
@@ -117,6 +123,28 @@ def merge_all(names, one):
     return results
 
 
+class Carried:
+    """base..sha에서 실은 상태 문서와, 마지막으로 실을 때 메인 체크아웃에 있던 내용"""
+
+    def __init__(self, repo, base, sha):
+        self.repo, self.places = repo, {}
+        for commit in herdr_gate.carried_commits(base, sha):  # 새것부터
+            kept = repo.line("log", "-1", "--format=%%(trailers:key=%s,valueonly)" % LATEST_KEY, commit)
+            blobs = dict(reversed(x.split(" ", 1)) for x in kept.split("\n") if x)
+            for name in herdr_gate.commit_files(commit):
+                self.places.setdefault(name, (commit, blobs.get(name)))
+
+    def latest(self, name, otherwise):
+        """실을 때의 내용. 싣지 않은 문서면 otherwise 커밋의 내용"""
+        commit, blob = self.places.get(name, (otherwise, None))
+        if blob is None:
+            return self.repo.committed(commit, name)
+        try:
+            return self.repo.git("cat-file", "blob", blob)
+        except Stop:
+            raise Conflict
+
+
 def carry(main, here):
     if os.path.realpath(main.path) == os.path.realpath(here.path):
         raise Stop("작업 worktree에서 부른다. 메인 체크아웃에서는 커밋하지 않는다.")
@@ -126,19 +154,18 @@ def carry(main, here):
     if not here.holds(base, head):
         raise Stop("이 브랜치가 메인 체크아웃의 기본 브랜치 커밋(%s)을 담지 않았다. PR을 올리기 전이면 rebase로, 올린 뒤면 merge로 먼저 합친다." % base[:12])
     os.chdir(here.path)
-    carried = herdr_gate.carried_files(base, head)
-
-    def one(name):
-        latest = main.working(name)
-        return latest if name in carried else merged(here.committed(head, name), main.committed(base, name), latest)
-    results = {name: data for name, data in merge_all(main.changed_docs() | carried, one).items() if data != here.committed(head, name)}
+    carried = Carried(here, base, head)
+    latest = {name: main.working(name) for name in main.changed_docs() | set(carried.places)}
+    results = merge_all(latest, lambda name: merged(here.committed(head, name), carried.latest(name, base), latest[name]))
+    results = {name: data for name, data in results.items() if data != here.committed(head, name)}
     if not results:
         h.say("실을 상태 문서가 없다(이 브랜치와 메인 체크아웃의 상태 문서가 같다).")
         return
     for name, data in results.items():
         here.put(name, data)
     here.git("add", "-A", "--", *results)
-    here.git("commit", "-q", "-m", MESSAGE)
+    mixed = ["%s: %s %s\n" % (LATEST_KEY, here.store(latest[name]), name) for name in results if results[name] != latest[name]]
+    here.git("commit", "-q", "-m", MESSAGE + "".join(mixed))
     h.say("상태 문서를 실었다: %s\n  %s" % (here.line("rev-parse", "HEAD")[:12], "\n  ".join(results)))
 
 
@@ -155,11 +182,11 @@ def sync(main, _here):
     if not main.holds(old, new):
         raise Stop("메인 체크아웃에 원격에 없는 커밋이 있다(%s). 빨리 감기로 맞출 수 없다. 지우지 말고 [차단]으로 알린다." % old[:12])
     os.chdir(main.path)
-    carried = herdr_gate.carried_files(old, new)
+    carried = Carried(main, old, new)
     # 실은 뒤 취소해 old와 같아진 문서도 메인 체크아웃이 고친 것이다. 빼면 빨리 감기가 취소한 내용을 되살린다
-    both = (main.changed_docs() | carried) & main.names("diff", "--name-only", "--no-renames", "-z", old, new)
+    both = (main.changed_docs() | set(carried.places)) & main.names("diff", "--name-only", "--no-renames", "-z", old, new)
     before = {name: main.working(name) for name in both}
-    results = merge_all(both, lambda name: before[name] if name in carried else merged(before[name], main.committed(old, name), main.committed(new, name)))
+    results = merge_all(both, lambda name: merged(before[name], carried.latest(name, old), main.committed(new, name)))
     if both:  # 색인만 새 커밋에 맞추면 고친 작업 파일을 건드리지 않고 빨리 감기가 된다
         main.git("reset", "-q", new, "--", *both)
     # git은 new에서 지워진 파일이 작업 폴더에 남아 있으면 멈춘다. 지운 것을 실은 뒤 되살린 문서는 병합하는 동안만 옆 이름으로 둔다
