@@ -6,6 +6,7 @@
 """
 from pathlib import Path
 import unittest
+from unittest import mock
 
 import installed_project as installed
 from installed_project import read
@@ -15,10 +16,14 @@ setUpModule, tearDownModule = installed.setUpModule, installed.tearDownModule
 
 class ExpiredCase(installed.RequestTableCase):
     def refused(self, rid, tool_use_id, reason):
-        """그 요청을 부르면 그 까닭으로 거부한다"""
-        answer = self.before_agent("herdr-verify " + rid, tool_use_id=tool_use_id)
+        """그 요청을 부르면 그 까닭으로 거부한다. 까닭은 hook이 낸 JSON 글 그대로에서도 읽힌다(\\u로 바꿔 적지 않는다)"""
+        spawn, runs = self.spawn, []
+        with mock.patch.object(self, "spawn", lambda *command, **options: runs.append(spawn(*command, **options)) or runs[-1]):
+            answer = self.before_agent("herdr-verify " + rid, tool_use_id=tool_use_id)
         self.assertEqual(self.decision(answer), "deny")
         self.assertIn(reason, answer["permissionDecisionReason"])
+        (run,) = runs
+        self.assertIn(reason, run.out)
 
     def reopened(self, task, rid, *flags):
         """다시 부르니 수명이 지난 앞 요청 rid를 닫고, 새 검증 worktree에 시작 전인 새 요청을 만들었다. 새 요청의 ID를 낸다"""
