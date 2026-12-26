@@ -917,6 +917,7 @@ class FellBackCase(AgentCase):
         listed = git(self.work, "worktree", "list", "--porcelain").splitlines()
         return [line for line in listed if line.endswith("-" + task) and line.startswith("worktree ")] + ([str(folder)] if folder.exists() else [])
 
+
 class RequestTableCase(FellBackCase):
     """요청 상태 표(verify-agent.py 머리 주석)의 칸을 보는 시험. 워커 세션도 검증 도구도 claude다. 이 역할의 다른 작업들이 앞서 요청·보류·ERROR를
     남겼고(EARLIER) 표의 다른 칸을 지나갔다(BEFORE). V-78의 worktree에서 이어서 부른다.
@@ -927,6 +928,9 @@ class RequestTableCase(FellBackCase):
     # 사이 원문이 바뀜, V-67·V-72 시작 전, V-76 도는 중. 나머지는 FellBackCase에 있다
     EARLIER = ("V-64", "V-65", "V-77", "V-78", "V-79", "V-81", "V-82", "V-83", "V-67", "V-74", "V-72", "V-73", "V-76")
     REPORTED = True
+    # 그보다 앞서 한꺼번에 배정받아 차례로 받은 codex의 판정
+    ORDERED = (("V-32", "PASS", "PASS"), ("V-33", "PASS"), ("V-34", "PASS"), ("V-35", "SILENT", "PASS"), ("V-40", "PASS"), ("V-41", "PASS"),
+               ("V-43", "PASS"), ("V-44", "PASS"), ("V-45", "ISSUES"), ("V-47", "PASS"))
     BEFORE = ()  # PASSED에 있는 작업들. 그 순서로 지나갔다
     # 작업 → 지나간 뒤의 (판정 줄들, 요청들의 상태)
     PASSED = {"S-01": ([], ["expired"]), "S-02": (["ERROR"], ["expired", "pending"]), "S-03": ([], ["expired", "pending"]),
@@ -939,7 +943,7 @@ class RequestTableCase(FellBackCase):
         done = max((tasks for tasks in self._stages if tasks == self.BEFORE[:len(tasks)]), key=len, default=None)
         if done is None:
             super().setUp()
-            self.settings(HERDR_VERIFIER_TOOL="claude")
+            self.settings(HERDR_VERIFIER_TOOL="claude", HERDR_CHECK_CMD='"echo full >>%s; test ! -e broken.txt"' % (self.agent / "full.log"))
             done = ()
             self.keep_stage(done)
         else:
@@ -948,6 +952,18 @@ class RequestTableCase(FellBackCase):
             self.go_through(task)
         if done != self.BEFORE:
             self.keep_stage(self.BEFORE)
+
+    def assigned_and_judged(self, task, *answers):
+        """DirectVerifyCase가 V-35, V-45 차례로 준비하는 것을 첫 차례에 ORDERED 전부로 한다"""
+        if task != "V-35":
+            return
+        for name, *_ in self.ORDERED:
+            self.assign(name, self.older)
+        for name, *given in self.ORDERED:
+            for answer in given:
+                self.change(answer, self.older)
+                code, out, err = self.judge(name, cwd=self.older)
+                self.assertEqual(code, self.EXIT[answer], out + err)
 
     def keep_stage(self, tasks):
         self.background_done()
