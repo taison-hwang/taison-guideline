@@ -37,8 +37,7 @@ class OpenRequestTest(BackgroundCase):
 
     def setUp(self):
         super().setUp()
-        self.commit(self.work, {"ag17.txt": "ag17\n"})
-        self.rid, _ = self.fell_back("V-77")
+        (self.rid,) = self.request_ids("V-77")
         self.req = self.request(self.rid)
         self.hc_log.write_text("")
 

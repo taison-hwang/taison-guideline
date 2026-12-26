@@ -22,10 +22,10 @@ class ClaudeCase(installed.FellBackCase):
         self.settings(HERDR_VERIFIER_TOOL="claude")
 
 
-class ExpiredTest(ClaudeCase):
+class CleanTest(ClaudeCase):
     REPORTED = True
 
-    def test_clean(self):
+    def test_expired(self):
         """[S-J] 수명이 지난(부르지 않은) 요청은 herdr-clean이 줄 없이 닫고 검증 worktree를 거둠"""
         self.commit(self.work, {"ag11b.txt": "ag11b\n"})
         rid, _ = self.requested("V-74")
@@ -40,7 +40,11 @@ class ExpiredTest(ClaudeCase):
         self.assertNotIn("쓰는 중이라 둔다(내장 Agent 검증 요청): verify/demo/worker-13-V-74\n", out)
         self.assertIn("쓰는 중이라 둔다(내장 Agent 검증 요청): verify/demo/worker-13-V-64\n", out)
 
-    def test_late_verdict(self):
+
+class LateTest(ClaudeCase):
+    EARLIER = ("V-64", "V-65", "V-77", "V-74")
+
+    def test_verdict(self):
         """[S-D] 요청 수명을 넘겨 끝난 판정은 채택하지 않고 ERROR"""
         self.commit(self.work, {"ag13.txt": "ag13\n"})
         rid, _ = self.requested("V-73")
@@ -53,6 +57,8 @@ class ExpiredTest(ClaudeCase):
 
 
 class EarlierEvidenceTest(ClaudeCase):
+    EARLIER = ("V-64", "V-65", "V-77", "V-74", "V-73")
+
     def evidence(self, req, task):
         """그 기록이 그 작업의 PASS라는 증거인지 hook에 물은 (끝 코드, 낸 글)"""
         run = self.spawn("python3", self.project / ".agents/hooks/verify-agent.py", "check", req["record"], "PASS", task, req["patch"], cwd=self.work)
@@ -74,6 +80,8 @@ class EarlierEvidenceTest(ClaudeCase):
 
 
 class RunningTest(ClaudeCase):
+    EARLIER = ("V-64", "V-65", "V-77", "V-74", "V-73")
+
     def test_asked_again(self):
         """[S-G] 돌고 있는 요청을 앞에서 다시 부르면 다시 부르라고 하지 않고 --status를 안내"""
         self.commit(self.work, {"ag16.txt": "ag16\n"})

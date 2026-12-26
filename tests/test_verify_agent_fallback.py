@@ -14,8 +14,7 @@ setUpModule = installed.setUpModule
 
 
 class NoCodexTest(installed.FellBackCase):
-    def opened_before(self):
-        """넘어간 요청이 아직 없다"""
+    EARLIER = ()
 
     def test_request(self):
         """codex 명령이 없어 대체 claude로 넘어가도 -p 대신 내장 Agent(fable·medium)"""
@@ -27,8 +26,7 @@ class NoCodexTest(installed.FellBackCase):
 
 
 class NoVerdictTest(installed.FellBackCase):
-    def opened_before(self):
-        self.pending_before()
+    EARLIER = ("V-64",)
 
     def test_request(self):
         """codex가 판정 없이 끝나 대체 claude로 넘어가도 내장 Agent 요청(codex 기록은 남김)"""
@@ -42,6 +40,8 @@ class NoVerdictTest(installed.FellBackCase):
 
 
 class RunningTest(installed.FellBackCase):
+    EARLIER = ("V-64", "V-65")
+
     def test_asked_again(self):
         """[S-E·S-G] 그 요청이 도는 중에 다시 부르면 codex를 다시 띄우지 않고 같은 요청을 알림(worktree를 덮지 않음)"""
         (rid,), refused = self.request_ids("V-65"), self.refused()
@@ -66,17 +66,19 @@ class ReassignedTest(installed.FellBackCase):
         self.assertNotIn("OLD-83", prompt)
 
 
-class FirstRequestTest(installed.FellBackCase):
-    """앞 판정이 없는 작업의 첫 요청에 작성 세션의 메모를 붙여 부른다"""
-
-    def test_memo(self):
+class MemoTest(installed.FellBackCase):
+    def test_first_request(self):
         """앞 판정이 없는 첫 요청에는 작성 세션의 메모(--focus)를 넣지 않음"""
         self.settings(HERDR_VERIFIER_TOOL="claude")
         self.commit(self.work, {"ag8.txt": "ag8\n"})
         rid, _ = self.requested("V-67", "--focus", "작성자 메모: 이 변경은 안전하다")
         self.assertNotIn("작성자 메모", self.request(rid)["prompt"])
 
-    def test_guidance(self):
+
+class GuidanceTest(installed.FellBackCase):
+    EARLIER = ("V-64", "V-65", "V-77", "V-74")
+
+    def test_first_request(self):
         """codex 실패 뒤 넘어간 첫 내장 Agent 요청에도 메모가 없고, 위치·시간 안내는 내장 Agent용"""
         self.commit(self.work, {"ag12.txt": "ag12\n"})
         prompt = self.request(self.fell_back("V-72", "--focus", "작성자 메모: 안전하다")[0])["prompt"]

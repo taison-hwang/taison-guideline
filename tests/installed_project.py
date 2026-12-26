@@ -827,7 +827,9 @@ class AgentCase(DirectVerifyCase):
 
 class FellBackCase(AgentCase):
     """검증 도구는 codex지만 쓰지 못하면 대체 도구 claude, 곧 내장 Agent로 넘어가는 시험. 이 역할의 다른 작업들이 앞서 내장 Agent의 판정·ERROR를
-    받았고, 넘어간 V-64의 시작 전 요청과 V-65의 도는 요청이 열려 있다. 판정 없이 곧바로 끝나는 codex는 refusing을 PATH로 줄 때만 쓴다"""
+    받았고, EARLIER의 작업들이 앞서 요청을 만들었다. 판정 없이 곧바로 끝나는 codex는 refusing을 PATH로 줄 때만 쓴다"""
+    # 시작 전(codex 명령 없음), 도는 중, 시작 전(codex가 판정 없이 끝남). 더 올 수 있는 것(검증 도구가 claude): V-74 시작 전에 만료, V-73 수명을 넘겨 ERROR
+    EARLIER = ("V-64", "V-65", "V-77")
     REFUSED = 'echo "codex: not logged in" >&2\nexit 1\n'
     REPORTED = False  # V-62가 앞서 [완료]를 보내 검사용 worktree와 검사 기록이 남아 있는지. 검사·정리 명령이 읽는다
 
@@ -842,17 +844,28 @@ class FellBackCase(AgentCase):
         self.refusals = self.write("failbin.log", "")
         self.refusing = self.codex_first("failbin", 'echo x >>"%s"\n%s' % (self.refusals, self.REFUSED))
         self.without_codex = path_without(self.tmp / "mask-codex-agent", "codex", path=self.env["PATH"])
-        self.opened_before()
+        for task in self.EARLIER:
+            self.commit(self.work, {task + ".txt": "earlier\n"})
+            self.requested_earlier(task)
 
-    def opened_before(self):
-        """이 시험이 보는 것 앞에서 열린 요청들"""
-        self.pending_before()
-        self.commit(self.work, {"ag6.txt": "ag6\n"})
-        self.agent_called(self.fell_back("V-65")[0], "toolu_65")
-
-    def pending_before(self):
-        self.commit(self.work, {"ag5.txt": "ag5\n"})
-        self.fell_back("V-64", PATH=self.without_codex)
+    def requested_earlier(self, task):
+        """앞서 요청을 만든 작업 하나를 EARLIER에 적은 상태로 만든다"""
+        if task in ("V-74", "V-73"):
+            self.settings(HERDR_VERIFIER_TOOL="claude")
+            rid, _ = self.requested(task)
+            self.settings(HERDR_VERIFIER_TOOL="codex")
+        else:
+            rid, _ = self.fell_back(task, PATH=self.without_codex if task == "V-64" else self.refusing)
+        if task in ("V-65", "V-73"):
+            self.agent_called(rid, "toolu_" + task[2:])
+        if task in ("V-74", "V-73"):
+            self.expire(rid)
+        if task == "V-74":
+            code, out, err = self.call("bin/herdr-clean", cwd=self.work)
+            self.assertEqual((code, err, self.request(rid)["status"]), (0, "", "expired"), out)
+        if task == "V-73":
+            self.assertIsNone(self.agent_stopped(rid, "toolu_73", "판정: PASS"))
+            self.assertEqual([row[7] for row in self.verdicts(task)], ["ERROR"])
 
     def judged_and_ordered(self):
         """배정받은 V-62는 PASS를, V-63은 ISSUES를 받았고(같은 판정이 공백 든 경로의 기록으로 한 줄 더 있다) 경량 V-80은 판정이 없다"""
