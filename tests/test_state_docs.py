@@ -216,6 +216,10 @@ class SyncTest(StateDocsCase):
         self.merged()
         (self.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
         self.assert_refused("sync", self.repo, BOARD)
+        aligned = latest.replace("1", "하나")
+        self.put(self.repo, {BOARD: aligned})
+        self.sync()
+        self.assertEqual((self.dirty(), read(self.repo / BOARD)), ([], aligned))
 
     def test_stopped_with_undone(self):
         """취소한 상태 문서가 있어도 병합이 막히면 아무것도 바꾸지 않음"""

@@ -90,9 +90,12 @@ class Checkout:
             f.write(data)
 
 
-def merged(ours, base, theirs):
-    """세 방향 합치기. 같은 곳이 겹치면 Conflict"""
-    if ours == theirs or theirs == base:
+def merged(ours, read_base, theirs):
+    """세 방향 합치기. 같은 곳이 겹치면 Conflict. 두 쪽이 같으면 기준을 읽지 않는다(기준을 잃었어도 손으로 맞추면 풀린다)"""
+    if ours == theirs:
+        return ours
+    base = read_base()
+    if theirs == base:
         return ours
     if ours == base:
         return theirs
@@ -156,7 +159,7 @@ def carry(main, here):
     os.chdir(here.path)
     carried = Carried(here, base, head)
     latest = {name: main.working(name) for name in main.changed_docs() | set(carried.places)}
-    results = merge_all(latest, lambda name: merged(here.committed(head, name), carried.latest(name, base), latest[name]))
+    results = merge_all(latest, lambda name: merged(here.committed(head, name), lambda: carried.latest(name, base), latest[name]))
     results = {name: data for name, data in results.items() if data != here.committed(head, name)}
     if not results:
         h.say("실을 상태 문서가 없다(이 브랜치와 메인 체크아웃의 상태 문서가 같다).")
@@ -186,7 +189,7 @@ def sync(main, _here):
     # 실은 뒤 취소해 old와 같아진 문서도 메인 체크아웃이 고친 것이다. 빼면 빨리 감기가 취소한 내용을 되살린다
     both = (main.changed_docs() | set(carried.places)) & main.names("diff", "--name-only", "--no-renames", "-z", old, new)
     before = {name: main.working(name) for name in both}
-    results = merge_all(both, lambda name: merged(before[name], carried.latest(name, old), main.committed(new, name)))
+    results = merge_all(both, lambda name: merged(before[name], lambda: carried.latest(name, old), main.committed(new, name)))
     if both:  # 색인만 새 커밋에 맞추면 고친 작업 파일을 건드리지 않고 빨리 감기가 된다
         main.git("reset", "-q", new, "--", *both)
     # git은 new에서 지워진 파일이 작업 폴더에 남아 있으면 멈춘다. 지운 것을 실은 뒤 되살린 문서는 병합하는 동안만 옆 이름으로 둔다

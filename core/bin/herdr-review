@@ -162,15 +162,17 @@ def ran_with(rollout):
     return models, efforts
 
 
-def unclear(texts):
-    """기록(texts의 첫 글)의 첫 줄이 정확한 판정 줄이 아니거나, 어느 글에든 다른 판정 줄이 있으면 그 까닭, 아니면 빈 글.
+def unclear(record, message):
+    """기록 파일의 첫 줄이 정확한 판정 줄이 아니거나, 기록이나 마지막 메시지에 다른 판정 줄이 있으면 그 까닭, 아니면 빈 글.
     보류나 반려를 승인으로 읽으면 병합까지 가므로, 첫 판정 낱말만 찾는 herdr_agent.verdict_in보다 좁게 받는다"""
-    first = texts[0].split("\n", 1)[0]
+    with open(record, encoding="utf-8", errors="replace", newline="") as f:  # h.read는 앞뒤 빈칸과 CR을 지운다
+        text = f.read()
+    first = text.split("\n", 1)[0]
     if first not in ("판정: APPROVE", "판정: REJECT"):
-        return "기록의 첫 줄이 정확한 판정 줄이 아니다(%s)" % first[:80]
-    for line in "\n".join(texts).split("\n"):
-        said = re.match(r"[\s>*#_+.)\d-]*(?:[^\s`:]+\s+){0,3}판정\s*:[\s*_]*((?:APPROVE|REJECT)\b.*)", line)
-        if said and "판정: " + said.group(1).rstrip(" \t\r*_.") != first:
+        return "기록의 첫 줄이 정확한 판정 줄이 아니다(%r)" % first[:80]
+    for line in (text + "\n" + message).split("\n"):
+        said = re.match(r"[^`:：]*판정[\s*_]*[:：][\s*_]*((?:APPROVE|REJECT)\b.*)", line, re.I)
+        if said and "판정: " + said.group(1).rstrip(" \t\r*_.").upper() != first:
             return "첫 줄(%s)과 다른 판정 줄이 있다(%s)" % (first, line.strip()[:80])
     return ""
 
@@ -350,7 +352,7 @@ class Review:
                           self.prompt(pinned, base, herdr_agent.assignment(order)), record)
         result, why = ran.result, ran.why or "판정 줄 없이 끝났다(끝 코드 %s)" % ran.rc
         if result != "ERROR":
-            why = unclear([h.read(record), h.read(pinned.last_msg) if h.nonempty(pinned.last_msg) else ""]) \
+            why = unclear(record, h.read(pinned.last_msg)) \
                 or other_agent(rollout_of(pinned.path + "/.herdr-stderr"), self.model, self.effort)
             if why:
                 session.disown(record, why)
