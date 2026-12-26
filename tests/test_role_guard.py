@@ -15,7 +15,10 @@ import unittest
 
 import installed_project as installed
 
-setUpModule = installed.setUpModule
+
+def setUpModule():
+    installed.setUpModule()
+    installed.set_setting(installed.project, "HERDR_MERGE_MODE", "")  # 방식마다 다른 커밋 규칙은 test_merge_mode와 test_pr_guard가 본다
 
 
 def run_guard(role, text, **env):

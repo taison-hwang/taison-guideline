@@ -373,6 +373,8 @@ def merge_rule(cmd):
             if (commit or order) else None
     if mode == "user" and commit:
         return "병합 방식이 user라 하네스는 기본 브랜치에 커밋하지 않는다. 상태 문서는 고치기만 하고 커밋은 사용자가 정한다."
+    if mode == "pr" and commit:
+        return "병합 방식이 pr라 기본 브랜치에는 리뷰받은 PR로만 넣는다. 상태 문서는 고치기만 하고, 작업 PR에 싣는 워커가 herdr-state-docs carry 로 옮겨 커밋한다."
     if mode == "approve" and order and "승인:" not in cmd:
         return "병합 방식이 approve라 [병합]에 \"승인: <사용자 승인 근거>\" 줄이 있어야 한다. 먼저 [승인요청]으로 사용자 승인을 받는다."
     if mode == "approve" and unreadable:
