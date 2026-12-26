@@ -9,7 +9,7 @@ import unittest
 
 import installed_project as installed
 
-setUpModule = installed.setUpModule
+setUpModule, tearDownModule = installed.setUpModule, installed.tearDownModule
 
 
 class ReclaimTest(installed.RequestTableCase):

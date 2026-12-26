@@ -10,7 +10,7 @@ import unittest
 import installed_project as installed
 from installed_project import read
 
-setUpModule = installed.setUpModule
+setUpModule, tearDownModule = installed.setUpModule, installed.tearDownModule
 
 
 class HandbackCase(installed.RequestTableCase):

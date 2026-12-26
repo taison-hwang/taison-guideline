@@ -923,7 +923,10 @@ class RequestTableCase(FellBackCase):
     남겼고(EARLIER) 표의 다른 칸을 지나갔다(BEFORE). V-78의 worktree에서 이어서 부른다.
 
     이 준비는 명령을 수십 번 부르므로 시험 파일마다 한 번만 하고 임시 폴더를 통째로 떠 둔다. 다음 시험(늦어서 다시 보는 것도)은 그것을 같은
-    경로에 되돌려 놓고 시작한다. 기록과 git worktree에 절대 경로가 적혀 경로가 같아야 한다"""
+    경로에 되돌려 놓고 시작한다. 기록과 git worktree에 절대 경로가 적혀 경로가 같아야 한다.
+
+    앞 작업을 그르친 것은 이 시험이 아니라 파일의 실패로 드러낸다(passing, tearDownModule). 그 고장은 그 작업의 시험이 잡고, 이 시험은 자기
+    항목만 본다. 이 준비를 쓰는 파일은 tearDownModule도 둔다"""
     # V-78 관문이 띄운 검증의 보류, V-79 --bg의 보류, V-81 시작 전(뒤 실행이 만나 보류를 알림), V-82 hook을 쓸 수 없어 보류, V-83 codex가 도는
     # 사이 원문이 바뀜, V-67·V-72 시작 전, V-76 도는 중. 나머지는 FellBackCase에 있다
     EARLIER = ("V-64", "V-65", "V-77", "V-78", "V-79", "V-81", "V-82", "V-83", "V-67", "V-74", "V-72", "V-73", "V-76")
@@ -938,6 +941,7 @@ class RequestTableCase(FellBackCase):
               "S-20": (["PASS"], ["done"]), "S-21": (["ERROR"], ["done"]), "S-22": (["ERROR"], ["done"]), "S-23": (["ERROR"], ["done"]),
               "S-30": (["PASS"], ["done"]), "S-31": (["ERROR"], ["done"]), "S-32": (["ERROR"], ["done"])}
     _stages = {}  # BEFORE → (떠 둔 폴더, 준비가 정한 속성들)
+    strayed = []  # 바라던 대로 되지 않은 준비
 
     def setUp(self):
         done = max((tasks for tasks in self._stages if tasks == self.BEFORE[:len(tasks)]), key=len, default=None)
@@ -949,7 +953,7 @@ class RequestTableCase(FellBackCase):
         else:
             self.restore_stage(done)
         for task in self.BEFORE[len(done):]:
-            self.go_through(task)
+            self.passing(self.go_through, task)
         if done != self.BEFORE:
             self.keep_stage(self.BEFORE)
 
@@ -964,6 +968,30 @@ class RequestTableCase(FellBackCase):
                 self.change(answer, self.older)
                 code, out, err = self.judge(name, cwd=self.older)
                 self.assertEqual(code, self.EXIT[answer], out + err)
+
+    def passing(self, step, *given):
+        """준비의 한 걸음. 바라던 대로 되지 않으면 파일의 시험이 끝난 뒤 따로 실패한다"""
+        try:
+            return step(*given)
+        except Late:  # 처음부터 다시 본다
+            raise
+        except (AssertionError, OSError) as why:
+            self.strayed.append("%s: %s" % (" ".join(given), why))
+
+    def agent_judged(self, *given):
+        return self.passing(super().agent_judged, *given)
+
+    def agent_silent(self, *given):
+        return self.passing(super().agent_silent, *given)
+
+    def agent_misled(self, *given):
+        return self.passing(super().agent_misled, *given)
+
+    def judged_and_ordered(self):
+        self.passing(super().judged_and_ordered)
+
+    def requested_earlier(self, task):
+        self.passing(self.request_earlier, task)
 
     def keep_stage(self, tasks):
         self.background_done()
@@ -981,7 +1009,7 @@ class RequestTableCase(FellBackCase):
         self.addCleanup(shutil.rmtree, str(self.tmp))
         self.addCleanup(self.stop_background)
 
-    def requested_earlier(self, task):
+    def request_earlier(self, task):
         if task == "V-78":
             self.assigned(task, {"ag18.txt": "ag18\n"})
             self.hc_log.write_text("")
@@ -998,8 +1026,8 @@ class RequestTableCase(FellBackCase):
             mode = hook.stat().st_mode
             hook.chmod(0o644)
             code, out, err = self.judge(task, PATH=self.refusing)
-            self.assertEqual(code, 7, out + err)
             hook.chmod(mode)
+            self.assertEqual(code, 7, out + err)
         elif task == "V-83":
             criteria = self.write("crit83.txt", "[배정] V-83 x\n수용 기준: OLD-83\n")
             swapping = self.codex_first("swapbin", 'printf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\n%s' % (criteria, self.REFUSED))
@@ -1112,6 +1140,11 @@ class RequestTableCase(FellBackCase):
             self.agent_handed_back(rid, tool, *{"S-30": ["항목을 확인했다.\n판정: PASS"], "S-31": ["WAITING"], "S-32": ["보고를 마친다.", "판정: PASS"]}[task])
         statuses = sorted(self.request(rid)["status"] for rid in self.request_ids(task))
         self.assertEqual(([row[7] for row in self.verdicts(task)], statuses), self.PASSED[task], task)
+
+
+def tearDownModule():
+    if RequestTableCase.strayed:
+        raise AssertionError("준비가 다르다:\n" + "\n".join(RequestTableCase.strayed))
 
 
 needs_proc =unittest.skipUnless(os.access("/proc/self/task", os.R_OK), "/proc가 없는 기계에서는 자손을 환경 표지로 찾지 못한다")

@@ -10,7 +10,7 @@ import unittest
 import installed_project as installed
 from installed_project import read
 
-setUpModule = installed.setUpModule
+setUpModule, tearDownModule = installed.setUpModule, installed.tearDownModule
 
 
 class ExpiredCase(installed.RequestTableCase):
@@ -50,10 +50,11 @@ class DoneTest(ExpiredCase):
 
     def test_called(self):
         """[S-B] 끝난 요청(done)을 부르면 거부"""
-        req = self.request(self.passed_before)
+        (rid,) = self.request_ids("V-60")
+        req = self.request(rid)
         self.assertEqual((req["task"], req["status"], req["result"]), ("V-60", "done", "PASS"))
-        self.refused(self.passed_before, "toolu_x", "끝난 검증 요청이다(상태 done)")
-        self.assertEqual(self.request(self.passed_before), req)
+        self.refused(rid, "toolu_x", "끝난 검증 요청이다(상태 done)")
+        self.assertEqual(self.request(rid), req)
 
 
 class RunningExpiredTest(ExpiredCase):
