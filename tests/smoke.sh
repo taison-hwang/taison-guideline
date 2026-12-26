@@ -250,6 +250,9 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_new_patch.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_reclaim.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_sent_back.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_handback.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_errored.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_open_check.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_overlap.py"
 # 아래 검사들이 쓰는 저장소(v1: main에서 갈라진 worktree)와 가짜 검증 도구(tests/fakes/codex). verdict.next의 판정을 쓴다
 export HERDR_ROLE=worker-13 HERDR_PROJECT=demo HC_TERMINAL_ID=t13 XDG_CACHE_HOME="$WORK/cache" HERDR_TOOL=codex; oldpath="$PATH" # 워커 세션 도구(내장 Agent 시험만 claude)
 V="$WORK/ver"; mkdir -p "$V/bin"
@@ -379,102 +382,47 @@ i="$(opened S-33 s33)"; called "$i" s33; fake_agent "$i" toolu_s33 'WAITING' >/d
 t="$(for i in 01 02 03 17 04 08 20 21 22 23 30 31 32 33; do echo "$i $(rows "S-$i")$(jq -r .status "$D"/agent-verify/hv.worker-13.S-$i.*.json | LC_ALL=C sort | tr '\n' ' ')"; done | sed 's/ $//' | tr '\n' ',')"
 [ "$t" = '01 expired,02 ERROR expired pending,03 expired pending,17 expired pending,04 ISSUES done superseded,08 ERROR expired,20 PASS done,21 ERROR done,22 ERROR done,23 ERROR done,30 PASS done,31 ERROR done,32 ERROR done,33 PASS done,' ] || no "뒤 검사의 준비: 앞 작업들의 요청·줄이 다르다: $t"
 unset -f again opened called aged fake_handback asst; unset i t
-# S-M: Agent 호출이 오류로 끝났는데(API 사용 한도 등) 실패 이벤트가 오지 않아 running으로 남은 요청은, 다시 부를 때 주 세션 기록의 그 호출 결과를 보고 닫는다(root-auth 2026-12-05: 수명 3시간 동안 새 검증을 막음)
+# 이 역할의 다른 작업들이 앞서 오류로 끝난 Agent 호출(표 S-M)·겹친 호출·바뀐 원문을 지나가며 남긴 요청·줄·검증 worktree
 tres() { # 기록 파일, tool_use_id, 내용(JSON), is_error(JSON) → 주 세션 기록에 그 호출의 tool_result 한 줄을 더한다
   jq -nc --arg tu "$2" --argjson c "$3" --argjson e "$4" '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:$tu,content:$c} + (if $e == null then {} else {is_error:$e} end)]}}' >>"$1"
 }
-echo s24 >s24.txt; vcommit s24; i24="$("$VF" --criteria "$V/crit.txt" S-24 2>&1 | req_id)"; q24="$D/agent-verify/$i24.json"; mt24="$V/main24.jsonl"
-pre_json "herdr-verify $i24" herdr-verifier toolu_s24 "$mt24" >/dev/null
-o24a="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"
-jq -nc '{type:"assistant",message:{content:[{type:"tool_use",id:"toolu_s24",name:"Agent",input:{}}]}}' >"$mt24"; echo '{"깨진 줄 toolu_s24' >>"$mt24"
-tres "$mt24" toolu_other '"요청의 tool_use_id toolu_s24 를 조회했다"' true
-tres "$mt24" toolu_s24 '"Async agent is waiting on its own background work; the result below may be interim"' false
-o24b="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"; rc24b=$?
-check "[S-M] 주 세션 기록이 없거나 그 호출의 결과가 오류가 아니면(중간 멈춤 안내, 그 ID가 글자로만 든 다른 호출의 오류) 닫지 않고 같은 요청을 알림" "printf '%s' \"\$o24a\" | grep -qF '요청 $i24 은 이미 돌고 있다' && [ $rc24b -eq 8 ] && printf '%s' \"\$o24b\" | grep -qF '요청 $i24 은 이미 돌고 있다' && [ \"\$(jq -r .status '$q24')\" = running ] && [ -z \"\$(rows S-24)\" ]"
-tres "$mt24" toolu_s24 "\"You've hit your Fable limit · resets Dec 6, 4pm (error type rate_limit, HTTP 429)\"" true
-out="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"; rc=$?; i24b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 그 호출의 결과가 오류면 다시 부를 때 ERROR 한 줄로 닫고(닫았다고 알림) 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i24b' ] && [ '$i24b' != '$i24' ] && printf '%s' \"\$out\" | grep -qF '$i24' && printf '%s' \"\$out\" | grep -q 'ERROR로 닫았다' && [ \"\$(jq -r '.status + \" \" + .result' '$q24')\" = 'done ERROR' ] && [ \"\$(rows S-24)\" = 'ERROR ' ] && grep -q 'Fable limit' \"\$(jq -r .record '$q24')\" && [ \"\$(cat \"\$(jq -r .wt '$q24')/.herdr-owner\")\" = 'agent:$i24b' ] && [ \"\$('$VF' --status S-24)\" = NONE ]"
-check "[S-M] 그 오류가 모델의 사용 한도면 적어 두어 다음 검증이 아래 모델로 간다" "[ \"\$(cat '$HOME/.claude/herdr/model-limits/fable')\" -gt \"\$(date +%s)\" ]"
-rm -rf "${HOME:?}/.claude/herdr/model-limits"
-echo s25 >s25.txt; vcommit s25; i25="$("$VF" --criteria "$V/crit.txt" S-25 2>&1 | req_id)"; q25="$D/agent-verify/$i25.json"; mt25="$V/main25.jsonl"
-pre_json "herdr-verify $i25" herdr-verifier toolu_s25 "$mt25" >/dev/null
-tres "$mt25" toolu_s25 '[{"type":"text","text":"Agent terminated early due to an API error: 429"}]' null
-echo s25b >s25.txt; vcommit s25b; out="$("$VF" --criteria "$V/crit.txt" S-25 2>&1)"; rc=$?; i25b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 다른 패치로 부를 때도 오류로 끝난 실행 중 요청은 닫고 보류 없이 새 요청(결과 내용이 목록이고 is_error가 없어도 API 오류 문구로 알아봄)" "[ $rc -eq 8 ] && [ -n '$i25b' ] && [ '$i25b' != '$i25' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q25')\" = 'done ERROR' ] && [ \"\$(rows S-25)\" = 'ERROR ' ]"
-# 열린 요청을 확인하는 hook이 실패하면(여기서는 깨진 요청 파일) 열린 요청이 없다고 읽지 않는다: 실행 중인 검증의 worktree를 지우고 새 요청을 만들게 된다
-echo s26 >s26.txt; vcommit s26; i26="$("$VF" --criteria "$V/crit.txt" S-26 2>&1 | req_id)"; q26="$D/agent-verify/$i26.json"; mt26="$V/main26.jsonl"; w26="$(jq -r .wt "$q26")"
-pre_json "herdr-verify $i26" herdr-verifier toolu_s26 "$mt26" >/dev/null
-echo '[1]' >"$D/agent-verify/broken.json"; out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?; rm -f "$D/agent-verify/broken.json"
-n26() { ls "$D"/agent-verify/hv.worker-13.S-26.*.json | wc -l | tr -d ' '; }
-check "[S-E] 열린 요청을 확인하는 hook이 실패하면 멈춤(끝 코드 2, 실행 중인 검증의 worktree·요청 그대로, 새 요청 없음)" "[ $rc -eq 2 ] && [ \"\$(cat '$w26/.herdr-owner')\" = 'agent:$i26' ] && [ \"\$(jq -r .status '$q26')\" = running ] && [ \"\$(n26)\" = 1 ] && [ -z \"\$(rows S-26)\" ]"
-tres "$mt26" toolu_s26 '[{"type":"text","text":null}]' true
-out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?; i26b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 오류 결과의 글이 문자열이 아니어도(text null) ERROR 한 줄로 닫고 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i26b' ] && [ '$i26b' != '$i26' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q26')\" = 'done ERROR' ] && [ \"\$(rows S-26)\" = 'ERROR ' ]"
-pre_json "herdr-verify $i26b" herdr-verifier toolu_s26b "$mt26" >/dev/null; tres "$mt26" toolu_s26b '"HTTP 429"' true
-out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?
-check "[S-M] 다시 부를 때 닫은 ERROR로 HERDR_VERIFY_MAX_ERRORS에 닿으면 새 요청을 만들지 않고 끝 코드 7" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '검증 도구 오류 반복' && [ \"\$(rows S-26)\" = 'ERROR ERROR ' ] && [ \"\$(n26)\" = 2 ] && [ ! -e '$w26' ]"
-# 열린 요청을 알리는 hook의 출력을 읽는 자리: bash 3.2의 here-string은 임시 파일(sh-thd-…)을 써서, 그것을 만들 수 없는 환경(쓰기를 막은
-# 샌드박스)에서는 "OPEN <ID>"가 빈 값으로 읽혔다. 그 임시 파일만 막는 샌드박스는 macOS(sandbox-exec)에서만 만들 수 있어 거기서만 본다
-# (bash 5.1부터는 작은 here-string에 임시 파일을 쓰지 않는다)
-echo s27 >s27.txt; vcommit s27; i27="$("$VF" --criteria "$V/crit.txt" S-27 2>&1 | req_id)"; q27="$D/agent-verify/$i27.json"; w27="$(jq -r .wt "$q27")"
-mt27="$V/main27.jsonl"; pre_json "herdr-verify $i27" herdr-verifier toolu_s27 "$mt27" >/dev/null
-kept27() { [ "$(cat "$w27/.herdr-owner")" = "agent:$i27" ] && [ "$(jq -r .status "$q27")" = running ] && [ "$(ls "$D"/agent-verify/hv.worker-13.S-27.*.json | wc -l | tr -d ' ')" = 1 ]; }
-SBX='(version 1)(allow default)(deny file-write* (regex #"/sh-thd-[^/]*$"))'
-if sandbox-exec -p "$SBX" /usr/bin/true 2>/dev/null; then
-  out="$(sandbox-exec -p "$SBX" "$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?
-  check "[S-G] here-string의 임시 파일을 만들 수 없는 환경에서도 열린 요청을 읽어 같은 요청을 알림(실행 중인 검증의 worktree·요청 그대로)" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $i27 은 이미 돌고 있다' && kept27"
-fi
-mv "$AH" "$AH.real"; printf 'import os, sys\nif sys.argv[1:2] == ["pending"]:\n    print("WHAT x")\nelse:\n    os.execv(sys.executable, [sys.executable, sys.argv[0] + ".real"] + sys.argv[1:])\n' >"$AH"; chmod +x "$AH"; out="$("$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?; mv "$AH.real" "$AH"
-check "[S-E] 열린 요청을 확인하는 hook이 예상하지 못한 출력을 내면 멈춤(끝 코드 2, 실행 중인 검증의 worktree·요청 그대로)" "[ $rc -eq 2 ] && kept27"
-# jq는 단독 대리 문자를 다른 글자로 바꿔 쓰므로 JSON 이스케이프 그대로 한 줄을 쓴다
-printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s27","is_error":true,"content":"\ud800 quota"}]}}' >"$mt27"
-out="$("$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?; i27b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 오류 결과의 글에 UTF-8로 쓸 수 없는 문자(단독 대리 문자)가 있어도 ERROR 한 줄로 닫고 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i27b' ] && [ '$i27b' != '$i27' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q27')\" = 'done ERROR' ] && [ \"\$(rows S-27)\" = 'ERROR ' ] && grep -q quota \"\$(jq -r .record '$q27')\""
-# 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
-echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
+again() { "$VF" --criteria "$V/crit.txt" "$1" 2>&1 | req_id; } # 작업 → 지금 커밋으로 부른 요청의 ID(보류면 빈 값)
+opened() { echo "$2" >"${3:-$2}.txt"; vcommit "$2"; again "$1"; } # 작업, 커밋할 이름[, 고칠 파일]
+called() { pre_json "herdr-verify $1" herdr-verifier "toolu_$2" "${3:-/x}" >/dev/null; } # 요청 ID, 호출 이름[, 주 세션 기록]
+called "$(opened S-24 s24)" s24 "$V/main24.jsonl"
+jq -nc '{type:"assistant",message:{content:[{type:"tool_use",id:"toolu_s24",name:"Agent",input:{}}]}}' >"$V/main24.jsonl"; echo '{"깨진 줄 toolu_s24' >>"$V/main24.jsonl"
+tres "$V/main24.jsonl" toolu_other '"요청의 tool_use_id toolu_s24 를 조회했다"' true
+tres "$V/main24.jsonl" toolu_s24 '"Async agent is waiting on its own background work; the result below may be interim"' false
+tres "$V/main24.jsonl" toolu_s24 "\"You've hit your Fable limit · resets Dec 6, 4pm (error type rate_limit, HTTP 429)\"" true
+again S-24 >/dev/null; rm -rf "${HOME:?}/.claude/herdr/model-limits"
+called "$(opened S-25 s25)" s25 "$V/main25.jsonl"
+tres "$V/main25.jsonl" toolu_s25 '[{"type":"text","text":"Agent terminated early due to an API error: 429"}]' null
+opened S-25 s25b s25 >/dev/null
+called "$(opened S-26 s26)" s26 "$V/main26.jsonl"; tres "$V/main26.jsonl" toolu_s26 '[{"type":"text","text":null}]' true
+called "$(again S-26)" s26b "$V/main26.jsonl"; tres "$V/main26.jsonl" toolu_s26b '"HTTP 429"' true; again S-26 >/dev/null
+called "$(opened S-27 s27)" s27 "$V/main27.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s27","is_error":true,"content":"\ud800 quota"}]}}' >"$V/main27.jsonl"
+again S-27 >/dev/null
+i9="$(opened S-09 s9)"; q9="$D/agent-verify/$i9.json"
 python3 -c 'import fcntl, sys, time, json
 f = open(sys.argv[1] + "/.lock", "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[3], "w").close(); time.sleep(2)
 d = json.load(open(sys.argv[2])); d["status"] = "superseded"; json.dump(d, open(sys.argv[2], "w"))' "$D/agent-verify" "$q9" "$V/held" &
-wait_for . "$V/held"; o9="$(pre_json "herdr-verify $i9" herdr-verifier toolu_s9)"; wait
-check "[잠금] 잠금을 쥔 쪽이 바꾼 상태(superseded)를 보고 시작을 거부(잠금 전에 본 pending으로 시작하지 않음)" "printf '%s' '$o9' | grep -q '끝난 검증 요청' && [ \"\$(jq -r .status '$q9')\" = superseded ]"
-# 겹치는 순서: 요청 파일의 지정한 값(.model 등)을 읽은 직후(그 값을 돌려주기 전) 한 번 다른 호출을 끼워 넣는다.
-# herdr-verify는 jq_r(파일, 칸)으로 요청 값을 읽는다. PYTHONPATH의 sitecustomize가 그 읽기를 가로채고, 읽은 내용을 그대로 돌려준다
-mkdir -p "$V/racejq"
-cat >"$V/racejq/sitecustomize.py" <<'RJ'
-import builtins, io, os, re, subprocess, sys
-_open = builtins.open
-def _race(path, mode="r", *a, **k):
-    on, mark = os.environ.get("RACE_ON", ""), os.environ.get("RACE_MARK", "")
-    if on and mark and "b" in mode and "r" in mode and re.search(r"agent-verify/[^/]*\.json$", str(path)) and not os.path.exists(mark):
-        f = sys._getframe(1)
-        while f is not None and not (f.f_code.co_name == "jq_r" and f.f_locals.get("key") == on.lstrip(".")):
-            f = f.f_back
-        if f is not None:
-            data = _open(path, mode, *a, **k).read()
-            _open(mark, "w").close()
-            subprocess.run(["bash", os.environ["RACE_DO"], str(path)])
-            return io.BytesIO(data)
-    return _open(path, mode, *a, **k)
-builtins.open = _race
-RJ
-# S-G 앞에서 다시 부르는 사이 판정이 기록되면, 끝난 Agent를 부르라고 하지 않고 그 판정을 알린다
-echo s11 >s11.txt; vcommit s11; i11="$("$VF" --criteria "$V/crit.txt" S-11 2>&1 | req_id)"; pre_json "herdr-verify $i11" herdr-verifier toolu_s11 >/dev/null
+wait; called "$i9" s9
+mkdir -p "$V/racejq"; cp "$ROOT/tests/fakes/sitecustomize-read-race.py" "$V/racejq/sitecustomize.py"
+i11="$(opened S-11 s11)"; called "$i11" s11
 FAKE_AGENT_SAVE="$V/stop11.json" fake_agent "$i11" toolu_s11 $'지적\n판정: ISSUES'
 printf 'python3 "%s" stop <"%s"\n' "$AH" "$V/stop11.json" >"$V/race-stop.sh"; rm -f "$V/r11.mark"
-out="$(PYTHONPATH="$V/racejq" RACE_ON=.model RACE_DO="$V/race-stop.sh" RACE_MARK="$V/r11.mark" "$VF" --criteria "$V/crit.txt" S-11 2>&1)"; rc=$?
-check "[S-G] 다시 부르는 사이 끝났으면 부르라고 하지 않고 그 판정(ISSUES)을 알림" "[ -e '$V/r11.mark' ] && [ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q '\[판정\] S-11 ISSUES' && ! printf '%s' \"\$out\" | grep -q 'subagent_type' && [ \"\$(rows S-11)\" = 'ISSUES ' ]"
-# ⑤ 겹침: 작업 잠금을 기다리는 사이 [배정] 원문이 바뀌면, 잠금을 쥔 뒤 읽은 새 원문으로 요청을 만든다(옛 원문을 넘기지 않는다)
+PYTHONPATH="$V/racejq" RACE_ON=.model RACE_DO="$V/race-stop.sh" RACE_MARK="$V/r11.mark" "$VF" --criteria "$V/crit.txt" S-11 >/dev/null 2>&1
 echo s18 >s18.txt; vcommit s18; printf '[배정] S-18 x\n수용 기준: OLD-18\n' >"$V/crit18.txt"
 lk18="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/demo/$HERDR_ROLE-S-18.lockd"; mkdir -p "$lk18"; sleep 30 & sp=$!; echo "$sp" >"$lk18/pid"; rm -f "$V/s18.rc"
 ( "$VF" --criteria "$V/crit18.txt" S-18 >"$V/s18.out" 2>&1; echo $? >"$V/s18.rc" ) &
-sleep 1; printf '[배정] S-18 x\n수용 기준: NEW-18\n' >"$V/crit18.txt"; kill "$sp"; wait "$sp" 2>/dev/null; wait_for . "$V/s18.rc"; i18="$(req_id <"$V/s18.out")"
-check "[S-A] 작업 잠금을 기다리는 사이 원문이 바뀌면 잠금을 쥔 뒤 읽은 새 원문으로 요청(프롬프트에 옛 원문 없음)" "[ \"\$(cat '$V/s18.rc')\" = 8 ] && jq -r .prompt '$D/agent-verify/$i18.json' | grep -q NEW-18 && ! jq -r .prompt '$D/agent-verify/$i18.json' | grep -q OLD-18"
-# S-F 남은 시작 전 요청은, 재배정으로 [배정] 원문이 바뀐 뒤 다시 부르면 다시 쓰지 않는다(새 원문으로 새 요청)
+sleep 1; printf '[배정] S-18 x\n수용 기준: NEW-18\n' >"$V/crit18.txt"; kill "$sp"; wait "$sp" 2>/dev/null; wait_for . "$V/s18.rc"
 echo s16 >s16.txt; vcommit s16; printf '[배정] S-16\n수용 기준: 옛 기준 OLD-16\n' >"$V/crit16.txt"
-"$VF" --criteria "$V/crit16.txt" S-16 >/dev/null 2>&1; q16="$(grep -l '"task": "S-16"' "$D"/agent-verify/*.json)"
-printf '[배정] S-16\n수용 기준: 새 기준 NEW-16\n' >"$V/crit16.txt"; out="$("$VF" --criteria "$V/crit16.txt" S-16 2>&1)"; rc=$?; i16="$(printf '%s' "$out" | req_id)"
-up16="$(pre_json "herdr-verify $i16" herdr-verifier toolu_s16 | jq -r .hookSpecificOutput.updatedInput.prompt)"
-check "[S-F] 원문이 바뀐 뒤 다시 부르면 앞 요청은 줄 없이 superseded, 새 요청의 프롬프트는 새 원문만" "[ $rc -eq 8 ] && [ \"\$(jq -r .status '$q16')\" = superseded ] && [ '$i16' != \"\$(jq -r .id '$q16')\" ] && printf '%s' \"\$up16\" | grep -q 'NEW-16' && ! printf '%s' \"\$up16\" | grep -q 'OLD-16' && [ -z \"\$(rows S-16)\" ]"
+"$VF" --criteria "$V/crit16.txt" S-16 >/dev/null 2>&1
+printf '[배정] S-16\n수용 기준: 새 기준 NEW-16\n' >"$V/crit16.txt"; i16="$("$VF" --criteria "$V/crit16.txt" S-16 2>&1 | req_id)"; called "$i16" s16
+t="$(for i in 24 25 26 27 09 11 18 16; do echo "$i $(rows "S-$i")$(jq -r .status "$D"/agent-verify/hv.worker-13.S-$i.*.json | LC_ALL=C sort | tr '\n' ' ')"; done | sed 's/ $//' | tr '\n' ',')"
+[ "$t" = '24 ERROR done pending,25 ERROR done pending,26 ERROR ERROR done done,27 ERROR done pending,09 superseded,11 ISSUES done,18 pending,16 running superseded,' ] || no "뒤 검사의 준비: 앞 작업들의 요청·줄이 다르다: $t"
+unset -f tres again opened called rows; unset i t i9 q9 i11 lk18 sp i16
 set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"; export HERDR_TOOL=codex
 echo "== 독립 검증 판정 보호(작업 ID, 수용 기준 출처, 패치 값)"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_integrity.py"
@@ -1185,7 +1133,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

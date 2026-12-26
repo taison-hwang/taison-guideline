@@ -1147,6 +1147,122 @@ class RequestTableCase(FellBackCase):
         self.assertEqual(([row[7] for row in self.verdicts(task)], statuses), self.PASSED[task], task)
 
 
+class ErroredCallCase(RequestTableCase):
+    """실패 이벤트 없이 Agent 호출이 끝나 도는 채로 남은 요청(표 S-M)과, 그 뒤에 이어지는 겹친 호출을 보는 시험. 표의 앞쪽 칸(TABLE)은 모두
+    지나갔다. 호출의 결과는 주 세션 기록(main_transcript)에만 남는다"""
+    TABLE = ("S-01", "S-02", "S-03", "S-17", "S-04", "S-08", "S-20", "S-21", "S-22", "S-23", "S-30", "S-31", "S-32", "S-33")
+    BEFORE = TABLE
+    PASSED = dict(RequestTableCase.PASSED, **{
+        "S-33": (["PASS"], ["done"]), "S-24": (["ERROR"], ["done", "pending"]), "S-25": (["ERROR"], ["done", "pending"]),
+        "S-26": (["ERROR", "ERROR"], ["done", "done"]), "S-27": (["ERROR"], ["done", "pending"])})
+
+    def main_transcript(self, task):
+        return self.tmp / ("main%s.jsonl" % task[2:])
+
+    def called_in_session(self, task, rid, tool_use_id):
+        """그 기록을 쓰는 주 세션이 안내대로 Agent를 불렀다"""
+        answer = self.before_tool("Agent", {"description": "d", "prompt": "herdr-verify " + rid, "subagent_type": "herdr-verifier"},
+                                  tool_use_id=tool_use_id, session_id="s1", transcript_path=str(self.main_transcript(task)))
+        self.assertEqual(self.decision(answer), "allow")
+
+    def agent_running(self, task):
+        """그 작업의 파일을 고쳐 커밋하고 만든 요청으로 Agent를 불렀다. 요청 ID를 낸다"""
+        rid = self.opened(task)
+        self.called_in_session(task, rid, "toolu_s" + task[2:])
+        return rid
+
+    def tool_result(self, task, tool_use_id, content, **is_error):
+        """주 세션 기록에 그 호출의 결과 한 줄이 남았다"""
+        block = dict({"type": "tool_result", "tool_use_id": tool_use_id, "content": content}, **is_error)
+        self.noted(task, json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, ensure_ascii=False, separators=(",", ":")))
+
+    def noted(self, task, line):
+        with open(str(self.main_transcript(task)), "a", encoding="utf-8") as main:
+            main.write(line + "\n")
+
+    def judged_by(self, hook, task):
+        """설치본의 verify-agent.py 자리에 tests/fakes/<hook>을 두고 부른 judge. 원래 것은 .real로 옆에 있다"""
+        installed_hook = self.project / ".agents/hooks/verify-agent.py"
+        real = installed_hook.with_name(installed_hook.name + ".real")
+        installed_hook.rename(real)
+        try:
+            fake(hook, installed_hook)
+            return self.judge(task)
+        finally:
+            real.replace(installed_hook)
+
+    def judged_beside_broken(self, task):
+        """요청 폴더에 읽을 수 없는 요청이 있는 채로 부른 judge"""
+        broken = self.request_file("broken")
+        broken.write_text("[1]\n")
+        try:
+            return self.judge(task)
+        finally:
+            broken.unlink()
+
+    def results_unlike_error(self, task="S-24"):
+        """그 호출의 오류로 읽으면 안 되는 줄들이 주 세션 기록에 남았다"""
+        self.noted(task, '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_s24","name":"Agent","input":{}}]}}')
+        self.noted(task, '{"깨진 줄 toolu_s24')
+        self.tool_result(task, "toolu_other", "요청의 tool_use_id toolu_s24 를 조회했다", is_error=True)
+        self.tool_result(task, "toolu_s24", "Async agent is waiting on its own background work; the result below may be interim", is_error=False)
+
+    def limit_reached(self, task="S-24"):
+        """그 호출이 모델의 사용 한도로 끝났다"""
+        self.tool_result(task, "toolu_s24", "You've hit your Fable limit · resets Dec 6, 4pm (error type rate_limit, HTTP 429)", is_error=True)
+
+    def terminated_early(self, task="S-25"):
+        """그 호출이 API 오류로 끝났다. 결과의 내용은 목록이고 is_error가 없다"""
+        self.tool_result(task, "toolu_s25", [{"type": "text", "text": "Agent terminated early due to an API error: 429"}])
+
+    def model_limits(self):
+        """한도에 닿은 모델을 적어 두는 폴더"""
+        return self.tmp / "home/.claude/herdr/model-limits"
+
+    def go_through(self, task):
+        if task in RequestTableCase.PASSED:
+            super().go_through(task)
+            return
+        if task == "S-33":
+            rid = self.called(task, "toolu_s33")
+            self.agent_stopped(rid, "toolu_s33", "WAITING")
+            self.agent_handed_back(rid, "toolu_s33", "DONE-AFTER-WAIT\n판정: PASS", before="WAITING")
+        else:
+            rid, codes = self.agent_running(task), []
+        if task == "S-24":
+            codes.append(self.judge(task)[0])
+            self.results_unlike_error()
+            codes.append(self.judge(task)[0])
+            self.limit_reached()
+            codes.append(self.judge(task)[0])
+            shutil.rmtree(str(self.model_limits()))
+            self.assertEqual(codes, [8, 8, 8])
+        elif task == "S-25":
+            self.terminated_early()
+            self.changed(task, "b")
+            self.assertEqual(self.judge(task)[0], 8)
+        elif task == "S-26":
+            codes.append(self.judged_beside_broken(task)[0])
+            self.tool_result(task, "toolu_s26", [{"type": "text", "text": None}], is_error=True)
+            codes.append(self.judge(task)[0])
+            (again,) = set(self.request_ids(task)) - {rid}
+            self.called_in_session(task, again, "toolu_s26b")
+            self.tool_result(task, "toolu_s26b", "HTTP 429", is_error=True)
+            codes.append(self.judge(task)[0])
+            self.assertEqual(codes, [2, 8, 7])
+        elif task == "S-27":
+            codes.append(self.judged_by("verify-agent-what.py", task)[0])
+            self.noted(task, SURROGATE_RESULT)
+            codes.append(self.judge(task)[0])
+            self.assertEqual(codes, [2, 8])
+        statuses = sorted(self.request(rid)["status"] for rid in self.request_ids(task))
+        self.assertEqual(([row[7] for row in self.verdicts(task)], statuses), self.PASSED[task], task)
+
+
+# 단독 대리 문자는 UTF-8로 쓸 수 없어 JSON 이스케이프 그대로 적힌다
+SURROGATE_RESULT = r'''{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s27","is_error":true,"content":"\ud800 quota"}]}}'''
+
+
 def tearDownModule():
     if RequestTableCase.strayed:
         raise AssertionError("준비가 다르다:\n" + "\n".join(RequestTableCase.strayed))
