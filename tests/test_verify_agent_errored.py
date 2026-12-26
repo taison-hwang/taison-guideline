@@ -102,7 +102,7 @@ class NotTextTest(ErroredCase):
         worktree = Path(self.request(rid)["wt"])
         self.assertEqual(self.judge("S-26")[0], 8)
         self.assertTrue(worktree.exists())
-        (again,) = set(self.request_ids("S-26")) - {rid}
+        again = self.only_request("S-26", rid)
         self.called_in_session("S-26", again, "toolu_s26b")
         self.tool_result("S-26", "toolu_s26b", "HTTP 429", is_error=True)
         code, out, err = self.judge("S-26")

@@ -1191,6 +1191,12 @@ class ErroredCallCase(RequestTableCase):
         finally:
             real.replace(installed_hook)
 
+    def only_request(self, task, *besides):
+        """그 작업의 요청 가운데 besides를 뺀 하나뿐인 것의 ID"""
+        rids = set(self.request_ids(task)) - set(besides)
+        self.assertEqual(len(rids), 1, rids)
+        return rids.pop()
+
     def judged_without_here_strings(self, task):
         """here-string의 임시 파일만 만들 수 없는 샌드박스에서 띄운 judge"""
         return self.spawn("sandbox-exec", "-p", NO_HERE_STRING_FILES, self.project / ".agents/bin/herdr-verify", *self.order(task), cwd=self.work)
@@ -1254,7 +1260,7 @@ class ErroredCallCase(RequestTableCase):
             codes.append(self.judged_beside_broken(task)[0])
             self.tool_result(task, "toolu_s26", [{"type": "text", "text": None}], is_error=True)
             codes.append(self.judge(task)[0])
-            (again,) = set(self.request_ids(task)) - {rid}
+            again = self.only_request(task, rid)
             self.called_in_session(task, again, "toolu_s26b")
             self.tool_result(task, "toolu_s26b", "HTTP 429", is_error=True)
             codes.append(self.judge(task)[0])

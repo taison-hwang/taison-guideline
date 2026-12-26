@@ -61,7 +61,7 @@ class OverlapCase(installed.ErroredCallCase):
         order.write_text("[배정] S-18 x\n수용 기준: NEW-18\n", encoding="utf-8")
         holder.process.kill()
         self.assertEqual(run.finish(), 8, run.out + run.err)
-        (rid,) = self.request_ids("S-18")
+        rid = self.only_request("S-18")
         self.assertIn('prompt "herdr-verify %s"' % rid, run.out)
         return self.request(rid)["prompt"]
 
@@ -115,11 +115,11 @@ class ReorderedTest(OverlapCase):
         order = self.write("crit16.txt", "[배정] S-16\n수용 기준: 옛 기준 OLD-16\n")
         code, out, err = self.verify("--criteria", order, "S-16")
         self.assertEqual(code, 8, out + err)
-        (old,) = self.request_ids("S-16")
+        old = self.only_request("S-16")
         order.write_text("[배정] S-16\n수용 기준: 새 기준 NEW-16\n", encoding="utf-8")
         code, out, err = self.verify("--criteria", order, "S-16")
         self.assertEqual(code, 8, out + err)
-        (new,) = set(self.request_ids("S-16")) - {old}
+        new = self.only_request("S-16", old)
         self.assertIn('prompt "herdr-verify %s"' % new, out)
         self.assertEqual(self.request(old)["status"], "superseded")
         answer = self.before_agent("herdr-verify " + new, tool_use_id="toolu_s16")
