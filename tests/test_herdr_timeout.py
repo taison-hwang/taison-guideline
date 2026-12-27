@@ -59,23 +59,6 @@ class HerdrTimeoutTest(installed.HarnessCase):
         (self.tmp / "sitecustomize.py").write_text(source, encoding="utf-8")
         return {"PYTHONPATH": str(self.tmp), "PYTHONDONTWRITEBYTECODE": "1"}
 
-    def test_setpgid_eperm_when_already_leader(self):
-        """herdr-timeout: 이미 묶음의 우두머리면 setpgid의 EPERM 뒤에도 명령 실행"""
-        env = self.python_startup("""
-import errno
-import os
-
-setpgid = os.setpgid
-def setpgid_with_eperm(pid, pgid):
-    setpgid(pid, pgid)
-    if pid == pgid == 0:
-        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
-os.setpgid = setpgid_with_eperm
-""")
-        done, _ = self.run_tool("herdr-timeout", "5", sys.executable, "-S", "-c",
-                                "import os; print(os.getpid() == os.getpgrp())", **env)
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "True\n", ""))
-
     def test_forwards_signals_received_at_fork(self):
         """herdr-timeout: fork에서 돌아온 직후 받은 TERM·INT·HUP도 명령에 전달"""
         startup = """

@@ -90,11 +90,7 @@ def main(argv):
     pid = os.fork()
     if pid == 0:
         os.close(ready)
-        try:
-            os.setpgid(0, 0)
-        except OSError:
-            if os.getpgrp() != os.getpid():
-                raise
+        os.setpgid(0, 0)
         for sig, handler in saved_handlers.items():
             signal.signal(sig, handler)
         restore_default_signals()
