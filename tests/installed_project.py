@@ -162,8 +162,9 @@ class LauncherCase(HarnessCase):
         return [line for line in lines(log) if line.startswith("run ")] if log.exists() else []
 
     def session(self, *args, program=None, cwd=None, **env):
-        return subprocess.run([str(program or self.project / ".agents/bin/herdr-session"), *args], cwd=str(cwd or self.tmp),
-                              env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        folder = str(cwd or self.tmp)  # 셸의 cd처럼 PWD도 맞춰야 herdr_lib.pwd()가 실제로 쓰일 때의 길로 간다
+        return subprocess.run([str(program or self.project / ".agents/bin/herdr-session"), *args], cwd=folder,
+                              env=dict(self.env, PWD=folder, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
 
     def dry_run(self, *args, **options):
         """성공해야 하는 --dry-run이 낸 명령 줄과 알린 글"""
@@ -278,8 +279,9 @@ class CheckCase(HarnessCase):
 
     def spawn(self, *command, cwd=None, stdin="", **env):
         """명령을 뒤에서 띄운다. 시험이 끝날 때 남아 있으면 끝낸다"""
-        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(word) for word in command], stdin, cwd=str(cwd or self.repo),
-                      env=dict(self.env, **{k: str(v) for k, v in env.items()}))
+        folder = str(cwd or self.repo)  # 셸의 cd처럼 PWD도 맞춘다(LauncherCase.session과 같다)
+        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(word) for word in command], stdin, cwd=folder,
+                      env=dict(self.env, PWD=folder, **{k: str(v) for k, v in env.items()}))
         self.runs.append(run)
         return run
 
