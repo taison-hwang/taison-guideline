@@ -27,7 +27,7 @@ class EnsureTest(installed.WatchedCase):
 
     def test_same_code(self):
         """--ensure: 같은 코드로 돌면 그대로 둠"""
-        started, moment = self.after("ensure"), self.after("ensure again")
+        started, moment = self.after("loop"), self.after("ensure again")
         (code, out, err), = moment.runs
         self.assertEqual((code, err), (0, ""), out)
         self.assertIn("이미 돈다", out)

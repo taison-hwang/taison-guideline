@@ -1323,16 +1323,16 @@ class Watching:
         self.steps = self.story()
 
     def prepare(self):
-        """역할 설정이 비고 커밋과 worktree가 있는 프로젝트, 앞서 끝난 세션·보고·검사가 적힌 장부, 비어 있는 가짜들"""
+        """커밋과 worktree가 있고 그 뒤에 역할 설정을 비운 프로젝트, 앞서 끝난 세션·보고·검사가 적힌 장부, 비어 있는 가짜들"""
         shutil.copytree(str(project), str(self.project), symlinks=True, ignore=shutil.ignore_patterns(".git", ".worktrees"))
-        env = self.project / ".agents/harness.env"
-        env.write_text(re.sub(r"(?m)^(HERDR_[A-Z_]*_(?:TOOL|MODEL|EFFORT))=.*$", r"\1=", read(env)), encoding="utf-8")
-        for name, value in ("HERDR_VERIFIER_TOOL", "claude"), ("HERDR_VERIFY_CODE", "0"):
-            set_setting(self.project, name, value)
         git(self.tmp, "init", "-q", "-b", "main", str(self.project))
         git(self.project, "add", "-A")
         git(self.project, "commit", "-q", "-m", "init")
         git(self.project, "worktree", "add", "-q", "docs/.worktrees/w", "-b", "w")
+        env = self.project / ".agents/harness.env"
+        env.write_text(re.sub(r"(?m)^(HERDR_[A-Z_]*_(?:TOOL|MODEL|EFFORT))=.*$", r"\1=", read(env)), encoding="utf-8")
+        for name, value in ("HERDR_VERIFIER_TOOL", "claude"), ("HERDR_VERIFY_CODE", "0"):
+            set_setting(self.project, name, value)
         for source, name in ("herdr-noted", "herdr"), ("notify-send-noted", "notify-send"), ("hc-watched", "hc"):
             fake(source, self.stub / name)
         self.world.mkdir()
@@ -1429,6 +1429,18 @@ class Watching:
         path = self.handoff / "watch/pid"
         return read(path).strip() if path.exists() else ""
 
+    def written(self):
+        """인계 폴더의 모든 파일(경로 → 글). 감시 루프가 도는 동안에도 부르므로, 훑는 사이에 사라진 파일은 없는 것으로 본다"""
+        files = {}
+        for folder, _, names in os.walk(str(self.handoff)):
+            for name in names:
+                path = Path(folder) / name
+                try:
+                    files[path.relative_to(self.handoff).as_posix()] = path.read_bytes().decode("utf-8", "surrogateescape")
+                except FileNotFoundError:
+                    pass
+        return files
+
     def until(self, step):
         """그 걸음까지 지나가 그때의 Moment를 낸다. 가다가 막혔으면 그 뒤의 걸음은 모두 같은 까닭으로 실패한다"""
         while step not in self.moments:
@@ -1441,10 +1453,8 @@ class Watching:
             except Exception as error:
                 self.stuck = error
                 raise
-            files = {path.relative_to(self.handoff).as_posix(): path.read_bytes().decode("utf-8", "surrogateescape")
-                     for path in sorted(self.handoff.rglob("*")) if path.is_file()}
-            self.moments[passed] = Moment(self.hc_log.read_bytes().decode("utf-8", "surrogateescape"), read(self.notified), files, self.calls,
-                                          command_line(self.pid()), command_line(old))
+            self.moments[passed] = Moment(self.hc_log.read_bytes().decode("utf-8", "surrogateescape"), read(self.notified), self.written(),
+                                          self.calls, command_line(self.pid()), command_line(old))
         return self.moments[step]
 
     def story(self):
@@ -1554,6 +1564,8 @@ class Watching:
         version, deadline = self.handoff / "watch/loop.version", time.monotonic() + 30
         while not (version.exists() and read(version).strip()) and time.monotonic() < deadline:
             time.sleep(0.05)
+        yield "loop"
+
         self.ensure()
         yield "ensure again"
 
