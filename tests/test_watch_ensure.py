@@ -24,6 +24,7 @@ class EnsureTest(installed.WatchedCase):
         self.assertTrue(self.told().released, "%d초 안에 출력의 끝이 오지 않았다" % installed.Watching.TIMES_OUT)
         self.assertEqual(moment.runs[0][0], 0, moment.runs)
         self.assertIn("--loop", moment.loop)
+        self.assertIn("--loop", self.after("loop").loop, "띄운 감시 루프가 자리를 잡기 전에 끝났다")
 
     def test_same_code(self):
         """--ensure: 같은 코드로 돌면 그대로 둠"""
