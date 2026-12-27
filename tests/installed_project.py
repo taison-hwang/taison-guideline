@@ -1625,6 +1625,183 @@ class WatchedCase(unittest.TestCase):
         self.assertNotRegex(moment.hc, "(?m)^run")
 
 
+class Polling(Watching):
+    """감시자가 지키는 프로젝트 demo에서 상태 주기 조회(--poll)를 켜고 끝낼 때까지의 이야기 하나. Commander(t7)와 worker-1(t9)이 떠 있고
+    가짜 hc(tests/fakes/hc-polled)는 보낸 메시지만 적는다. 마지막 입력·조회의 시각과 보낸 수가 앞 걸음에서 뒤 걸음으로 이어진다"""
+
+    def prepare(self):
+        super().prepare()
+        fake("hc-polled", self.stub / "hc")
+        self.env.update(PD=str(self.world), PLOG=str(self.hc_log))
+        self.forget("sessions.tsv", "reports.tsv")
+        self.answer("t7", "done")
+        self.answer("t9", "working")
+
+    def call(self, command, *args, stdin="", **env):
+        """설치본의 명령을 저장소 루트에서 부른다(session-start.sh는 지금 폴더의 프로젝트 지침도 알린다). 낸 글은 깨졌어도 그대로 읽는다"""
+        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(self.project / ".agents" / command), *args], stdin, cwd=str(ROOT),
+                      env=dict(self.env, PWD=str(ROOT), **env))
+        self.runs.append(run)
+        self.calls.append((run.finish(), *(path.read_bytes().decode("utf-8", "surrogateescape") for path in (run._out, run._err))))
+
+    def poll(self, *args, **env):
+        self.call("bin/herdr-watch", "--poll", *args, **self.with_fakes(**env))
+
+    def turn_on(self, *args):
+        """감시 루프는 띄우지 않는다"""
+        self.poll("on", *args, HERDR_WATCH="0")
+
+    def prompted(self, role, text):
+        """그 역할의 세션에 글이 들어왔다"""
+        self.call("hooks/commander-input.sh", stdin=json.dumps({"prompt": text}, ensure_ascii=False, separators=(",", ":")) + "\n",
+                  HERDR_ROLE=role, HERDR_PROJECT="demo")
+
+    def typed(self, ago):
+        """Commander의 마지막 사용자 입력이 그 초만큼 앞이라고 적는다"""
+        self.note(".commander.input", "%d\n" % (time.time() - ago))
+
+    def transcript(self, tool, *records):
+        """Commander가 그 도구로 떠 있고 대화 기록은 records다"""
+        path = self.tmp / "cmd-transcript.jsonl"
+        self.note("sessions.tsv", "epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\t%s\tm\ts\tstartup\t%s\n" % (tool, path))
+        path.write_text("".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n" for record in records), encoding="utf-8")
+
+    def story(self):
+        """걸음을 하나씩 지나가며 그 이름을 낸다"""
+        def at(epoch):
+            return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(epoch))
+
+        def claude(epoch, content):
+            return {"type": "user", "timestamp": at(epoch), "message": {"content": content}}
+
+        def codex(epoch, text):
+            return {"type": "response_item", "timestamp": at(epoch),
+                    "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
+
+        self.poll("status")
+        yield "off"
+
+        self.turn_on("--idle", "600", "--every", "0", "목표 A 전체")
+        self.turn_on("--idle", "600", "--every", "0", "목표 A 전체")
+        self.poll("status")
+        yield "on"
+
+        self.turn_on("--every", "5m")
+        yield "bad interval"
+
+        settings = self.handoff / "watch/poll"
+        text, changed = re.subn("(?m)^p_started=.*", "p_started=%d" % (time.time() - 4000), read(settings))
+        if changed != 1:
+            raise AssertionError("p_started가 %d줄이다" % changed)
+        settings.write_text(text, encoding="utf-8")
+        self.prompted("commander", "이제 B도 해 주세요")
+        yield "typed"
+
+        self.note(".commander.input", "1\n")
+        for role, text in (("commander", '<hc from="t101">[완료] A-1 끝 (orchestrator t101 · 11-22 10:00)'), ("commander", "[상태 조회] 사용자 입력 없이 5분"),
+                           ("worker-1", "아무 글"), ("commander", "[차단] B-1 결정 필요 (orchestrator  · compact 0 · 11-22 10:00)"),
+                           ("commander", "이전 결정은 A (commander 2026-11-22 10:00 보냄)")):
+            self.prompted(role, text)
+        yield "relayed"
+
+        self.typed(0)
+        self.once()
+        yield "just typed"
+
+        self.typed(700)
+        self.once()
+        yield "idle"
+
+        self.once()
+        yield "unchanged"
+
+        self.note("reports.tsv", "epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n1\tt\tworker-1\ts\t완료\tA-1\tabc\t\n")
+        self.answer("t9", "done")
+        self.once()
+        yield "changed"
+
+        self.answer("t7", "working")
+        self.note("reports.tsv", "2\tt\torchestrator\ts\t차단\tB-1\t\t\n", add=True)
+        self.once()
+        self.once()
+        yield "commander busy"
+
+        self.answer("t7", "done")
+        self.once()
+        yield "commander rests"
+
+        self.typed(0)
+        self.note("reports.tsv", "3\tt\tworker-1\ts\t완료\tA-2\tabd\t\n", add=True)
+        self.once()
+        yield "typed again"
+
+        self.typed(4000)
+        self.once()
+        self.note("watch/poll.last", "%d\n" % (time.time() - 2000))
+        self.once()
+        yield "stalled"
+
+        self.answer("t9", "working")
+        self.note("pending-decisions.md", "")
+        self.once()
+        yield "decision waits"
+
+        self.forget("pending-decisions.md")
+        for locale in {}, {"LC_ALL": "en_US.ISO8859-1"}:
+            self.call("hooks/session-start.sh", stdin='{"source":"clear"}\n', HERDR_ROLE="commander", HERDR_PROJECT="demo", **locale)
+        yield "cleared"
+
+        now = int(time.time())
+        self.note(".commander.input", "%d\n" % (now - 9000))
+        self.note("reports.tsv", "9\tt\tworker-1\ts\t완료\tA-3\tabe\t\n", add=True)
+        self.transcript("claude", claude(now - 10, "그거 말고 C부터"), claude(now - 5, '<hc from="t101">[완료] A-3'),
+                        claude(now - 3, [{"type": "tool_result", "content": "x"}]))
+        self.once()
+        yield "claude typed"
+
+        self.transcript("claude", claude(now - 700, "그거 말고 C부터"), claude(now - 5, "[상태 조회] 사용자 입력 없이 5분"))
+        self.once()
+        yield "claude idle"
+
+        self.transcript("codex", codex(now - 20, "진행상황은?"), codex(now - 5, "[차단] B-2 결정 (orchestrator t101 · compact 0 · 11-22 10:00)"))
+        self.note("reports.tsv", "10\tt\tworker-1\ts\t완료\tA-4\tabf\t\n", add=True)
+        self.once()
+        yield "codex typed"
+
+        self.forget("sessions.tsv")
+        self.poll("done")
+        yield "no reason"
+
+        self.poll("done", "최종 [완료] 확인: 조건 3/3, main 1a2b3c PASS")
+        self.typed(9000)
+        self.answer("t9", "working")
+        self.once()
+        self.poll("status")
+        yield "done"
+
+
+class PolledCase(WatchedCase):
+    """상태 주기 조회 이야기(Polling)의 한 걸음을 보는 시험"""
+    _watching = []
+
+    @classmethod
+    def told(cls):
+        if not cls._watching:
+            folder = tempfile.TemporaryDirectory()
+            unittest.addModuleCleanup(folder.cleanup)
+            polling = Polling(folder.name)
+            unittest.addModuleCleanup(polling.stop_background)
+            unittest.addModuleCleanup(cls._watching.clear)
+            cls._watching.append(polling)
+        return cls._watching[0]
+
+    def sent(self, step):
+        """이야기가 시작된 뒤 그 걸음까지 hc로 보낸 메시지("받는 터미널<탭>글", 적힌 그대로)"""
+        self.after(step)
+        steps = list(self.told().moments)
+        return "".join(self.told().moments[name].hc for name in steps[:steps.index(step) + 1]).split("\n")[:-1]
+
+
 def command_line(pid):
     """그 번호로 도는 프로세스의 명령 줄. 없으면 빈 글"""
     return subprocess.run(["ps", "-o", "command=", "-p", pid], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
