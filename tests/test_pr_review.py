@@ -304,6 +304,25 @@ class ErrorTest(ReviewCase):
             "낱말만, " + last: "**REJECT**\n",
             "우리말": "최종 판정: 반려\n",
             "조건부 승인": "판정: APPROVE (지적 1을 고치면)\n",
+            "승인할 수 없음": "따라서 판정: APPROVE 할 수 없다\n",
+            "앞말이 붙은 조건부": "결론 판정: APPROVE (지적 1을 고치면)\n",
+            "승인 불가": "- **종합** 판정: APPROVE 불가 (아래 참고)\n",
+            "승인은 어렵다, " + last: "다시 보니 판정: APPROVE 는 어렵다\n",
+            "승인 철회": "따라서 판정: APPROVE 철회 — 위 지적 1 때문이다\n",
+            "붙여 쓴 보류": "따라서 판정: APPROVE(보류)\n",
+            "승인이 아님": "판정은 APPROVE가 아니다\n",
+            "백틱 뒤의 부정": "`판정: APPROVE` 할 수 없다\n",
+            "판정만 백틱": "`판정`: APPROVE 할 수 없다\n",
+            "소문자 승인의 부정": "이 PR의 판정 결과: approve 취소\n",
+            "떨어진 reject": "판정(verdict): Reject\n",
+            "판정을 reject로": "판정을 다시 reject로 바꾼다\n",
+            "앞에 온 reject": "- rejected: 이 PR의 판정이다\n",
+            "거절": "판정: 거절\n",
+            "보류": "최종 판정: 보류\n",
+            "불가": "이 PR의 판정은 불가\n",
+            "변경 요청": "판정: 변경 요청\n",
+            "변경 요청 영문": "판정: REQUEST_CHANGES\n",
+            "NOT": "| 판정 | NOT APPROVE |\n",
             "앞말이 붙은 보류": "따라서 판정: APPROVE 보류 — 지적 1 때문이다\n",
         }
         for n, (name, text) in enumerate(forms.items(), 1):
@@ -317,6 +336,8 @@ class ErrorTest(ReviewCase):
         """반려 글이 긴 줄의 뒤쪽에 있어도 ERROR 안내에 그 글이 보임"""
         self.answer("APPROVE", finding="- " + "앞말 " * 60 + "이 PR의 판정: REJECT 로 바꾼다")
         self.assertIn("이 PR의 판정: REJECT 로 바꾼다", self.ends(ERROR))
+        self.answer("APPROVE", finding="- 판정 " + "앞말 " * 60 + "그래서 reject로 바꾼다")
+        self.assertIn("그래서 reject로 바꾼다", self.ends(ERROR))
 
     def test_plain_approval(self):
         """반려 판정 글이 없는 승인은 판정이나 reject라는 말이 따로 나와도 승인으로 받음"""
@@ -324,6 +345,10 @@ class ErrorTest(ReviewCase):
 
 - 앞 리뷰의 지적 2건이 모두 고쳐졌다. 판정 읽기 시험 `test_reject_twice`가 통과한다
 - 연결이 끊기면 Promise.reject로 끝나고, 요청이 거절(rejected)되면 다시 부른다
+- 판정 근거: 보류할 것이 없고, 판정 함수의 Promise.reject 처리는 그대로다. 지적 2 판정: 고쳐짐
+- 판정 불가 항목은 없다
+- 이 PR의 **판정: APPROVE**
+- 승인(판정: APPROVE)
 - rejectUnauthorized 설정과 판정 함수, 상수 MAX_REJECT·REJECT_LIMIT·REJECTED_AT은 바뀌지 않았다
 
 판정: APPROVE""", last="막을 것이 없다.\n\n판정: APPROVE\n")
