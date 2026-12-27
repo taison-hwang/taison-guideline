@@ -303,57 +303,7 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_poll_switch.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_commander_input.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_poll_sending.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_poll_transcript.py"
-PD="$WORK/pstub.d"; mkdir -p "$WORK/pstub" "$PD"; PLOG="$WORK/hcp.log"; export PD PLOG
-# Commander t7, 워커 t9. get은 status 파일의 상태를 준다
-cp "$ROOT/tests/fakes/hc-polled" "$WORK/pstub/hc" # tests/installed_project.py의 Polling도 이 파일을 쓴다
-chmod +x "$WORK/pstub/hc"; echo done >"$PD/t7"; echo working >"$PD/t9"
-WT="$P/.agents/bin/herdr-watch"; PS="$D/watch/poll"; rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; : >"$PLOG"
-pw() { PATH="$WORK/pstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" "$@"; }
-sent() { wc -l <"$PLOG" | tr -d ' '; }
-ci() { jq -nc --arg p "$2" '{prompt:$p}' | HERDR_ROLE="$1" HERDR_PROJECT=demo "$P/.agents/hooks/commander-input.sh"; }
-pw --poll status >/dev/null
-pon() { PATH="$WORK/pstub:$PATH" HERDR_WATCH=0 HERDR_PROJECT=demo "$WT" --poll on "$@"; } # 시험은 감시 루프를 띄우지 않는다
-out1="$(pon --idle 600 --every 0 '목표 A 전체')"; out2="$(pon --idle 600 --every 0 '목표 A 전체')"
-pw --poll status >/dev/null
-pon --every 5m >/dev/null 2>&1
-set_env "s/^p_started=.*/p_started=$(($(date +%s) - 4000))/" "$PS"
-ci commander '이제 B도 해 주세요'
-echo 1 >"$D/.commander.input"
-ci commander '<hc from="t101">[완료] A-1 끝 (orchestrator t101 · 11-22 10:00)'; ci commander '[상태 조회] 사용자 입력 없이 5분'; ci worker-1 '아무 글'
-ci commander '[차단] B-1 결정 필요 (orchestrator  · compact 0 · 11-22 10:00)'; ci commander '이전 결정은 A (commander 2026-11-22 10:00 보냄)'
-date +%s >"$D/.commander.input"; pw --once
-echo $(($(date +%s) - 700)) >"$D/.commander.input"; pw --once
-pw --once 2>"$WORK/poll.err"
-printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n1\tt\tworker-1\ts\t완료\tA-1\tabc\t\n' >"$D/reports.tsv"; echo done >"$PD/t9"; pw --once
-echo working >"$PD/t7"; printf '2\tt\torchestrator\ts\t차단\tB-1\t\t\n' >>"$D/reports.tsv"; pw --once; pw --once
-echo done >"$PD/t7"; pw --once
-date +%s >"$D/.commander.input"; printf '3\tt\tworker-1\ts\t완료\tA-2\tabd\t\n' >>"$D/reports.tsv"; pw --once
-echo $(($(date +%s) - 4000)) >"$D/.commander.input"; pw --once; echo $(($(date +%s) - 2000)) >"$PS.last"; pw --once
-echo working >"$PD/t9"; : >"$D/pending-decisions.md"
-pw --once
-rm -f "$D/pending-decisions.md"
-res="$(echo '{"source":"clear"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-res_iso="$(echo '{"source":"clear"}' | LC_ALL=en_US.ISO8859-1 HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" 2>&1 | jq -r '.hookSpecificOutput.additionalContext')"
-# hook을 읽기 전에 뜬 Commander: 감시자가 대화 기록(Claude·Codex)에서 마지막 사용자 입력을 같은 규칙으로 읽는다
-iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S.000Z; }
-TR="$WORK/cmd-transcript.jsonl"; printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\tclaude\tm\ts\tstartup\t%s\n' "$TR" >"$D/sessions.tsv"
-now=$(date +%s); echo $((now - 9000)) >"$D/.commander.input"; printf '9\tt\tworker-1\ts\t완료\tA-3\tabe\t\n' >>"$D/reports.tsv"; n="$(sent)"
-{ jq -nc --arg ts "$(iso $((now - 10)))" '{type:"user",timestamp:$ts,message:{content:"그거 말고 C부터"}}'
-  jq -nc --arg ts "$(iso $((now - 5)))" '{type:"user",timestamp:$ts,message:{content:"<hc from=\"t101\">[완료] A-3"}}'
-  jq -nc --arg ts "$(iso $((now - 3)))" '{type:"user",timestamp:$ts,message:{content:[{type:"tool_result",content:"x"}]}}'; } >"$TR"
-pw --once
-{ jq -nc --arg ts "$(iso $((now - 700)))" '{type:"user",timestamp:$ts,message:{content:"그거 말고 C부터"}}'
-  jq -nc --arg ts "$(iso $((now - 5)))" '{type:"user",timestamp:$ts,message:{content:"[상태 조회] 사용자 입력 없이 5분"}}'; } >"$TR"
-pw --once
-printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\tcodex\tm\ts\tstartup\t%s\n' "$TR" >"$D/sessions.tsv"
-cx_user() { jq -nc --arg ts "$(iso "$1")" --arg t "$2" '{type:"response_item",timestamp:$ts,payload:{type:"message",role:"user",content:[{type:"input_text",text:$t}]}}'; }
-{ cx_user $((now - 20)) '진행상황은?'; cx_user $((now - 5)) '[차단] B-2 결정 (orchestrator t101 · compact 0 · 11-22 10:00)'; } >"$TR"
-printf '10\tt\tworker-1\ts\t완료\tA-4\tabf\t\n' >>"$D/reports.tsv"; pw --once
-rm -f "$D/sessions.tsv"
-pw --poll done >/dev/null 2>&1
-n="$(sent)"; pw --poll done '최종 [완료] 확인: 조건 3/3, main 1a2b3c PASS' >/dev/null; echo $(($(date +%s) - 9000)) >"$D/.commander.input"; echo working >"$PD/t9"; pw --once
-pw --poll status >/dev/null
-rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; unset PD PLOG
+rm -f "$D/reports.tsv" # 앞 절이 만든 보고 장부를 뒤 절에 넘기지 않는다
 
 echo "== 넓은 패턴 kill 막기"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_guard_kill.py"
