@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-27T14:00:00+09:00
+갱신: 2026-12-27T21:00:00+09:00
 
 ## 시작 계약: smoke 점진적 Python 이식 (2026-12-22T15:30:00+09:00)
 
@@ -27,8 +27,9 @@
 | SMOKE-PY-13(완료 4c4224f) | smoke-py | 독립 검증 서브에이전트 절의 내장 Agent 부분 가운데 이식(행 번호는 495e190의 `tests/smoke.sh`): 309행~387행(12단계 워커가 센 수 19개. 대체로 넘어간 claude, 뒤에서 도는 검증의 보류, 쓸 수 없을 때 보류, 요청 수명, 앞 판 증거 형식, 다시 부름). 자원 상한과 git 규칙은 12단계와 같고, 지연 훑기는 처음부터 3초·변형 하나의 시간 상한, 12단계 기록의 `hc.log` 줄 바로잡기 | 완료 조건 전부 | SMOKE-PY-12 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-14(완료 a94a1ae) | smoke-py | 독립 검증 서브에이전트 절의 내장 Agent 부분 뒤쪽 앞 이식(행 번호는 4c4224f의 `tests/smoke.sh`): 338행~427행(13단계 워커가 센 수 21개. 요청 상태 표의 남은 칸 S-B·S-D·S-F·S-J·S-L, 수명이 지난 요청, herdr-clean, 판정 줄 없이 멈춘 에이전트, SubagentHandback). 자원 상한과 git 규칙은 앞 단계와 같고, 지연 훑기는 자주 지나는 줄을 빼고 표본을 넓힘, 13단계 기록의 한계에 공백 줄 한 줄, 커밋 전 이미 있던 줄이 바뀌지 않았는지 확인 | 완료 조건 전부 | SMOKE-PY-13 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-15(완료 132aac1) | smoke-py | 독립 검증 서브에이전트 절의 남은 셸 검사 이식(행 번호는 a94a1ae의 `tests/smoke.sh`): 382행~478행(14단계 워커가 센 수 macOS 14·Ubuntu 13개. S-M 오류로 끝난 호출, 깨진 요청, 잠금 순서). 옮긴 뒤 이 절의 셸 준비(250~381행)를 읽는 셸 검사가 없으므로, 절 끝의 상태를 옛 판과 견준 뒤 뒤 절이 읽는 것만 만드는 준비로 줄인다. 14단계 검증자의 지적 둘(refused 이름 겹침, swapbin codex 글 중복)도 고친다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-14 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-16 | smoke-py | 감시자 절 이식(행 번호는 132aac1의 `tests/smoke.sh`): 293행 `== 감시자`부터 412행까지(15단계 워커가 센 수 약 26개. herdr-watch --once·--ensure, herdr-scope). 15단계에서 넘어온 두 가지(`test_verify_agent_fallback.py:63`의 swapbin 글 사본, 15단계 기록의 문장)도 고친다. 옛 검사가 날 출력·파일 글에서 찾던 것은 새 시험도 날 글에서 찾는다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-15 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-17 이후 | smoke-py | 후보(15단계 워커 제안, 행 번호는 132aac1): 17 = 상태 주기 조회와 사용자 입력 hook(413~499행, 약 23개), 18 = 보기 패널의 가짜 herdr를 `tests/fakes`로 옮긴 뒤 배치 부분, 19 = 보기 패널의 끼어듦·복원·--all(18·19 합쳐 132개) | | SMOKE-PY-16 | |
+| SMOKE-PY-16(완료 45996b6) | smoke-py | 감시자 절 이식(행 번호는 132aac1의 `tests/smoke.sh`): 293행 `== 감시자`부터 412행까지(15단계 워커가 센 수 약 26개. herdr-watch --once·--ensure, herdr-scope). 15단계에서 넘어온 두 가지(`test_verify_agent_fallback.py:63`의 swapbin 글 사본, 15단계 기록의 문장)도 고친다. 옛 검사가 날 출력·파일 글에서 찾던 것은 새 시험도 날 글에서 찾는다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-15 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-17 | smoke-py | 상태 주기 조회 절 이식(행 번호는 45996b6의 `tests/smoke.sh`): 301행 `== 상태 주기 조회(herdr-watch --poll)`부터 384행까지(check 줄 23개. herdr-watch --poll의 알림·다시 알리기, Commander 입력 시각, 대화 기록에서 마지막 사용자 입력 읽기). 16단계에서 넘어온 것: 쓰는 곳 없는 `CX`·`cx_used`·`codex_first`·`REFUSED` 지우기, 앞 단계 도우미가 `PWD`를 맞추지 않는 것의 영향 조사(고치는 것은 조사 결과를 보고 따로 정함). 새 시험 준비의 `harness.env`가 옛 절이 받던 것과 한 줄도 다르지 않은지 diff로 본다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-16 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-18 이후 | smoke-py | 후보(16단계 워커 제안, 행 번호는 45996b6): 18 = 보기 패널(388~829행)의 가짜 herdr를 `tests/fakes`로 옮긴 뒤 배치 부분, 19 = 보기 패널의 끼어듦·복원·--all(18·19 합쳐 132개). 그 뒤 smoke.sh에 남는 셸은 설치·갱신 절의 준비와 py_tests 호출뿐인지 확인하고 시작 계약의 끝을 사용자에게 보고 | | SMOKE-PY-17 | |
 
 ## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
 
