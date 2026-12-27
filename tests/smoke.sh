@@ -283,9 +283,6 @@ set_env 's/^\(HERDR_[A-Z]*_TOOL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_MODEL\)=.*/\1=/; s/
 
 echo "== Codex Orchestrator 기본 Astra, 한도가 차면 Sol/high"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_codex_limit.py"
-# 감시자 절이 쓰는 codex 한도 기록: 쓴 비율(%), 재설정 시각
-CX="$WORK/cxhome"; mkdir -p "$CX/sessions/2026/12/03"
-cx_used() { printf '{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":%s,"window_minutes":10080,"resets_at":%s},"secondary":null,"credits":{"has_credits":false,"balance":"0"}}}}\n' "$1" "$2" >"$CX/sessions/2026/12/03/rollout-o.jsonl"; }
 
 echo "== Claude Orchestrator 기본 Fable/medium, 한도가 차면 Opus/high"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_claude_limit.py"

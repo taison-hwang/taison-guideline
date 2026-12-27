@@ -832,7 +832,6 @@ class FellBackCase(AgentCase):
     받았고, EARLIER의 작업들이 앞서 요청을 만들었다. 판정 없이 곧바로 끝나는 codex는 refusing을 PATH로 줄 때만 쓴다"""
     # 시작 전(codex 명령 없음), 도는 중, 시작 전(codex가 판정 없이 끝남). 더 올 수 있는 것(검증 도구가 claude): V-74 시작 전에 만료, V-73 수명을 넘겨 ERROR
     EARLIER = ("V-64", "V-65", "V-77")
-    REFUSED = 'echo "codex: not logged in" >&2\nexit 1\n'
     REPORTED = False  # V-62가 앞서 [완료]를 보내 검사용 worktree와 검사 기록이 남아 있는지. 검사·정리 명령이 읽는다
 
     def setUp(self):
@@ -886,12 +885,6 @@ class FellBackCase(AgentCase):
         light = self.worktree("v80")
         self.take("V-80 등급: 경량 — 문구\n수용 기준: x\nworktree: %s\n독립 검증: x" % light)
         self.commit(light, {"l80.txt": "l80\n"})
-
-    def codex_first(self, name, script):
-        """그 bash 글을 codex로 앞세운 PATH"""
-        codex = self.write(name + "/codex", "#!/usr/bin/env bash\n" + script)
-        codex.chmod(0o755)
-        return "%s:%s" % (codex.parent, self.env["PATH"])
 
     def fake_codex_first(self, source, name, **marks):
         """tests/fakes/<source>를 codex로 앞세운 PATH"""
