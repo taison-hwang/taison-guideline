@@ -1324,16 +1324,17 @@ class Watching:
         self.steps = self.story()
 
     def prepare(self):
-        """커밋과 worktree가 있고 그 뒤에 역할 설정을 비운 프로젝트, 앞서 끝난 세션·보고·검사가 적힌 장부, 비어 있는 가짜들"""
+        """역할 설정이 비어 있고 커밋·worktree 뒤에 검증 도구도 비운 프로젝트, 앞서 끝난 세션·보고·검사가 적힌 장부, 비어 있는 가짜들"""
         shutil.copytree(str(project), str(self.project), symlinks=True, ignore=shutil.ignore_patterns(".git", ".worktrees"))
-        git(self.tmp, "init", "-q", "-b", "main", str(self.project))
-        git(self.project, "add", "-A")
-        git(self.project, "commit", "-q", "-m", "init")
-        git(self.project, "worktree", "add", "-q", "docs/.worktrees/w", "-b", "w")
         env = self.project / ".agents/harness.env"
         env.write_text(re.sub(r"(?m)^(HERDR_[A-Z_]*_(?:TOOL|MODEL|EFFORT))=.*$", r"\1=", read(env)), encoding="utf-8")
         for name, value in ("HERDR_VERIFIER_TOOL", "claude"), ("HERDR_VERIFY_CODE", "0"):
             set_setting(self.project, name, value)
+        git(self.tmp, "init", "-q", "-b", "main", str(self.project))
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-q", "-m", "init")
+        git(self.project, "worktree", "add", "-q", "docs/.worktrees/w", "-b", "w")
+        set_setting(self.project, "HERDR_VERIFIER_TOOL", "")
         for source, name in ("herdr-noted", "herdr"), ("notify-send-noted", "notify-send"), ("hc-watched", "hc"):
             fake(source, self.stub / name)
         self.world.mkdir()
@@ -1341,7 +1342,7 @@ class Watching:
         self.notified.write_text("")
         then = int(time.time()) - 60
         self.note("sessions.tsv", "epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n" + "".join(
-            "\t".join((str(then), "x", *row)) + "\n" for row in (
+            "\t".join((str(then), time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(then)), *row)) + "\n" for row in (
                 ("worker-1", "claude", "m", "s-claude", "startup", "%s/cl/s-claude.jsonl" % self.tmp, "t5"),
                 ("worker-1", "claude", "m", "s-claude", "compact", "%s/cl/s-claude.jsonl" % self.tmp, "t5"),
                 ("verifier-1", "codex", "m", "cx1", "startup", "", ""),
