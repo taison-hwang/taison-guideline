@@ -291,13 +291,18 @@ echo "== Claude Orchestrator 기본 Fable/medium, 한도가 차면 Opus/high"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_claude_limit.py"
 
 echo "== 감시자"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_restart.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_waiting.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_ensure.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_silence.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_herdr_scope.py"
+# 뒤 절들이 받는 상태를 만드는 준비
 WD="$WORK/wstub.d"; mkdir -p "$WORK/wstub" "$WD"; WLOG="$WORK/hcw.log"; export WD WLOG
 WNL="$WORK/watch-notifications.log"; export WNL
 cp "$ROOT/tests/fakes/herdr-noted" "$WORK/wstub/herdr"
 cp "$ROOT/tests/fakes/notify-send-noted" "$WORK/wstub/notify-send"
 chmod +x "$WORK/wstub/herdr" "$WORK/wstub/notify-send"
 HERDR_NOTIFY=1 PATH="$WORK/wstub:$PATH" "$P/.agents/bin/herdr-notify" "격리 시험" "실제 알림 없음" >/dev/null
-check "시험 표지는 알림 설정이 1이어도 실제 전송을 차단" "[ ! -s '$WNL' ]"
 cp "$ROOT/tests/fakes/hc-watched" "$WORK/wstub/hc"
 chmod +x "$WORK/wstub/hc"
 ms=$(($(date +%s) * 1000)); old=$((ms - 7200000))
@@ -311,82 +316,55 @@ WT="$P/.agents/bin/herdr-watch"; rm -rf "$D/watch" "$D/watch.log" "$D/pending-de
 wo() { env -u HERDR_VIEW_ANCHOR -u HERDR_PANE_ID PATH="$WORK/wstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --once; }
 date +%s >"$D/.orchestrator.clear-request" # 죽은 Orchestrator가 남긴 정리 요청
 wo
-check "재기동하면 이전 Orchestrator의 [CLEAR 요청]을 지움(재기동 메시지를 정리하지 않게)" "[ ! -f '$D/.orchestrator.clear-request' ]"
-check "holder_lost로 끝난 Orchestrator를 이전 도구로 재개와 함께 다시 띄움" "grep -q '^run --bg --json --outlive-parent --label role=orchestrator .*claude.*재개 — 이전 Orchestrator(t50)가 holder_lost로 끝나' '$WLOG' && grep -q 'worker-1(t51)' '$WLOG' && grep -q 'Orchestrator 자동 재기동' '$D/notify.log'"
-check "감시자 시험은 사용자 알림 명령을 실행하지 않음" "[ ! -s '$WNL' ] && awk -F'\t' '\$3 ~ /Orchestrator 자동 재기동/ { exit (\$2 != \"없음\") }' '$D/notify.log'"
-check "감시자가 다시 띄운 세션은 감시자를 또 띄우지 않음(환경 HERDR_WATCH=0이 harness.env보다 앞섬)" "[ ! -e '$D/watch/pid' ]"
 printf '{"terminals":[{"address":"t55","state":"finished","reason":"holder_lost","created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
 echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.2-astra","-c","model_reasoning_effort=\"xhigh\""]}' >"$WD/get.json"
 : >"$WLOG"; wo
-check "감시자 Codex 재기동은 이전 모델·effort를 보존" "grep -q '^run .* -m gpt-6.2-astra .*model_reasoning_effort=\"xhigh\"' '$WLOG'"
 cp "$D/watch/restarts" "$WORK/restarts.keep" 2>/dev/null || : >"$WORK/restarts.keep"; : >"$D/watch/restarts" # 아래 두 재기동이 시간당 상한에 걸리지 않게
 printf '{"terminals":[{"address":"t58","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
 echo '{"argv":["env","HERDR_TOOL=codex","HERDR_REQUESTED_MODEL=","HERDR_REQUESTED_EFFORT=","codex","-m","gpt-6.2-sol","-c","model_reasoning_effort=\"high\""]}' >"$WD/get.json"
 : >"$WLOG"; CODEX_HOME="$WORK/none" wo
-check "감시자: 한도 때문에 Sol로 뜬 기본값 세션은 한도가 풀리면 Astra/medium으로 다시 띄움" "grep -q '^run .* -m gpt-6.2-astra .*model_reasoning_effort=\"medium\"' '$WLOG'"
 printf '{"terminals":[{"address":"t59","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
 echo '{"argv":["env","HERDR_TOOL=codex","HERDR_REQUESTED_MODEL=","HERDR_REQUESTED_EFFORT=","codex","-m","gpt-6.2-astra","-c","model_reasoning_effort=\"medium\""]}' >"$WD/get.json"
 cx_used 97 "$(($(date +%s) + 3600))"
 : >"$WLOG"; CODEX_HOME="$CX" wo
-check "감시자: Astra 기본값 세션이 한도로 끝나면 Sol/high로 다시 띄움" "grep -q '^run .* -m gpt-6.2-sol .*model_reasoning_effort=\"high\"' '$WLOG'"
 cp "$WORK/restarts.keep" "$D/watch/restarts"
 printf '{"terminals":[{"address":"t56","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
 echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.1-terra","-c","model_reasoning_effort=\"medium\""]}' >"$WD/get.json"
 : >"$WLOG"; wo
-check "감시자 하한 미달 모델은 재시도 없이 Commander 보고로 차단" "! grep -q '^run' '$WLOG' && [ -e '$D/watch/handled.t56' ] && grep -q '\[차단\].*Terra\|\[차단\].*terra' '$D/pending-decisions.md'"
 rm -f "$D/pending-decisions.md" "$D/watch/notified"
 printf '{"terminals":[{"address":"t57","state":"finished","reason":"exited","exit_code":7,"created_ms":5,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
 : >"$WLOG"; wo
-check "Orchestrator 시작 실패는 하향 재기동 없이 Commander에 차단 보고" "! grep -q '^run' '$WLOG' && [ -e '$D/watch/handled.t57' ] && grep -q '\[차단\].*끝 코드 7' '$D/pending-decisions.md'"
 rm -f "$D/pending-decisions.md" "$D/watch/notified"
 : >"$WLOG"; wo
-check "같은 종료는 한 번만 처리" "! grep -q '^run' '$WLOG'"
 printf '{"terminals":[{"address":"t52","state":"finished","reason":"killed","signal":9,"created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
-check "hc kill은 SIGKILL로 올라가도(reason killed) 다시 띄우지 않음" "! grep -q '^run' '$WLOG'"
 printf '{"terminals":[{"address":"t54","state":"live","created_ms":5}]}\n' >"$WD/orch.all"; : >"$WLOG"; wo
-check "살아 있는 세션은 처리 끝으로 표시하지 않음" "[ ! -e '$D/watch/handled.t54' ]"
 now=$(date +%s); printf '%s\n%s\n%s\n' "$now" "$now" "$now" >>"$D/watch/restarts"
 printf '{"terminals":[{"address":"t53","state":"finished","reason":"exited","signal":9,"created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
-check "한 시간 재기동 상한을 넘으면 띄우지 않고 알림" "! grep -q '^run' '$WLOG' && grep -q '자동 재기동 중단' '$D/notify.log'"
 rm -f "$D/watch/notified"
 printf -- '- 11-13 10:00 [승인요청] D-09 배포 승인 필요 (orchestrator)\n' >"$D/pending-decisions.md"; wo
-check "Commander가 없으면 승인 대기를 [승인요청]으로 알림" "grep -q '\[승인요청\] 1건 대기(Commander 없음)' '$D/notify.log'"
 n="$(grep -c '승인요청' "$D/notify.log")"; wo
-check "다시 알리기는 HERDR_WATCH_RENOTIFY 간격" "[ \"\$(grep -c '승인요청' '$D/notify.log')\" = $n ]"
 echo '{"terminals":[{"address":"t61","state":"live","status":"done","created_ms":9}]}' >"$WD/orch.live"; echo '{"status":{"app":"claude-code","state":"done"}}' >"$WD/get.json"
 req=$(($(date +%s) - 4000)); echo "$req" >"$D/.orchestrator.clear-request"; : >"$WLOG"
 # 요청 앞의 clear, 요청 뒤의 compact, 다른 역할의 clear는 처리로 세지 않는다
 rm -f "$D/sessions.tsv"; printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n' >"$D/sessions.tsv"
 printf '%s\tt\torchestrator\tclaude\tm\ts1\tclear\t\n%s\tt\torchestrator\tclaude\tm\ts1\tcompact\t\n%s\tt\tworker-1\tclaude\tm\ts2\tclear\t\n' "$((req - 60))" "$((req + 60))" "$((req + 60))" >>"$D/sessions.tsv"
 wo
-check "처리되지 않은 [CLEAR 요청]은 감시자가 쉬는 Orchestrator를 대신 정리" "grep -qx 'keys t61 / c l e a r enter' '$WLOG' && grep -qx 'send t61 재개' '$WLOG' && [ ! -f '$D/.orchestrator.clear-request' ]"
 # Commander가 herdr-clear 없이 직접 /clear를 쳐 표시가 남은 경우: 요청 뒤 Orchestrator의 clear 기록이 있으면 다시 정리하지 않음
 echo "$req" >"$D/.orchestrator.clear-request"; : >"$WLOG"
 printf '%s\tt\torchestrator\tclaude\tm\ts3\tclear\t\n' "$((req + 30))" >>"$D/sessions.tsv"
 wo
-check "이미 정리된 [CLEAR 요청]으로 Orchestrator를 두 번 정리하지 않고 표시를 지움" "! grep -q '^keys' '$WLOG' && ! grep -q '^send' '$WLOG' && [ ! -f '$D/.orchestrator.clear-request' ] && grep -q '이미 정리돼 지움' '$D/watch.log'"
 rm -f "$D/sessions.tsv"
 echo "$(date +%s)" >"$D/.orchestrator.clear-request"; echo '{"terminals":[{"address":"t7","state":"live"}]}' >"$WD/cmd.live"; : >"$WLOG"; wo
-check "Commander가 있고 시한 전이면 감시자는 정리하지 않음" "! grep -q '^keys' '$WLOG' && [ -f '$D/.orchestrator.clear-request' ]"
-check "HERDR_WATCH=0이면 감시자를 띄우지 않음" "[ -z \"\$(HERDR_WATCH=0 '$WT' --ensure 2>&1)\" ]"
 res="$(echo '{"source":"startup"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-check "Commander가 시작하면 전하지 못한 보고를 먼저 전하게 함" "printf '%s' \"\$res\" | grep -q '전하지 못한 보고' && printf '%s' \"\$res\" | grep -q 'pending-decisions.md'"
 # --ensure가 띄운 감시자 쪽이 부른 쪽의 $() 파이프를 쥐면 부른 쪽(herdr-session·herdr-report)이 끝나지 않는다
 PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1 | cat >/dev/null & ep=$!
-for _ in $(seq 50); do kill -0 $ep 2>/dev/null || break; sleep 0.1; done
-check "--ensure는 부른 쪽의 출력 파이프를 붙잡지 않고, pid 파일은 감시 루프를 가리킴" "! kill -0 $ep 2>/dev/null && ps -o command= -p \"\$(cat '$D/watch/pid')\" | grep -q -- '--loop'"
-wait_for . "$D/watch/loop.version"; p1="$(cat "$D/watch/pid")"
+for _ in $(seq 50); do kill -0 $ep 2>/dev/null || break; sleep 0.1; done; ! kill -0 $ep 2>/dev/null || no "뒤 절의 준비: --ensure가 5초 안에 돌아오지 않았다"
+wait_for . "$D/watch/loop.version" || no "뒤 절의 준비: 감시 루프가 30초 안에 뜨지 않았다"; p1="$(cat "$D/watch/pid")"
 ens() { PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1; }
-check "--ensure: 같은 코드로 돌면 그대로 둠" "ens | grep -q '이미 돈다' && [ \"\$(cat '$D/watch/pid')\" = $p1 ]"
+ens >/dev/null
 echo 0 >"$D/watch/loop.version"; ens >/dev/null
-check "--ensure: sync로 코드가 바뀌었으면 감시자를 새로 띄움" "! kill -0 $p1 2>/dev/null && [ \"\$(cat '$D/watch/pid')\" != $p1 ] && grep -q '코드가 바뀌어 감시자를 다시 띄운다' '$D/watch.log'"
 XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --stop >/dev/null; kill $ep 2>/dev/null
-check "감시자 전체 시험에서 사용자 알림 명령 없음" "! grep -qE 'notification show|^notify-send ' '$WNL'"
 rm -rf "$D/watch" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; unset WD WLOG
-if command -v systemd-run >/dev/null && [ -S "${XDG_RUNTIME_DIR:-/x}/bus" ] && systemctl --user show-environment >/dev/null 2>&1; then
-  check "herdr-scope: 자기 scope에서 메모리 상한을 걸고 끝 코드를 넘김" "out=\$(HERDR_SCOPE=1 '$P/.agents/bin/herdr-scope' smoke 64M -- bash -c 'cat /proc/self/cgroup; exit 7'); [ \$? -eq 7 ] && printf '%s' \"\$out\" | grep -q 'herdr-smoke-.*\\.scope'"
-fi
-check "herdr-scope: HERDR_SCOPE=0이면 그대로 실행" "[ \"\$(HERDR_SCOPE=0 '$P/.agents/bin/herdr-scope' x 1G -- echo ok)\" = ok ]"
 
 echo "== 상태 주기 조회(herdr-watch --poll)"
 PD="$WORK/pstub.d"; mkdir -p "$WORK/pstub" "$PD"; PLOG="$WORK/hcp.log"; export PD PLOG
@@ -941,7 +919,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_watch_restart.py|test_watch_waiting.py|test_watch_ensure.py|test_watch_silence.py|test_herdr_scope.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"
