@@ -147,7 +147,8 @@ class RunTest(ReviewCase):
         self.assign("T-1 보완\nworktree: %s" % self.work.resolve())
         self.ends(MERGED)
         prompt = read(self.agent / "prompt.last")
-        for part in "저장 뒤 다시 읽힌다", "git diff %s %s" % (self.main_before, self.head), "APPROVE", "REJECT":
+        for part in "저장 뒤 다시 읽힌다", "git diff %s %s" % (self.main_before, self.head), *(
+                "판정, verdict, APPROVE, APPROVED, REJECT, REJECTED, CHANGES_REQUESTED, REQUEST_CHANGES, 승인, 반려, 보류, 거절, 변경 요청", "첫 줄을 REJECT로"):
             self.assertIn(part, prompt)
         self.assertNotIn(str(self.work.resolve()), prompt)
 
@@ -325,6 +326,10 @@ class ErrorTest(ReviewCase):
             "NOT": "| 판정 | NOT APPROVE |\n",
             "앞말이 붙은 보류": "따라서 판정: APPROVE 보류 — 지적 1 때문이다\n",
         }
+        self.assert_not_approval(forms, last)
+
+    def assert_not_approval(self, forms, last="마지막 메시지"):
+        """첫 줄이 승인인 기록에 그 글이 있으면(이름에 last가 있으면 마지막 메시지에) ERROR. PR에 남기지 않고 병합하지 않으며 어디인지 알림"""
         for n, (name, text) in enumerate(forms.items(), 1):
             with self.subTest(name):
                 self.answer("APPROVE", **{"last" if last in name else "finding": "- 항목 결과\n\n" + text})
@@ -336,20 +341,80 @@ class ErrorTest(ReviewCase):
         """반려 글이 긴 줄의 뒤쪽에 있어도 ERROR 안내에 그 글이 보임"""
         self.answer("APPROVE", finding="- " + "앞말 " * 60 + "이 PR의 판정: REJECT 로 바꾼다")
         self.assertIn("이 PR의 판정: REJECT 로 바꾼다", self.ends(ERROR))
-        self.answer("APPROVE", finding="- 판정 " + "앞말 " * 60 + "그래서 reject로 바꾼다")
+        self.answer("APPROVE", finding="- " + "앞말 " * 60 + "그래서 reject로 바꾼다")
         self.assertIn("그래서 reject로 바꾼다", self.ends(ERROR))
 
+    def test_error_shows_where(self):
+        """ERROR 안내에 걸린 줄의 번호와 다시 리뷰받는 방법이 나옴"""
+        self.answer("APPROVE", finding="- 항목 결과\n\n판정: APPROVE\n- 이 변경은 보류한다")
+        self.assertRegex(self.ends(ERROR), "기록에 .*6째 줄: - 이 변경은 보류한다.*다시 부르면 새로 리뷰")
+
+    def test_known_leaks(self):
+        """a54cc17에서 병합까지 간 네 꼴은 ERROR이고 병합하지 않음"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        self.assert_not_approval({text: text + "\n" for text in (
+            "판정(verdict): APPROVE 할 수 없다", "판정: 조건부 APPROVE", "판정: 승인 보류", "판정: CHANGES_REQUESTED")})
+
+    def test_judging_words_in_approval(self):
+        """승인 기록에서 판정 낱말이 든 줄은 "판정: APPROVE"와 글자까지 같지 않으면 ERROR"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        self.assert_not_approval({
+            "여는 괄호로 끝남": "판정: APPROVE (\n지적 1을 고치면)\n",
+            "닫지 않은 백틱": "`판정: APPROVE 보류\n",
+            "not으로 시작하는 낱말": "판정: nothing\n",
+            "꾸민 같은 판정": "**판정: APPROVE**\n",
+            "앞말이 붙은 같은 판정": "최종 판정: APPROVE\n",
+            "앞에 빈칸": " 판정: APPROVE\n",
+            "뒤에 빈칸": "판정: APPROVE \n",
+            "뒤에 표 칸": "판정: APPROVE |\n",
+            "소문자 같은 판정": "판정: approve\n",
+            "백틱으로 인용": "- 출력: `판정: APPROVE 보류`\n",
+            "승인하지 않음": "이 변경은 승인하지 않는다\n",
+            "보류": "병합을 보류한다\n",
+            "거절": "이 PR은 거절한다\n",
+            "변경 요청": "작성자에게 변경을 요청한다\n",
+            "변경 사항 요청": "변경 사항 요청이 있다\n",
+            "줄이 바뀐 변경 요청": "작성자에게 변경\n요청을 남긴다\n",
+            "영문 부정": "This PR is not approved\n",
+            "영문 승인 이름꼴": "I withhold approval\n",
+            "영문 판정": "Final verdict: blocked\n",
+            "영문 변경 요청": "Changes requested: fix item 1\n",
+            "영문 변경 요청 뒤바뀜": "I request changes\n",
+            "붙임표": "changes-requested\n",
+            "전각 영문": "ｖｅｒｄｉｃｔ： ｎｏ\n",
+            "글자 사이의 꾸밈": "판**정**은 나쁘다\n",
+            "글자 사이의 밑줄": "판_정_은 나쁘다\n",
+            "밑줄로 이은 변경 요청": "상태는 CHANGES_REQUESTED\n",
+            "한 글자씩 띄움": "판 정: 나쁨\n",
+            "영문 한 글자씩 띄움": "R E J E C T\n",
+            "이름의 일부": "상수 MAX_REJECT를 봤다\n",
+            "코드 블록 안": "```\nif not approved:\n```\n",
+            "표 안": "| 결과 | 반려 |\n",
+            "인용 안": "> 승인 철회\n",
+            "영문 부정, 마지막 메시지": "Not approved.\n",
+            "꾸민 같은 판정, 마지막 메시지": "끝\n\n**판정: APPROVE**\n",
+        })
+
     def test_plain_approval(self):
-        """반려 판정 글이 없는 승인은 판정이나 reject라는 말이 따로 나와도 승인으로 받음"""
+        """판정 낱말이 없는 승인은 설명과 코드 블록이 있어도, 정확한 판정 줄을 되풀이해도 승인으로 받음"""
         self.answer("APPROVE", finding="""## 항목별 결과
 
-- 앞 리뷰의 지적 2건이 모두 고쳐졌다. 판정 읽기 시험 `test_reject_twice`가 통과한다
-- 연결이 끊기면 Promise.reject로 끝나고, 요청이 거절(rejected)되면 다시 부른다
-- 판정 근거: 보류할 것이 없고, 판정 함수의 Promise.reject 처리는 그대로다. 지적 2 판정: 고쳐짐
-- 판정 불가 항목은 없다
-- 이 PR의 **판정: APPROVE**
-- 승인(판정: APPROVE)
-- rejectUnauthorized 설정과 판정 함수, 상수 MAX_REJECT·REJECT_LIMIT·REJECTED_AT은 바뀌지 않았다
+- 저장 뒤 다시 읽힌다: `python3 -m unittest test_save` 통과(`core/save.py:12`)
+- 고친 판 정상 동작. 과거 절차, 정보 류, 재판 정리, 상승 인자처럼 낱말에 걸친 글자는 상관없다
+- 변경 없이 요청을 처리하고, request가 changed 상태를 바꾸지 않는다. over dictionary 순서도 그대로다
+
+| 항목 | 결과 |
+| --- | --- |
+| 1 | 통과 |
+
+```python
+def save(path, *, retry=3):
+    return write(path) or {"ok": True}
+```
+
+```
+판정: APPROVE
+```
 
 판정: APPROVE""", last="막을 것이 없다.\n\n판정: APPROVE\n")
         self.ends(MERGED)
@@ -376,11 +441,6 @@ r.answer("REJECT", finding="판정: APPROVE")
         ((_, _, body),) = self.posted()
         self.assertEqual(body["event"], "REQUEST_CHANGES")
         self.assertIn('r.answer("REJECT", finding="판정: APPROVE")', body["body"])
-
-    def test_quoted_verdict(self):
-        """같은 판정을 되풀이하거나 보류 문구를 백틱으로 인용한 승인은 그 판정으로 받음"""
-        self.answer("APPROVE", finding="- 출력: `판정: APPROVE 보류`\n\n최종 판정: APPROVE", last="끝\n\n**판정: APPROVE**\n")
-        self.ends(MERGED)
 
     def test_time_limit(self):
         """시간 제한(HERDR_VERIFY_TIMEOUT)을 넘기면 판정을 썼어도 ERROR"""
