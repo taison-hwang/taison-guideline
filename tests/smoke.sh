@@ -301,21 +301,7 @@ rm -f "$D/sessions.tsv" # 앞 절이 만든 세션 장부를 뒤 절에 넘기�
 echo "== 상태 주기 조회(herdr-watch --poll)"
 PD="$WORK/pstub.d"; mkdir -p "$WORK/pstub" "$PD"; PLOG="$WORK/hcp.log"; export PD PLOG
 # Commander t7, 워커 t9. get은 status 파일의 상태를 준다
-cat >"$WORK/pstub/hc" <<'EOF'
-#!/usr/bin/env bash
-case "$1" in
-  ls) case "$*" in
-        *role=commander*) echo '{"terminals":[{"address":"t7","state":"live"}]}' ;;
-        *role=*) echo '{"terminals":[]}' ;;
-        *) echo '{"terminals":[{"address":"t7","state":"live"},{"address":"t9","state":"live"}]}' ;;
-      esac ;;
-  get) case "$2" in
-         t7) jq -nc --arg s "$(cat "$PD/t7")" '{address:"t7",state:"live",created_ms:1,labels:{role:"commander"},status:{app:"codex",state:$s}}' ;;
-         t9) jq -nc --arg s "$(cat "$PD/t9")" '{address:"t9",state:"live",created_ms:2,labels:{role:"worker-1"},status:{app:"claude-code",state:$s}}' ;;
-       esac ;;
-  send) printf '%s\t%s\n' "$2" "$3" >>"$PLOG" ;;
-esac
-EOF
+cp "$ROOT/tests/fakes/hc-polled" "$WORK/pstub/hc" # tests/installed_project.py의 Polling도 이 파일을 쓴다
 chmod +x "$WORK/pstub/hc"; echo done >"$PD/t7"; echo working >"$PD/t9"
 WT="$P/.agents/bin/herdr-watch"; PS="$D/watch/poll"; rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; : >"$PLOG"
 pw() { PATH="$WORK/pstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" "$@"; }
