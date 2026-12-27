@@ -26,6 +26,8 @@ class ApprovalTest(installed.WatchedCase):
         told = [sum("승인요청" in line for line in at.files["notify.log"].split("\n")) for at in (before, moment)]
         self.assertGreater(told[0], 0)
         self.assertEqual(told[1], told[0])
+        # 요청이 늘면 다시 알린다. 초 단위로 견주므로 같은 초에 늘면 알림 수만으로는 드러나지 않는다
+        self.assertEqual(moment.files["pending-decisions.md"], before.files["pending-decisions.md"])
 
     def test_commander_starts(self):
         """Commander가 시작하면 전하지 못한 보고를 먼저 전하게 함"""
