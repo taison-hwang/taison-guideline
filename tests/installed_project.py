@@ -1316,7 +1316,8 @@ class Watching:
         self.project, self.stub, self.world = self.tmp / "demo", self.tmp / "stub", self.tmp / "world"
         self.hc_log, self.notified, self.codex = self.tmp / "hc.log", self.tmp / "notified.log", self.tmp / "codex"
         self.handoff = self.tmp / "home/.claude/herdr/handoff/demo"
-        self.env = isolated_env(self.tmp / "home", WD=self.world, WLOG=self.hc_log, WNL=self.notified)
+        # 명령은 늘 tmp에서 부른다. 셸의 cd처럼 PWD도 맞춰야 herdr_lib.pwd()가 실제로 쓰일 때의 길로 간다
+        self.env = isolated_env(self.tmp / "home", WD=self.world, WLOG=self.hc_log, WNL=self.notified, PWD=self.tmp)
         self.env.pop("CODEX_HOME", None)
         self.released, self.stuck = False, None
         self.prepare()
