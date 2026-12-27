@@ -1353,10 +1353,8 @@ class Watching:
         self.note("checks.tsv", "epoch\ttime\trole\tsession_id\tsha\tresult\tseconds\tqueue_s\n1794189600\tx\tworker-9\t\t%040d\tPASS\t1\t0\n" % 0)
 
     def note(self, name, text, add=False):
-        """인계 폴더의 파일을 쓴다(없는 폴더도 만든다)"""
-        path = self.handoff / name
-        path.parent.mkdir(exist_ok=True)
-        with open(str(path), "a" if add else "w", encoding="utf-8") as file:
+        """인계 폴더의 파일을 쓴다. watch 폴더는 감시자가 만들어야 하므로 없으면 실패한다"""
+        with open(str(self.handoff / name), "a" if add else "w", encoding="utf-8") as file:
             file.write(text)
 
     def forget(self, *names):
