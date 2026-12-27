@@ -296,75 +296,7 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_waiting.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_ensure.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_silence.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_herdr_scope.py"
-# 뒤 절들이 받는 상태를 만드는 준비
-WD="$WORK/wstub.d"; mkdir -p "$WORK/wstub" "$WD"; WLOG="$WORK/hcw.log"; export WD WLOG
-WNL="$WORK/watch-notifications.log"; export WNL
-cp "$ROOT/tests/fakes/herdr-noted" "$WORK/wstub/herdr"
-cp "$ROOT/tests/fakes/notify-send-noted" "$WORK/wstub/notify-send"
-chmod +x "$WORK/wstub/herdr" "$WORK/wstub/notify-send"
-HERDR_NOTIFY=1 PATH="$WORK/wstub:$PATH" "$P/.agents/bin/herdr-notify" "격리 시험" "실제 알림 없음" >/dev/null
-cp "$ROOT/tests/fakes/hc-watched" "$WORK/wstub/hc"
-chmod +x "$WORK/wstub/hc"
-ms=$(($(date +%s) * 1000)); old=$((ms - 7200000))
-empty='{"terminals":[]}'
-echo "$empty" >"$WD/orch.live"; echo "$empty" >"$WD/cmd.live"; echo "$empty" >"$WD/cmd.all"
-printf '{"terminals":[{"address":"t49","state":"finished","reason":"holder_lost","created_ms":1,"finished_ms":%s},{"address":"t50","state":"finished","reason":"holder_lost","created_ms":2,"finished_ms":%s}]}\n' "$old" "$ms" >"$WD/orch.all"
-printf '{"terminals":[{"address":"t50","state":"finished","reason":"holder_lost","finished_ms":%s,"labels":{"role":"orchestrator"}},{"address":"t51","state":"finished","reason":"holder_lost","finished_ms":%s,"labels":{"role":"worker-1"}}]}\n' "$ms" "$ms" >"$WD/all"
-echo '{"argv":["env","HERDR_TOOL=claude","claude"]}' >"$WD/get.json"
-WT="$P/.agents/bin/herdr-watch"; rm -rf "$D/watch" "$D/watch.log" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; : >"$WLOG"; rm -f "$D/notify.log"
-: >"$WNL"
-wo() { env -u HERDR_VIEW_ANCHOR -u HERDR_PANE_ID PATH="$WORK/wstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --once; }
-date +%s >"$D/.orchestrator.clear-request" # 죽은 Orchestrator가 남긴 정리 요청
-wo
-printf '{"terminals":[{"address":"t55","state":"finished","reason":"holder_lost","created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.2-astra","-c","model_reasoning_effort=\"xhigh\""]}' >"$WD/get.json"
-: >"$WLOG"; wo
-cp "$D/watch/restarts" "$WORK/restarts.keep" 2>/dev/null || : >"$WORK/restarts.keep"; : >"$D/watch/restarts" # 아래 두 재기동이 시간당 상한에 걸리지 않게
-printf '{"terminals":[{"address":"t58","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","HERDR_REQUESTED_MODEL=","HERDR_REQUESTED_EFFORT=","codex","-m","gpt-6.2-sol","-c","model_reasoning_effort=\"high\""]}' >"$WD/get.json"
-: >"$WLOG"; CODEX_HOME="$WORK/none" wo
-printf '{"terminals":[{"address":"t59","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","HERDR_REQUESTED_MODEL=","HERDR_REQUESTED_EFFORT=","codex","-m","gpt-6.2-astra","-c","model_reasoning_effort=\"medium\""]}' >"$WD/get.json"
-cx_used 97 "$(($(date +%s) + 3600))"
-: >"$WLOG"; CODEX_HOME="$CX" wo
-cp "$WORK/restarts.keep" "$D/watch/restarts"
-printf '{"terminals":[{"address":"t56","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.1-terra","-c","model_reasoning_effort=\"medium\""]}' >"$WD/get.json"
-: >"$WLOG"; wo
-rm -f "$D/pending-decisions.md" "$D/watch/notified"
-printf '{"terminals":[{"address":"t57","state":"finished","reason":"exited","exit_code":7,"created_ms":5,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-: >"$WLOG"; wo
-rm -f "$D/pending-decisions.md" "$D/watch/notified"
-: >"$WLOG"; wo
-printf '{"terminals":[{"address":"t52","state":"finished","reason":"killed","signal":9,"created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
-printf '{"terminals":[{"address":"t54","state":"live","created_ms":5}]}\n' >"$WD/orch.all"; : >"$WLOG"; wo
-now=$(date +%s); printf '%s\n%s\n%s\n' "$now" "$now" "$now" >>"$D/watch/restarts"
-printf '{"terminals":[{"address":"t53","state":"finished","reason":"exited","signal":9,"created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
-rm -f "$D/watch/notified"
-printf -- '- 11-13 10:00 [승인요청] D-09 배포 승인 필요 (orchestrator)\n' >"$D/pending-decisions.md"; wo
-n="$(grep -c '승인요청' "$D/notify.log")"; wo
-echo '{"terminals":[{"address":"t61","state":"live","status":"done","created_ms":9}]}' >"$WD/orch.live"; echo '{"status":{"app":"claude-code","state":"done"}}' >"$WD/get.json"
-req=$(($(date +%s) - 4000)); echo "$req" >"$D/.orchestrator.clear-request"; : >"$WLOG"
-# 요청 앞의 clear, 요청 뒤의 compact, 다른 역할의 clear는 처리로 세지 않는다
-rm -f "$D/sessions.tsv"; printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n' >"$D/sessions.tsv"
-printf '%s\tt\torchestrator\tclaude\tm\ts1\tclear\t\n%s\tt\torchestrator\tclaude\tm\ts1\tcompact\t\n%s\tt\tworker-1\tclaude\tm\ts2\tclear\t\n' "$((req - 60))" "$((req + 60))" "$((req + 60))" >>"$D/sessions.tsv"
-wo
-# Commander가 herdr-clear 없이 직접 /clear를 쳐 표시가 남은 경우: 요청 뒤 Orchestrator의 clear 기록이 있으면 다시 정리하지 않음
-echo "$req" >"$D/.orchestrator.clear-request"; : >"$WLOG"
-printf '%s\tt\torchestrator\tclaude\tm\ts3\tclear\t\n' "$((req + 30))" >>"$D/sessions.tsv"
-wo
-rm -f "$D/sessions.tsv"
-echo "$(date +%s)" >"$D/.orchestrator.clear-request"; echo '{"terminals":[{"address":"t7","state":"live"}]}' >"$WD/cmd.live"; : >"$WLOG"; wo
-res="$(echo '{"source":"startup"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-# --ensure가 띄운 감시자 쪽이 부른 쪽의 $() 파이프를 쥐면 부른 쪽(herdr-session·herdr-report)이 끝나지 않는다
-PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1 | cat >/dev/null & ep=$!
-for _ in $(seq 50); do kill -0 $ep 2>/dev/null || break; sleep 0.1; done; ! kill -0 $ep 2>/dev/null || no "뒤 절의 준비: --ensure가 5초 안에 돌아오지 않았다"
-wait_for . "$D/watch/loop.version" || no "뒤 절의 준비: 감시 루프가 30초 안에 뜨지 않았다"; p1="$(cat "$D/watch/pid")"
-ens() { PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1; }
-ens >/dev/null
-echo 0 >"$D/watch/loop.version"; ens >/dev/null
-XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --stop >/dev/null; kill $ep 2>/dev/null
-rm -rf "$D/watch" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; unset WD WLOG
+rm -f "$D/sessions.tsv" # 앞 절이 만든 세션 장부를 뒤 절에 넘기지 않는다
 
 echo "== 상태 주기 조회(herdr-watch --poll)"
 PD="$WORK/pstub.d"; mkdir -p "$WORK/pstub" "$PD"; PLOG="$WORK/hcp.log"; export PD PLOG
