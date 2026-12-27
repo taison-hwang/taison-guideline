@@ -293,34 +293,12 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_claude_limit.py"
 echo "== 감시자"
 WD="$WORK/wstub.d"; mkdir -p "$WORK/wstub" "$WD"; WLOG="$WORK/hcw.log"; export WD WLOG
 WNL="$WORK/watch-notifications.log"; export WNL
-cat >"$WORK/wstub/herdr" <<'EOF'
-#!/usr/bin/env bash
-echo "herdr $*" >>"$WNL"
-EOF
-cat >"$WORK/wstub/notify-send" <<'EOF'
-#!/usr/bin/env bash
-echo "notify-send $*" >>"$WNL"
-EOF
+cp "$ROOT/tests/fakes/herdr-noted" "$WORK/wstub/herdr"
+cp "$ROOT/tests/fakes/notify-send-noted" "$WORK/wstub/notify-send"
 chmod +x "$WORK/wstub/herdr" "$WORK/wstub/notify-send"
 HERDR_NOTIFY=1 PATH="$WORK/wstub:$PATH" "$P/.agents/bin/herdr-notify" "격리 시험" "실제 알림 없음" >/dev/null
 check "시험 표지는 알림 설정이 1이어도 실제 전송을 차단" "[ ! -s '$WNL' ]"
-cat >"$WORK/wstub/hc" <<'EOF'
-#!/usr/bin/env bash
-echo "$*" >>"$WLOG"
-all=0; case "$*" in *--all*) all=1 ;; esac
-case "$1" in
-  run) echo '{"address":"t60"}' ;;
-  keys) printf '%s\tt\torchestrator\tclaude\tm\ts9\tclear\t\t%s\n' "$(date +%s)" "$2" >>"$HOME/.claude/herdr/handoff/demo/sessions.tsv" ;; # /clear가 적용되면 SessionStart hook이 남기는 줄
-  # 실제 hc처럼 ls는 시각·라벨을 주지 않고 get이 준다. get은 시험 파일의 그 터미널 줄에 get.json을 더한다
-  get) cat "$WD/orch.all" "$WD/orch.live" "$WD/cmd.all" "$WD/cmd.live" "$WD/all" 2>/dev/null |
-         jq -c --arg a "$2" '.terminals[] | select(.address == $a)' | jq -s -c --slurpfile x "$WD/get.json" 'add + $x[0]' ;;
-  ls) case "$*" in
-        *role=orchestrator*) [ $all = 1 ] && cat "$WD/orch.all" || cat "$WD/orch.live" ;;
-        *role=commander*) [ $all = 1 ] && cat "$WD/cmd.all" || cat "$WD/cmd.live" ;;
-        *) [ $all = 1 ] && cat "$WD/all" || echo '{"terminals":[]}' ;;
-      esac ;;
-esac
-EOF
+cp "$ROOT/tests/fakes/hc-watched" "$WORK/wstub/hc"
 chmod +x "$WORK/wstub/hc"
 ms=$(($(date +%s) * 1000)); old=$((ms - 7200000))
 empty='{"terminals":[]}'
