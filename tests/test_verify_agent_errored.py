@@ -123,6 +123,7 @@ class SurrogateTest(ErroredCase):
         self.noted("S-27", installed.SURROGATE_RESULT)
         self.reopened_after_error("S-27", rid)
         self.assertIn("quota", read(Path(self.request(rid)["record"])))
+        self.assertNotRegex(read(self.request_file(rid)), r"\\u[dD][89abAB]")  # jq가 읽지 못하는 요청 파일
 
 
 if __name__ == "__main__":

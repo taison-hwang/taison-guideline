@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 import installed_project as installed
-from installed_project import fake, wait_until
+from installed_project import fake, read, wait_until
 
 setUpModule, tearDownModule = installed.setUpModule, installed.tearDownModule
 
@@ -25,13 +25,14 @@ class OverlapCase(installed.ErroredCallCase):
     PASSED = dict(installed.ErroredCallCase.PASSED, **{"S-09": ([], ["superseded"]), "S-11": (["ISSUES"], ["done"]), "S-18": ([], ["pending"])})
 
     def called_under_lock(self):
-        """S-09를 부르는 사이 다른 호출이 요청 폴더의 잠금을 쥐고 그 요청을 superseded로 바꿨다. (요청 ID, 부르기 전 hook의 답)"""
+        """S-09를 부르는 사이 다른 호출이 요청 폴더의 잠금을 쥐고 그 요청을 superseded로 바꿨다. (요청 ID, 부르기 전 hook의 답, hook이 낸 글 그대로)"""
         rid, held = self.opened("S-09"), self.tmp / "held"
         holder = self.spawn(sys.executable, "-c", HOLD_LOCK, self.request_file(rid).parent, self.request_file(rid), held)
         wait_until("다른 호출이 잠금을 쥠", held.exists)
         answer = self.before_agent("herdr-verify " + rid, tool_use_id="toolu_s9")
+        said = self.runs[-1].out
         self.assertEqual(holder.finish(), 0, holder.err)
-        return rid, answer
+        return rid, answer, said
 
     def judged_while_ending(self):
         """S-11을 다시 부른 herdr-verify가 요청의 model을 읽은 직후, 그 값을 돌려받기 전에 에이전트가 ISSUES로 끝났다. 그 (끝 코드, 표준 출력, 표준 오류)"""
@@ -78,9 +79,10 @@ class OverlapCase(installed.ErroredCallCase):
 class FolderLockTest(OverlapCase):
     def test_called(self):
         """[잠금] 잠금을 쥔 쪽이 바꾼 상태(superseded)를 보고 시작을 거부(잠금 전에 본 pending으로 시작하지 않음)"""
-        rid, answer = self.called_under_lock()
+        rid, answer, said = self.called_under_lock()
         self.assertEqual(self.decision(answer), "deny")
         self.assertIn("끝난 검증 요청", answer["permissionDecisionReason"])
+        self.assertIn("끝난 검증 요청", said)  # \u로 바꿔 적지 않는다
         self.assertEqual(self.request(rid)["status"], "superseded")
 
 
@@ -116,6 +118,7 @@ class ReorderedTest(OverlapCase):
         code, out, err = self.verify("--criteria", order, "S-16")
         self.assertEqual(code, 8, out + err)
         old = self.only_request("S-16")
+        self.assertIn('"task": "S-16"', read(self.request_file(old)))  # grep으로 찾는 꼴
         order.write_text("[배정] S-16\n수용 기준: 새 기준 NEW-16\n", encoding="utf-8")
         code, out, err = self.verify("--criteria", order, "S-16")
         self.assertEqual(code, 8, out + err)
