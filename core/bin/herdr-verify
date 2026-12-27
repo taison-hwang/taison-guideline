@@ -808,16 +808,22 @@ n = h.bash_int(rounds or "0") + 1
 record = unused("%s/verify/%s-%s-%d.md" % (dir_, safe, sha[:12], n))
 wt = "%s/herdr/verify/%s/%s-%s" % (h.cache_home(), PROJECT, ROLE, safe)
 os.makedirs(os.path.dirname(wt), exist_ok=True)
-# 잠금: 같은 역할·같은 작업의 검증은 한 번에 하나만 돈다. 뒤 것은 앞 것이 끝날 때까지 기다리고 앞 것의 폴더를 지우지 않는다.
-# herdr-report가 잠금 폴더(<worktree>.lockd)의 pid로 실행과 차례 대기를 가른다.
-h.lock(wt)
 
 
 def release():
     h.unlock(wt)
 
 
+def cancelled(*_):
+    say("독립 검증을 취소했다")
+    sys.exit(143)
+
+
+# herdr-report가 잠금 폴더(<worktree>.lockd)의 pid로 실행과 차례 대기를 가른다.
+# unlock은 자기 PID일 때만 푼다. PID가 보이는 순간부터 취소할 수 있다.
 h.ExitTrap.set(release)
+signal.signal(signal.SIGTERM, cancelled)
+h.lock(wt)
 # 기다리는 동안 앞 검증이 같은 패치의 판정을 냈을 수 있다. 잠금을 쥔 뒤 다시 본다(같은 패치를 두 번 검증하지 않게)
 reuse_verdict()
 read_spec()
@@ -834,6 +840,7 @@ def remove_worktree():
         rm_rf(wt)
 
 
+term_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 h.call(["git", "worktree", "prune"], quiet_err=True)
 if os.path.exists(wt):  # 잠금을 쥐었으니 남은 폴더는 끝난 검증의 것이다
     remove_worktree()
@@ -845,17 +852,23 @@ own = "%d-%d-%d" % (os.getpid(), int(time.time()), int.from_bytes(os.urandom(2),
 h.write(wt + "/.herdr-owner", own + "\n")
 
 
-def cleanup():
+def clean_files():
     if h.cat(wt + "/.herdr-owner") == own:
         remove_worktree()
         if waitdir:
             rm_rf(waitdir)
     h.call(["git", "worktree", "prune"], quiet_err=True)
+
+
+def cleanup():
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    clean_files()
     release()
 
 
-h.ExitTrap.set(cleanup)
 out_file, last_msg, waitdir = wt + "/.herdr-verdict.md", wt + "/.herdr-last-message.md", wt + ".queue-wait"
+h.ExitTrap.set(cleanup)
+signal.pthread_sigmask(signal.SIG_SETMASK, term_mask)
 
 
 agent_tmp = wt + "/.herdr-tmp"
@@ -982,9 +995,10 @@ def wait_sh(pid):
     return h.rc_of(wait_rc(pid))
 
 
-def watchdog(apid, start):
-    """검증 세션 실행기 PID, 세션을 띄운 때. 실행 시간(경과 - 대기)이나 움직이지 않은 대기가 상한을 넘으면 끊고 이유를 남긴다"""
+def watchdog(apid, start, mask):
+    """검증 세션 실행기 PID, 세션을 띄운 때, fork 전의 신호 마스크. 실행 시간(경과 - 대기)이나 움직이지 않은 대기가 상한을 넘으면 끊고 이유를 남긴다"""
     signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     still, used = "0", "0"
     while h.alive(apid) and not os.path.exists(waitdir + "/.end"):  # 세션이 끝났으면(정리·회수 중) 더 재지 않는다
         # 감시 주기와 남은 실행·대기 예산 중 짧은 만큼 잔다(상한을 넘긴 채 주기만큼 더 돌지 않게)
@@ -1022,7 +1036,7 @@ def watchdog(apid, start):
     return 0
 
 
-def session(agent_argv):
+def session(agent_argv, mask):
     """검증 세션 실행기(따로 도는 자식 프로세스): 세션을 자기 프로세스 묶음에서 띄우고, 끝난 때를 적고, 남은 묶음을 거둔다"""
     try:
         os.chdir(wt)
@@ -1033,23 +1047,24 @@ def session(agent_argv):
     args = [BIN + "/herdr-scope", "%s-%s-verify" % (PROJECT, ROLE), E["HERDR_HEAVY_MEM_MAX"], "--", "env"] + \
         [a for v in UNSETS for a in ("-u", v)] + \
         ["ENABLE_CLAUDEAI_MCP_SERVERS=false", "HERDR_VERIFY_RECORD=" + out_file, "HERDR_QUEUE_WAIT_DIR=" + waitdir] + agent_argv
+
+    def prepare_tool():
+        os.setpgid(0, 0)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):
+            signal.signal(sig, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
     try:
         fin = open(wt + "/.herdr-prompt.md", "rb")
         fout = open(wt + "/.herdr-stdout", "wb")
         ferr = open(wt + "/.herdr-stderr", "wb")
-        p = subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr,
-                             preexec_fn=lambda: (os.setpgid(0, 0), signal.signal(signal.SIGINT, signal.SIG_DFL),
-                                                 signal.signal(signal.SIGQUIT, signal.SIG_DFL)))
+        p = subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr, preexec_fn=prepare_tool)
     except OSError as e:
         err("%s: %s" % (args[0], e.strerror))
         with open(waitdir + "/.end", "w") as fh:
             fh.write(now_f() + "\n")
         return 126 if isinstance(e, PermissionError) else 127
     c = p.pid
-    try:
-        os.setpgid(c, c)  # 부모도 묶음을 정한다: 자식이 정하기 전에 묶음째 끊어도 빠지지 않게
-    except OSError:
-        pass
     h.write(waitdir + "/.child", "%d\n" % c)
 
     def signal_group(sig):
@@ -1064,6 +1079,7 @@ def session(agent_argv):
     signal.signal(signal.SIGTERM, pass_term)
     signal.signal(signal.SIGINT, pass_term)
     signal.signal(signal.SIGALRM, lambda *_: signal_group(signal.SIGKILL))
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     r = h.rc_of(p.wait())
     signal.alarm(0)
     h.write(waitdir + "/.end", now_f() + "\n")
@@ -1073,19 +1089,13 @@ def session(agent_argv):
         _rc, o = h.capture(["ps", "-eo", "pgid=,stat="], quiet_err=True)
         return any(len(x.split()) >= 2 and x.split()[0] == str(c) and not x.split()[1].startswith("Z") for x in o.split("\n"))
     if group_alive():
-        try:
-            os.killpg(c, signal.SIGTERM)
-        except OSError:
-            pass
+        signal_group(signal.SIGTERM)
         for _ in range(50):
             if not group_alive():
                 break
             nap(0.1)
         if group_alive():
-            try:
-                os.killpg(c, signal.SIGKILL)
-            except OSError:
-                pass
+            signal_group(signal.SIGKILL)
     return r
 
 
@@ -1118,27 +1128,30 @@ def launch(agent_argv, start):
     os.makedirs(waitdir, exist_ok=True)
     h.write(waitdir + "/.queue", queue_base() + "\n")
 
+    def stop(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        wait_rc(pid)
+
     def cancel(*_):
+        signal.pthread_sigmask(signal.SIG_BLOCK, old)
         if pids["w"]:
-            try:
-                os.kill(pids["w"], signal.SIGTERM)
-            except OSError:
-                pass
-            wait_rc(pids["w"])
-        if pids["a"]:
-            try:
-                os.kill(pids["a"], signal.SIGTERM)
-            except OSError:
-                pass
-            wait_rc(pids["a"])
-        say("독립 검증을 취소했다")
-        sys.exit(143)
+            stop(pids["w"])
+        stop(pids["a"])
+        cancelled()
+
     old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    # fork 직후 Python이 자식의 신호 상태를 초기화한다. 각 프로세스가 PID와
+    # 처리기를 갖출 때까지 커널에 신호를 보류한다.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, old)
+    pids["a"] = fork(lambda: session(agent_argv, mask))
+    pids["w"] = fork(lambda: watchdog(pids["a"], start, mask))
     for s in old:
         if old[s] is not signal.SIG_IGN:
             signal.signal(s, cancel)
-    pids["a"] = fork(lambda: session(agent_argv))
-    pids["w"] = fork(lambda: watchdog(pids["a"], start))
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     ended, status = os.waitpid(-1, 0)
     if ended == pids["w"]:
         pids["w"] = 0
@@ -1152,8 +1165,7 @@ def launch(agent_argv, start):
     if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", end):
         end = now_f()
     if pids["w"]:
-        os.kill(pids["w"], signal.SIGTERM)
-        wait_rc(pids["w"])
+        stop(pids["w"])
     for s in old:
         if old[s] is not signal.SIG_IGN:
             signal.signal(s, old[s])
@@ -1248,9 +1260,11 @@ def verdict_in(path):
 
 def restore_worktree():
     """앞 실행이 남긴 변경을 지운다. clean이 지운 소유 표를 다시 넣는다: 보류(끝 코드 7)로 끝나도 이 실행이 worktree를 거둔다"""
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     h.call(["git", "-C", wt, "reset", "-q", "--hard", sha], quiet_err=True)
     h.call(["git", "-C", wt, "clean", "-qfdx"], quiet_err=True)
     h.write(wt + "/.herdr-owner", own + "\n")
+    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
 if agent:  # 내장 Agent: claude -p를 띄우지 않는다(agent_create는 늘 끝낸다)
@@ -1290,6 +1304,13 @@ while outcome.result == "ERROR" and tool == "claude" and outcome.rc != 124:
     outcome = run_agent()
     wrap_record(after=("\n--- 앞서 %s의 사용 한도로 판정 없이 끝나 %s로 다시 돌렸다. 앞 기록:\n  %s\n"
                        % (limited, model, failed.replace("\n", "\n  "))).encode("utf-8", "surrogateescape"))
+# worktree를 거두는 동안 들어온 취소도 판정을 확정하기 전에 처리한다.
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+clean_files()
+h.ExitTrap.set(release)
+signal.pthread_sigmask(signal.SIG_SETMASK, term_mask)
 h.ledger_append(dir_, "verdicts", Row(epoch=str(int(time.time())), time=h.now_iso(), role=ROLE, task=task, base=base, sha=sha, patch=patch,
                                       result=outcome.result, record=record, tool=tool, model=model, effort=effort, seconds=outcome.secs))
+release()
+h.ExitTrap.set(None)
 finish(outcome)
