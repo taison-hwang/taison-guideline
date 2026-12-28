@@ -370,7 +370,7 @@ bin/harness sync <프로젝트>
 프로젝트는 자기 하네스 사본(`.agents/`)을 고치지 않는다. 고장은 여기(하네스 원본)에서 고치고, 프로젝트는 sync로 받는다. 사본만 고치면 다음 sync에 지워지고, 같은 고장을 프로젝트마다 따로 고치게 된다.
 
 1. 고장: 막는 hook(`role-guard`, `guard-kill`)이 오류로 판단하지 못하면, 지키던 동작(편집·git 변경, kill)만 막고 나머지는 통과시킨다. `bash-guard`·`check-edit`는 뒤의 검사 관문이 다시 잡으므로 막지 않고 보고함에도 남기지 않는다. 막는 hook의 고장은 공용 보고함에 남기고, 처음 한 번 사용자에게 알린다. 세션도 하네스가 틀리면 `herdr-harness-report <출처> "<요약>"`으로 남기고, 프로젝트의 `docs/harness-errors/`에 증상·재현·원인을 자세히 기록한다.
-2. 보고함: `~/.claude/herdr/harness-inbox/<프로젝트>-<출처>-<키>.md`. 프로젝트, 하네스 판, 역할, 오류 추적과 입력 앞부분이 들어간다. 같은 고장은 다시 남은 시각만 더한다. 출처가 `model-review`인 보고는 고장이 아니라, 규칙의 전제를 점검한 기록(`.agents/config/reviewed-models.tsv`)에 없는 모델로 세션이 떴다는 알림이다. 하네스 원본이 `docs/policy/rules-and-enforcement.md`의 "모델이 바뀔 때 재점검"대로 처리한다.
+2. 보고함: `~/.claude/herdr/harness-inbox/<프로젝트>-<출처>-<키>.md`. 프로젝트, 하네스 판, 역할, 오류 추적과 입력 앞부분이 들어간다. 같은 고장은 다시 남은 시각만 더한다. 출처가 `model-review`인 보고는 고장이 아니라, 규칙의 전제를 점검한 기록(`.agents/config/reviewed-models.tsv`)에 없는 모델로 세션이 떴다는 알림이다(`herdr-harness-report --notice`. 파일 제목과 사용자 알림이 "하네스 알림"이다). 하네스 원본이 `docs/policy/rules-and-enforcement.md`의 "모델이 바뀔 때 재점검"대로 처리한다.
 3. 고치기(하네스 원본): 보고를 재현하고, 원인을 고치고, smoke에 시험을 넣고, 병합·푸시한다. 보고 파일의 `처리:` 줄을 `고침 <SHA>`로 바꿔 `harness-inbox/done/`으로 옮긴다.
 4. 수정판 알림: 그 프로젝트의 `~/.claude/herdr/handoff/<프로젝트>/harness-update.md`에 새 판, 고친 것, 실행할 명령(`<하네스 경로>/bin/harness sync <프로젝트 경로>`), 바꿔야 할 `harness.env` 값을 적는다. 그 프로젝트 Commander가 떠 있으면 `hc send`로 `[하네스 수정판] <파일 경로>`를 한 번 보낸다. 없으면 다음 시작 때 SessionStart hook이 알린다.
 5. 받기(프로젝트): Commander가 Orchestrator에 전하고, Orchestrator가 작업 경계에서 워커에게 sync와 `HARNESS-SYNC` 커밋을 배정한다. 병합되면 알림 파일을 지우고 멈췄던 작업을 다시 배정한다.

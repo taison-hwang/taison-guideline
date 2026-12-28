@@ -46,7 +46,7 @@ class HarnessInboxTest(unittest.TestCase):
         self.assertEqual(list(self.inbox.iterdir()), [path])
         version = read(installed.project / ".agents/harness.version").strip()
         self.assertRegex(version, "^[0-9a-f]")
-        for line in ("- 프로젝트: demo", "- 하네스 판: " + version, "- 요약: KeyError: x", "Traceback x", "- 처리: 접수 전"):
+        for line in ("# 하네스 고장: role-guard", "- 프로젝트: demo", "- 하네스 판: " + version, "- 요약: KeyError: x", "Traceback x", "- 처리: 접수 전"):
             self.assertIn(line, lines(path))
         self.assertTrue(any(line.startswith("- 역할·도구: worker-1") for line in lines(path)), read(path))
 
@@ -62,9 +62,18 @@ class HarnessInboxTest(unittest.TestCase):
         self.assertEqual(sorted(self.inbox.iterdir()), sorted([first, other]))
         self.assertNotEqual(first, other)
 
+    def test_notice(self):
+        """보고함: --notice로 남기면 파일 제목과 사용자 알림이 고장이 아니라 알림이다"""
+        done = self.run_tool("bin/herdr-harness-report", "--notice", "model-review", "새 모델 x")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(lines(Path(done.stdout.rstrip("\n")))[0], "# 하네스 알림: model-review")
+        (sent,) = read(self.tmp / "home/.claude/herdr/handoff/demo/notify.log").splitlines()
+        self.assertIn("[하네스 알림]", sent)
+        self.assertNotIn("고장", sent)
+
     def test_usage(self):
         """보고함: 인자가 모자라면 사용법(끝 코드 2)"""
-        for args in (["role-guard"], []):
+        for args in (["role-guard"], [], ["--notice", "role-guard"]):
             done = self.run_tool("bin/herdr-harness-report", *args)
             self.assertEqual(done.returncode, 2, args)
             self.assertIn("herdr-harness-report <출처>", done.stdout + done.stderr)

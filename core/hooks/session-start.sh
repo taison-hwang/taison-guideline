@@ -6,7 +6,6 @@
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
 import os
 import re
-import subprocess
 import sys
 import time
 
@@ -66,19 +65,24 @@ def log_session(dirp, role, source, data):
         pass
 
 
+MODEL_NAME = re.compile(r"[\w.:@/\[\]-]+")
+
+
 def report_unreviewed_model(dirp, model):
-    """모델이나 도구를 바꾸면 규칙의 전제를 다시 시험한다는 원칙이 문구로만 있어 한 번도 실행되지 않았다(2026-12-27 리뷰).
-    점검 기록(config/reviewed-models.tsv)에 없는 모델이 뜨면 하네스 원본이 알도록 보고함에 프로젝트·모델마다 한 번 남긴다."""
+    """점검 기록(config/reviewed-models.tsv)에 없는 모델은 규칙의 전제를 그 모델로 확인한 적이 없다. 하네스 원본이 알도록
+    보고함에 프로젝트·모델마다 한 번 남긴다. 보고 명령은 사용자 알림까지 보내 hook의 시간 제한(10초)을 넘길 수 있어 떼어 돌린다."""
     listed = h.read(os.path.join(h.BIN, "..", "config", "reviewed-models.tsv"), None)
-    if not model or listed is None:
+    if listed is None or not MODEL_NAME.fullmatch(model):
         return
     reviewed = [line.split("\t")[0] for line in listed.split("\n")[1:] if line and not line.startswith("#")]
     marker = os.path.join(dirp, ".model-review.%s" % h.safe(model))
-    if any(name in model for name in reviewed) or os.path.exists(marker):
+    # 같은 모델은 날짜(-20261101)·창 크기([1m])·공급자(us.anthropic.) 표기를 달고 온다. 이름이 더 이어지면 다른 모델이다
+    if any(re.search(r"(?<![\w-])%s(-\d{8})?(?![\w.-])" % re.escape(name), model) for name in reviewed) or os.path.exists(marker):
         return
-    rc, _ = h.run([os.path.join(h.BIN, "herdr-harness-report"), "model-review", "규칙 전제를 점검한 기록이 없는 모델: %s" % model],
-                  stdin=subprocess.DEVNULL)
-    if rc in (0, 3):
+    rc, _ = h.run([os.path.join(h.BIN, "herdr-detach"), "--append", os.path.join(dirp, "model-review.log"),
+                   os.path.join(h.BIN, "herdr-harness-report"), "--notice", "model-review",
+                   "규칙 전제를 점검한 기록이 없는 모델: %s" % model])
+    if rc == 0:
         try:
             h.write(marker, "")
         except OSError:
@@ -154,12 +158,13 @@ def main():
         pass
     count_compacts(dirp, role, source)
     log_session(dirp, role, source, data)
-    report_unreviewed_model(dirp, h.jq_text(data.get("model")))
     body = "".join(x + "\n" for x in role_notes(role, project, dirp))
     if source == "compact":
         body += recovery_notes(role, dirp)
     with h.external():
         print(h.jq_json({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": body}}))
+    h.flush()
+    report_unreviewed_model(dirp, h.jq_text(data.get("model")))
 
 
 if __name__ == "__main__":
