@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-28T21:35:00+09:00
+갱신: 2026-12-28T21:41:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -59,7 +59,7 @@
 | SMOKE-PY-PWD | smoke-py | worker-1·t4g | 완료(원격 main 062f7c1) | SMOKE-PY-17 | `tests/installed_project.py`의 LauncherCase.session·CheckCase.spawn이 작업 폴더를 바꿀 때 `PWD`도 맞춤(+6 -4, 코드 커밋 157854c). pwd() None 고장을 잡는 항목 Ubuntu 49→336·macOS 51→330, 옛 셸 절만 잡던 항목 112·106 → 0. 전체 smoke macOS 1012/0(062f7c1 herdr-check PASS)·Ubuntu 1017/0(157854c), 이름·순서 같음. 독립 검증 1번째 PASS(macOS 실행, Ubuntu는 기록만). 한계: "줄어드는 항목 0"은 PWD가 어긋났을 때만의 고장(D1)에서 글자 그대로는 못 지킴(decisions.tsv 12-28 05:50). 12-28 09:53 일반 push `a6b566c..062f7c1`. [기록](../progress/2026-12-28T07-26-26+0900--smoke-python-port.md) |
 | SMOKE-PY-ISO | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-PWD | PWD 조사에서 나온 시험 구멍 셋을 `tests/` 안에서 고침: test_assign_gate가 남기는 herdr-requeue, 어긋난 PWD 갈래를 겨냥한 시험, 실제 HOME으로 도는 bin/harness 호출 |
 | PERM-01 | perm-renotify | worker-1·t22(이 기계, Ubuntu) | 진행 | 없음 | 12-28 21:20 배정. worktree `docs/.worktrees/perm-renotify`, 브랜치 `fix/perm-renotify`. SMOKE-PY-ISO 줄은 다른 기계의 기록이라 이 세션이 고치지 않는다(origin/main 657a020에 ISO 커밋 2ff27ba~657a020이 이미 있음) |
-| CHK-SPEC | chk | worker-2·t28 | 진행 | 없음 | 12-28 21:33 배정. 가-1·2 스펙(문서). [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
+| CHK-SPEC | chk | worker-2·t28 | 리뷰 | 없음 | 스펙 b47a8c4(docs/chk-spec), 사용자 승인 대기(12-28 21:40). [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
 | CHK-03~07·WATCH-01·VQ-01·CLEAN-01·DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
 
 ## 대기
@@ -68,8 +68,7 @@
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-ISO | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-28 10:05 | SMOKE-PY-ISO `[완료]` | 12-28 18:00 (예측 5시간: 고침은 작지만 두 OS 전체 smoke 각 30분, 되풀이, 독립 검증 약 2시간. SMOKE-PY-PWD는 배정부터 [완료]까지 8.5시간, 그 가운데 2시간은 권한 창) | `hc get t4g --json`으로 권한 창인지 보고 `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
 | PERM-01 | 세션: worker-1(t22) 구현·전체 smoke·독립 검증 | 12-28 21:25 | PERM-01 `[완료]` | 12-29 03:30 (예측 4시간: 구현·시험 2시간, Ubuntu 전체 smoke 약 15분과 대기열, 독립 검증 최대 1시간, 실제 hc 확인. 이 기계의 지난 기록 없음) | `hc get <t> --json`으로 권한 창인지 보고 `hc read <t>`로 진행 확인 뒤 만료 다시 예측 |
-| CHK-SPEC | 세션: worker-2(t28) 스펙 작성 | 12-28 21:33 | CHK-SPEC `[완료]` | 12-29 00:30 (예측 1.5시간: 그쪽 시험 10개와 원본 관문 읽기, 문서 한 편) | `hc read`로 진행 확인 뒤 다시 예측 |
-| CHK-01·02 | 사용자 결정: CHK-SPEC 승인(12(가)·14는 12-28 21:33 받지 않음으로 결정됨) | 12-28 21:33 | Commander가 전하는 사용자 답 | 결정 없이 할 수 있는 일: PERM-01, CHK-SPEC, CHK-03·04, WATCH-01, VQ-01 | 그 일이 끝나면 Commander에 다시 알림 |
+| CHK-SPEC·CHK-01·02 | 사용자 결정: 스펙 b47a8c4(docs/chk-spec) 승인과 Q1 설정 꼴·Q2 완료 선언의 전체 PASS·Q3 일부 미실행 병합 | 12-28 21:40 | Commander가 전하는 사용자 답 | 결정 없이 할 수 있는 일: PERM-01, CHK-03·04, WATCH-01, VQ-01 | 답을 worker-2에 전해 스펙을 고치고 [완료](관문은 공용 대기열의 전체 smoke) → [병합] |
 
 ## 후속 제안(배정하지 않음)
 
