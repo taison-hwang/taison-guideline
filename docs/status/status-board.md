@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-28T22:40:00+09:00
+갱신: 2026-12-28T23:09:22+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -62,6 +62,7 @@
 | CHK-SPEC | chk | worker-2·t28 | 리뷰 | 없음 | 스펙 b47a8c4(docs/chk-spec), 사용자 승인 12-28 21:45(Q1~Q3 모두 (가)). 승인 반영 커밋과 [완료] 대기. [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
 | CHK-03 | chk | worker-2·t28 | 리뷰 | CHK-SPEC(그 브랜치 0b7c3db 위에 쌓음, CHK-SPEC 먼저 병합) | 커밋 c6b210b(feat/chk-03, 11파일), 독립 검증 1번째 PASS(Ubuntu, 권한 창 한 번 거절). 전체 smoke 대기열. 배정과 다른 점: 판별 명령에 `{base}`, 병합 뒤 주석만 이어받기는 가벼운 단계는 돎 |
 | CHK-04 | chk | worker-2·t28 | 진행 | CHK-03(그 위에 쌓음) | 12-28 22:38 배정. 가-4 실행별 임시 자리(`HERDR_RUN_TMP`), 라-2 임시 자리 쓰기 확인. worktree `docs/.worktrees/chk-04` |
+| ENV-TMP-01 | env | worker-1·t22 | 진행 | 없음(경량) | 12-28 23:10 배정. 사용자 결정 12-28 23:08: 22:05 [승인요청]의 (가). worktree `docs/.worktrees/env-tmp` |
 | CHK-01·02·05·07·06, WATCH-01, VQ-01, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
 
 ## 대기
@@ -72,7 +73,7 @@
 | PERM-01 | 검사: worker-1(t22) 5e98f6e 전체 smoke(공용 대기열 9번째, 앞에 taffice-neo 7건과 CHK-SPEC) | 12-28 21:52 | PERM-01 `[완료]` | 12-29 09:00 (예측 7시간: 앞 검사 8건이 건마다 20~90분, taffice-neo 기록 평균 좁은 20분·범위 44분·전체 87분, 이 저장소 smoke 약 15분) | `herdr-queue`로 순번 확인. 줄이 움직이면 다시 예측, 멈췄으면 `hc read t22` |
 | CHK-03 | 검사: worker-2(t28) c6b210b 전체 smoke(공용 대기열, CHK-SPEC·PERM-01 뒤) | 12-28 22:31 | CHK-03 `[완료]` | 12-29 10:00 (PERM-01 줄과 같은 근거, 한 건 더) | `herdr-queue`로 순번 확인 |
 | CHK-04 | 세션: worker-2(t28) 구현·독립 검증 | 12-28 22:38 | CHK-04 `[완료]` | 12-29 08:00 (예측 6시간: CHK-03이 배정부터 판정까지 33분이었으나 검증 세션·clean까지 닿아 넉넉히) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
-| CHK-SPEC·PERM-01·CHK-03 | 사용자 결정: /tmp 여유 1.7G로 전체 smoke가 디스크 가드(끝 코드 5)에 걸릴 것, `HERDR_CHECK_HEAVY_CMD`를 디스크 임시 폴더로 돌릴지(12-28 22:05 [승인요청]) | 12-28 22:05 | Commander가 전하는 사용자 답 | 결정 없이 할 수 있는 일: CHK-04 구현 | 답대로 워커에 경량 배정, 실패한 검사는 다시 보냄 |
+| ENV-TMP-01 | 세션: worker-1(t22) `.agents/harness.env`의 `HERDR_CHECK_HEAVY_CMD`를 디스크 임시 폴더로(사용자 결정 12-28 23:08 (가)) | 12-28 23:10 | ENV-TMP-01 `[완료]` | 12-29 01:10 (예측 30분: 한 줄 바꿈과 코드 확인, 넉넉히) | `hc read t22`. 병합 뒤 옛 명령으로 실패한 대기 검사는 워커가 다시 보냄. 가4(CHK-04)가 들어가면 `HERDR_RUN_TMP` 설정으로 바꿈 |
 | CHK-SPEC | 세션·검사: worker-2(t28) 승인 반영 커밋과 관문의 전체 smoke(공용 대기열, 앞에 taffice-neo 검사 여럿) | 12-28 21:46 | CHK-SPEC `[완료]` | 12-29 06:00 (예측 5시간: 대기열 앞 검사들이 건마다 20~90분, 이 저장소 smoke 약 15분. 근거는 herdr-queue 12-28 21:34의 9건) | `herdr-queue`로 순번, `hc read t28`로 진행 확인 뒤 다시 예측 |
 
 ## 후속 제안(배정하지 않음)
