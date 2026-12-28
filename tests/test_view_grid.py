@@ -26,13 +26,13 @@ class FirstViewTest(installed.ViewedCase):
 class GridTest(installed.ViewedCase):
     def test_other_panes_stay(self):
         """다른 탭의 보기 패널과 기준 패널은 옮기지 않음"""
-        look = self.after(("grid", 9))
+        look = self.viewed(("grid", 9))
         self.assertNotRegex(look.log, "(?m)^kill .* (w1:p1|w1:p2)$")
         self.assertEqual(look.rect("w1:p1")["width"], 216)
 
     def test_labels_and_focus(self):
         """옮긴 패널의 라벨과 포커스 유지"""
-        look = self.after(("grid", 9))
+        look = self.viewed(("grid", 9))
         self.assertEqual(len([p for p in look.labelled("hc:w-") if p["tab_id"] == "w1:t1"]), 9)
         splits = [line for line in look.log.split("\n") if line.startswith("pane split")]
         self.assertTrue(splits)
