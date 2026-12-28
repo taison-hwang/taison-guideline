@@ -786,8 +786,8 @@ class SettingTest(unittest.TestCase):
 
     def test_completion_needs_a_full_pass(self):
         """Orchestrator의 완료 선언 조건이 전체 PASS만 받고, 일부 미실행은 사용자에게 물음(S10)"""
-        text = (installed.project / ".agents/skills/running-herdr-autopilot/references/orchestrator.md").read_text(encoding="utf-8")
-        rule = next(line for line in text.split("## 8. 완료 선언", 1)[1].splitlines() if line.startswith("- 전체 검사:"))
+        text = (installed.project / ".agents/skills/running-herdr-autopilot/references/orchestrator-finish.md").read_text(encoding="utf-8")
+        rule = next(line for line in text.splitlines() if line.startswith("- 전체 검사:"))
         for word in "`범위 검사 PASS`", "`일부 미실행(통과 아님)`", "`INCOMPLETE`", "`[승인요청]`", "`PASS`":
             self.assertIn(word, rule)
 

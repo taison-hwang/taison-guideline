@@ -11,7 +11,8 @@ from installed_project import lines, read
 
 setUpModule = installed.setUpModule
 AUTOPILOT = "running-herdr-autopilot/"
-WORKER, ORCHESTRATOR, COMMANDER = (AUTOPILOT + "references/%s.md" % role for role in ("worker", "orchestrator", "commander"))
+WORKER, ORCHESTRATOR, COMMANDER, FINISH, WAITING, EVENTS = (AUTOPILOT + "references/%s.md" % name for name in (
+    "worker", "orchestrator", "commander", "orchestrator-finish", "orchestrator-waiting", "orchestrator-events"))
 TDD, CONTEXT = "implementing-with-tdd/SKILL.md", "managing-session-context/SKILL.md"
 
 
@@ -54,8 +55,9 @@ class RoleGuideTest(unittest.TestCase):
 
     def test_orchestrator_states(self):
         """Orchestrator: 말머리로만 상태 판단, 범위는 커밋으로, 완료 선언 정산"""
-        self.assert_says(ORCHESTRATOR, "작업의 상태는 말머리로만 판단한다", "범위는 보고의 요약이 아니라 커밋으로", "## 8. 완료 선언",
-                         "정산: work-plan")
+        self.assert_says(ORCHESTRATOR, "작업의 상태는 말머리로만 판단한다", "범위는 보고의 요약이 아니라 커밋으로",
+                         "[orchestrator-finish.md](orchestrator-finish.md)")
+        self.assert_says(FINISH, "정산: work-plan", headings=["# Orchestrator: 완료 선언"])
 
     def test_tdd_skill(self):
         """구현 스킬: 설계·작업 종류별·완료 근거"""
@@ -63,7 +65,7 @@ class RoleGuideTest(unittest.TestCase):
 
     def test_orchestrator_queue(self):
         """Orchestrator: 대기열 순번으로 만료, 급함은 임계 경로만"""
-        self.assert_says(ORCHESTRATOR, "herdr-queue urgent", "임계 경로에만 쓴다")
+        self.assert_says(WAITING, "herdr-queue urgent", "임계 경로에만 쓴다")
 
     def test_commander(self):
         """Commander: 실행기 세션, 전하지 못한 보고, herdr-tell, esc esc 금지"""
@@ -72,7 +74,7 @@ class RoleGuideTest(unittest.TestCase):
 
     def test_orchestrator_watch(self):
         """Orchestrator: 감시자와 자동 복구, ERROR는 판정 아님"""
-        self.assert_says(ORCHESTRATOR, "`ERROR`(검증 도구가 판정 없이 끝남)는 판정이 아니다", headings=["## 감시자와 자동 복구"])
+        self.assert_says(EVENTS, "`ERROR`(검증 도구가 판정 없이 끝남)는 판정이 아니다", headings=["## 감시자와 자동 복구"])
 
 
 if __name__ == "__main__":
