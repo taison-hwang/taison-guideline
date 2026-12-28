@@ -124,6 +124,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[정리]` | 하네스 → Orchestrator | 무관한 배정이라 워커를 `/clear`하고 같은 배정을 다시 넣었다. 다시 보내지 않는다 |
 | `[반려]` | 하네스 → Orchestrator | 무관한 배정인데 정리할 수 없어 시작하지 않았다. 이유와 다시 보내는 방법이 붙는다 |
 | `[권한 창]` | 하네스 → Orchestrator | 세션의 권한 창이 오래 떠 있다. role, 터미널, 떠 있던 시간. 그대로면 다시 온다. 할 일은 `references/orchestrator.md`의 "감시자와 자동 복구" |
+| `[워커 종료]` | 하네스 → Orchestrator | 워커가 비정상으로 끝났고(SIGKILL·OOM, `holder_lost`) `hc`가 지금 Orchestrator에 알리지 않았다. role, 터미널, 까닭. 한 번만 온다. 할 일은 `references/orchestrator.md`의 "감시자와 자동 복구" |
 | `[모델 전환]` | 하네스 → 그 세션 | 쓰던 모델의 사용 한도가 차서 바로 아래 모델로 바꿨다. 끊긴 일을 이어서 한다 |
 | `[CLEAR 요청]` | 워커 → Orchestrator, Orchestrator → Commander | 워커: 작업 중 복구가 안 되는 예외 상황. Orchestrator: 소프트 신호에 따른 자기 정리 요청 |
 | `재개` | 정리한 쪽 → 정리된 세션 | 작업 상태 파일을 읽고 이어 간다 |

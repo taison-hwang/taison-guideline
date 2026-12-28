@@ -220,7 +220,7 @@ Commander·Orchestrator를 띄우면 실행기가 hc 밖에서 감시자(`herdr-
 - 세션의 권한 창이 `HERDR_WATCH_PERMISSION`초(기본 600) 넘게 떠 있으면 `[권한 창]`을 보내고, 그대로면 `HERDR_WATCH_RENOTIFY`초마다 다시 보낸다. 창은 누르지 않는다. 받으면 `hc read <t>`로 창의 행동을 읽고 `hc keys <t> <번호>`로 답한다. 사용자 승인 기준에 드는 행동이면 승인하지 않고, 거절하거나 `[승인요청]`으로 올린다. 답과 이유를 결정 기록에 남긴다.
 - `hc kill`이나 정상 종료는 사용자·Commander의 뜻으로 보고 다시 띄우지 않는다. 상태는 `herdr-watch --status`, 기록은 `~/.claude/herdr/handoff/<프로젝트>/watch.log`다.
 
-세션은 각자 systemd 사용자 scope(cgroup)에서 돈다(`herdr-scope`). 메모리가 모자라면 가장 큰 세션이나 검사 하나만 끝나고 나머지는 남는다. 워커가 그렇게 끝나면 `hc`가 알린다. 그 작업은 worktree의 상태를 확인한 뒤 다시 배정한다.
+세션은 각자 systemd 사용자 scope(cgroup)에서 돈다(`herdr-scope`). 메모리가 모자라면 가장 큰 세션이나 검사 하나만 끝나고 나머지는 남는다. 워커가 그렇게 끝나면 워커를 띄운 세션에 `hc`가 `<hc>t7 exited (signal 9)…</hc>`로 알린다. Orchestrator가 다시 떠 주소가 바뀌었으면 `hc`의 알림이 오지 않으므로 감시자가 `[워커 종료]`를 한 번 보낸다. 어느 쪽이든 그 작업은 worktree의 상태를 확인한 뒤 다시 배정한다.
 
 ## 8. 완료 선언
 

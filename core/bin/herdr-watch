@@ -10,6 +10,8 @@
 #   5. 워커의 종료 보고나 세션 종료를 Orchestrator가 Commander에 전하지 않으면 유예 뒤 한 번 알린다.
 #   6. 세션의 권한 창이 HERDR_WATCH_PERMISSION초 넘게 떠 있으면 Orchestrator에 [권한 창]으로 알리고 HERDR_WATCH_RENOTIFY초마다
 #      다시 알린다. 알리기만 하고 창은 누르지 않는다.
+#   7. 워커가 비정상으로 끝났는데(1의 기준) hc가 Orchestrator에 알리지 않았으면 [워커 종료]로 한 번 알린다. hc는 워커를 띄운
+#      세션에만 알리므로 Orchestrator가 다시 떠 주소가 바뀌면 새 Orchestrator는 모른다. 다시 띄우지는 않는다.
 # hc holder와 다른 cgroup에서 돌아야 holder가 OOM으로 죽어도 남는다. systemd가 없으면 setsid로 띄운다(holder와 같이 죽을 수 있다).
 # 프로젝트에 살아 있는 세션도, 할 일도 없이 HERDR_WATCH_IDLE_EXIT초가 지나면 스스로 끝난다.
 # 기록: <handoff>/watch.log
@@ -112,6 +114,15 @@ def handled_mark(address):
     return "%s/handled.%s" % (STATE, address)
 
 
+def first_seen(t):
+    """끝난 워커의 이 종료를 처음 보면 참. 본 것을 표시한다"""
+    mark, at = "%s/worker-end.%s" % (STATE, jq_str(t["address"]).replace("/", "_")), jq_str(t["finished_ms"])
+    if h.cat(mark) == at:
+        return False
+    h.write(mark, at + "\n")
+    return True
+
+
 def notify(title, body):
     h.flush()
     try:
@@ -183,7 +194,8 @@ def enrich(text):
     vals, bad = parse_json(got)
     if bad:
         return []
-    keys = ("address", "state", "status", "status_ms", "reason", "signal", "exit_code", "created_ms", "finished_ms", "labels", "argv")
+    keys = ("address", "state", "status", "status_ms", "reason", "signal", "exit_code", "created_ms", "finished_ms", "labels", "argv",
+            "parent", "notify")
     rows = [{k: v.get(k) for k in keys} for v in vals if isinstance(v, dict)]
     return sorted(rows, key=lambda r: jq_sort_key(h.jq_alt(r["created_ms"], 0)))
 
@@ -280,26 +292,24 @@ def prev_args(t):
 
 
 def lost_with(last):
-    """같은 때(1분 안) 비정상으로 끝난 세션들: 역할(주소), …"""
+    """같은 때(1분 안) 비정상으로 끝난 세션들: [(역할(주소), 터미널)]"""
     rc, text = h.run(["hc", "ls", "--all", "--json", "--label", "project=" + PROJECT])
     vals, bad = parse_json(text)
     try:
         if bad or not vals:
-            return ""
+            return []
         fin = []
         for v in vals:
             ts = h.jq_index(v, "terminals")
             if ts is not None and not isinstance(ts, (dict, list)):
-                return ""
+                return []
             fin += [t for t in h.jq_iter_try(ts) if h.jq_index(t, "state") == "finished"]
-        out = []
         f = h.jq_alt(last.get("finished_ms"), 0)
-        for r in enrich(json.dumps({"terminals": fin})):
-            if (r.get("reason") == "holder_lost" or sigkilled(r)) and abs(h.jq_alt(r.get("finished_ms"), 0) - f) < 60000:
-                out.append("%s(%s)" % (jq_str(h.jq_alt(h.jq_index(r.get("labels"), "role"), "?")), jq_str(r.get("address"))))
-        return ", ".join(out)
+        return [("%s(%s)" % (jq_str(h.jq_alt(h.jq_index(r.get("labels"), "role"), "?")), jq_str(r.get("address"))), r)
+                for r in enrich(json.dumps({"terminals": fin}))
+                if (r.get("reason") == "holder_lost" or sigkilled(r)) and abs(h.jq_alt(r.get("finished_ms"), 0) - f) < 60000]
     except (ValueError, TypeError, h.JqError):
-        return ""
+        return []
 
 
 def exit_number(t):
@@ -345,7 +355,8 @@ def restart_args(last, task):
 
 
 def restart_orchestrator(last, addr, why):
-    lost = lost_with(last)
+    together = lost_with(last)
+    lost = ", ".join(name for name, _ in together)
     task = ("재개 — 이전 Orchestrator(%s)가 %s로 끝나 감시자(herdr-watch)가 다시 띄웠다. 같은 때 끝난 세션: %s. "
             "상태판·세션 장부·작업 계획을 읽고 이어 간다. 끝난 워커의 worktree에 커밋 안 된 변경이 있으면 이어받게 배정하고, "
             "보내지 못한 사용자 결정이 있었는지 pending-decisions.md를 확인한다." % (addr, why, lost or "없음"))
@@ -360,6 +371,8 @@ def restart_orchestrator(last, addr, why):
     rc, new = capture([BIN + "/herdr-session"] + args, cwd=ROOT, env=dict(os.environ, HERDR_WATCH="0", PWD=ROOT))
     if rc == 0:
         touch(handled_mark(addr))
+        for _, t in together:
+            first_seen(t)  # 재개 글에 적었다
         # 이전 Orchestrator의 [CLEAR 요청]은 새 세션에 해당하지 않는다(재기동 메시지를 지우지 않게)
         h.rm(DIR + "/.orchestrator.clear-request")
         log("Orchestrator(%s) %s — 다시 띄움: %s (요청 %s; 실제 화면 미확인)" % (addr, why, new, requested))
@@ -676,14 +689,28 @@ def check_poll():
         log("상태 조회: Commander(%s)에 보내지 못함" % cmd)
 
 
+def open_orchestrators(rows):
+    """글을 받을 수 있는 Orchestrator 주소들(오래된 순)"""
+    # 막힌 터미널에 글을 넣으면 그 창의 답이 될 수 있다. Orchestrator도 막혀 있으면 보내지 않고 사용자에게 알린다
+    return [jq_str(r["address"]) for r in unfinished(rows)
+            if isinstance(r["labels"], dict) and r["labels"].get("role") == "orchestrator" and status_word(r["status"]) != "blocked"]
+
+
+def tell_orchestrator(to, what, title, msg):
+    """Orchestrator에 보내고, 보내지 못하면 사용자에게 알린다"""
+    sent = bool(to) and h.hc_send(to[-1], msg)
+    log("%s — %s에 알림" % (what, "Orchestrator(%s)" % to[-1] if sent else "사용자"))
+    if not sent:
+        notify(title, msg)
+
+
 def check_permission():
     limit, t = num(E["HERDR_WATCH_PERMISSION"]), now()
     if limit <= 0:
         return
-    live = [(r["labels"].get("role"), r) for r in unfinished(enrich(hc_ls("--label", "project=" + PROJECT)[1])) if isinstance(r["labels"], dict)]
-    # 막힌 터미널에 글을 넣으면 그 창의 답이 될 수 있다. Orchestrator도 막혀 있으면 보내지 않고 사용자에게 알린다
-    to = [jq_str(r["address"]) for role, r in live if role == "orchestrator" and status_word(r["status"]) != "blocked"]
-    for role, r in live:
+    rows = enrich(hc_ls("--label", "project=" + PROJECT)[1])
+    to = open_orchestrators(rows)
+    for role, r in [(r["labels"].get("role"), r) for r in unfinished(rows) if isinstance(r["labels"], dict)]:
         status, since = r["status"], r["status_ms"]  # status_ms는 state가 바뀐 때다. 창이 풀리면 state가 바뀌므로 창마다 다르다
         if (role in (None, "commander") or type(since) is not int or not isinstance(status, dict)
                 or (status.get("state"), status.get("kind")) != ("blocked", "permission") or t - since // 1000 < limit):
@@ -697,10 +724,28 @@ def check_permission():
         who = "%s(%s)" % (role, addr)
         msg = ("[권한 창] %s의 권한 창이 %s째 떠 있다. hc read %s 로 창을 읽고 판단한다. 하네스는 창을 누르지 않는다. 그대로면 %s 뒤 다시 알린다."
                % (who, dur(t - since // 1000), addr, dur(num(E["HERDR_WATCH_RENOTIFY"]))))
-        sent = bool(to) and h.hc_send(to[-1], msg)
-        log("권한 창: %s %s째 — %s에 알림" % (who, dur(t - since // 1000), "Orchestrator(%s)" % to[-1] if sent else "사용자"))
-        if not sent:
-            notify("권한 창 대기: %s" % who, msg)
+        tell_orchestrator(to, "권한 창: %s %s째" % (who, dur(t - since // 1000)), "권한 창 대기: %s" % who, msg)
+
+
+def check_worker_end():
+    rows = enrich(hc_ls("--all", "--label", "project=" + PROJECT)[1])
+    to = open_orchestrators(rows)
+    live = [r["address"] for r in unfinished(rows) if isinstance(r["labels"], dict) and r["labels"].get("role") == "orchestrator"]
+    for r in rows:
+        role = r["labels"].get("role") if isinstance(r["labels"], dict) else None
+        if r["state"] != "finished" or not isinstance(role, str) or role in ("", "orchestrator", "commander"):
+            continue
+        why = abnormal(r)
+        if not why or type(r["finished_ms"]) is not int or not first_seen(r):
+            continue
+        # hc는 띄운 세션이 살아 있으면 그 입력창에 알린다(막혀 있으면 풀린 뒤). holder_lost도 알리는지는 확인하지 못해 보낸다
+        if r["parent"] in live and r["notify"] is True and why != "holder_lost":
+            continue
+        name = "%s(%s)" % (role, jq_str(r["address"]))
+        msg = ("[워커 종료] %s가 %s로 %s 전에 끝났다. 세션 장부에서 맡던 작업을 찾아 그 worktree의 커밋과 커밋 안 된 변경을 확인한 뒤 "
+               "다시 배정한다. 하네스는 워커를 다시 띄우지 않는다. 세션 종료는 작업 완료가 아니다."
+               % (name, why, dur(max(now() - r["finished_ms"] // 1000, 0))))
+        tell_orchestrator(to, "워커 종료: %s %s" % (name, why), "워커 종료: %s" % name, msg)
 
 
 POLL_MARKS = (".last", ".snap", ".busy", ".same")
@@ -817,6 +862,7 @@ def once():
         log("종료 보고 누락 감시 실패")
     check_poll()
     check_permission()
+    check_worker_end()
 
 
 def pid_of():

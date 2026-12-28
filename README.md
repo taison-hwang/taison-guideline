@@ -330,7 +330,7 @@ hc kill t3                                                         # 세션 끝�
 | --- | --- | --- |
 | 알림(`herdr-notify`) | Orchestrator의 `[승인요청]`·`[차단]`·`[완료]`와, Commander가 없을 때의 모든 보고를 herdr 화면 알림·데스크톱 알림·`HERDR_NOTIFY_CMD`(휴대폰 푸시 등)로 보낸다. 승인 대기에는 `[승인요청]`, 실제 진행 불가에는 `[차단]`을 쓴다 | `HERDR_NOTIFY`, `HERDR_NOTIFY_CMD`, `HERDR_NOTIFY_TAGS` |
 | 전하지 못한 보고 | Commander가 없으면 `herdr-report`가 보고를 `~/.claude/herdr/handoff/<프로젝트>/pending-decisions.md`에 남긴다. Commander가 다시 뜨면 시작하자마자 그 파일을 사용자에게 전한다 | |
-| 감시자(`herdr-watch`) | hc 밖의 systemd 사용자 서비스다. Orchestrator가 `holder_lost`·SIGKILL로 끝나면 `재개`와 함께 다시 띄우고, Commander가 없으면 다시 알리고, 처리되지 않은 `[CLEAR 요청]`을 대신 실행한다. 워커의 종료 보고·세션 종료가 Commander에 전달되지 않으면 유예 뒤 `[종료 보고 누락]`을 한 번 보낸다. 세션의 권한 창이 `HERDR_WATCH_PERMISSION`초(기본 600, 0이면 끔) 넘게 떠 있으면 Orchestrator에(없거나 막혀 있으면 사용자에게) `[권한 창]`으로 알리고 `HERDR_WATCH_RENOTIFY`초마다 다시 알린다. 창은 누르지 않는다. 세션도 할 일도 없이 6시간이 지나면 끝난다. sync로 코드가 바뀌면 다음 `--ensure`(세션 실행, `--poll on`) 때 새로 뜬다 | `HERDR_WATCH*`, `HERDR_CLEAR_TIMEOUT`, `HERDR_ENDREPORT_GRACE` |
+| 감시자(`herdr-watch`) | hc 밖의 systemd 사용자 서비스다. Orchestrator가 `holder_lost`·SIGKILL로 끝나면 `재개`와 함께 다시 띄우고, Commander가 없으면 다시 알리고, 처리되지 않은 `[CLEAR 요청]`을 대신 실행한다. 워커의 종료 보고·세션 종료가 Commander에 전달되지 않으면 유예 뒤 `[종료 보고 누락]`을 한 번 보낸다. 세션의 권한 창이 `HERDR_WATCH_PERMISSION`초(기본 600, 0이면 끔) 넘게 떠 있으면 Orchestrator에(없거나 막혀 있으면 사용자에게) `[권한 창]`으로 알리고 `HERDR_WATCH_RENOTIFY`초마다 다시 알린다. 창은 누르지 않는다. 워커가 SIGKILL(OOM 등)·`holder_lost`로 끝났는데 `hc`가 지금 Orchestrator에 알리지 않은 경우(워커를 띄운 Orchestrator가 바뀜) `[워커 종료]`로 한 번 알린다(Orchestrator가 없거나 막혀 있으면 사용자에게). 워커는 다시 띄우지 않는다. 세션도 할 일도 없이 6시간이 지나면 끝난다. sync로 코드가 바뀌면 다음 `--ensure`(세션 실행, `--poll on`) 때 새로 뜬다 | `HERDR_WATCH*`, `HERDR_CLEAR_TIMEOUT`, `HERDR_ENDREPORT_GRACE` |
 | 상태 주기 조회(`herdr-watch --poll`) | Commander가 자율주행 목표를 넘기고 켠다. 사용자 입력이 `HERDR_POLL_IDLE`초 없으면 `HERDR_POLL_EVERY`초마다 Commander에 `[상태 조회]`와 바뀐 것(상태판, 결정 요청, 새 보고, 세션 상태)을 보낸다. 사용자 입력 시각은 `commander-input.sh` hook이 남기고, hook 설정 전에 뜬 세션을 위해 보내기 직전 Commander 대화 기록(Claude·Codex)에서 같은 규칙으로 한 번 더 읽는다. hc send로 온 보고·전달(`<hc from>`, herdr-report·herdr-tell 꼬리)과 조회 자신은 세지 않는다. Commander가 일하는 중이면 미루고, 바뀐 것이 없으면 `HERDR_POLL_STALL`초가 지날 때까지 보내지 않는다. 쉼·결정 대기로는 끝나지 않고, Commander가 최종 `[완료]`를 확인한 뒤 `--poll done "<근거>"`로 끝낸다 | `HERDR_POLL_IDLE`, `HERDR_POLL_EVERY`, `HERDR_POLL_STALL` |
 | 세션별 cgroup(`herdr-scope`) | 세션·무거운 검사·검증 서브에이전트가 각자 systemd scope에서 돈다. 메모리가 모자라면 가장 큰 것 하나만 끝나고 hc holder와 나머지는 남는다. 세션 상한 기본은 30%다 | `HERDR_SESSION_MEM_MAX`, `HERDR_HEAVY_MEM_MAX` |
 | 대기열 밖 무거운 실행 막기 | 하네스 세션이 브라우저 e2e, 경로를 고르지 않은 전체 테스트, 전체 빌드·검사를 `herdr-queue` 밖에서 실행하면 hook(`bash-guard.sh`)이 막는다. 그런 명령을 담은 스크립트(`bash x.sh`, `./x.sh`)도 본다. 집중 실행은 통과한다 | `HERDR_HEAVY_GUARD` |
@@ -425,7 +425,7 @@ core/                 프로젝트에 복사되는 원본
   bin/herdr-verify    독립 검증 서브에이전트(패치별 판정, 도구 한도와 대체 도구, 워커 Claude Code + 검증 claude면 내장 Agent 요청)
   agents/             Claude Code 서브에이전트 정의(herdr-verifier: 내장 Agent 독립 검증. .claude/agents/에 놓는다)
   bin/herdr-scope     명령을 자기 systemd scope(cgroup)에서 돌린다
-  bin/herdr-watch     hc 밖 감시자(Orchestrator 재기동, Commander 부재 알림, CLEAR 대행, 종료 보고 누락, 오래 뜬 권한 창, 상태 주기 조회)
+  bin/herdr-watch     hc 밖 감시자(Orchestrator 재기동, Commander 부재 알림, CLEAR 대행, 종료 보고 누락, 오래 뜬 권한 창, 워커 비정상 종료, 상태 주기 조회)
   bin/herdr-end-report 종료 보고 누락 감시(herdr-watch가 호출)
   bin/herdr-notify    사용자 알림(herdr 화면, 데스크톱, HERDR_NOTIFY_CMD)
   bin/herdr-tell      Commander → Orchestrator 메시지. 선언된 연동 프로젝트의 Commander에도 보낼 수 있다
