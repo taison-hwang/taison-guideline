@@ -1,6 +1,28 @@
 # 작업 계획
 
-갱신: 2026-12-28T21:20:00+09:00
+갱신: 2026-12-28T21:32:00+09:00
+
+## 시작 계약: taffice-neo 하네스 반영 (2026-12-28T21:32:00+09:00)
+
+- 목표(사용자 2026-12-28, Commander 전달 21:26): taffice-neo가 자기 사본에 더한 15항목과 새 제안 6개를 항목마다 검토해 받음·고쳐서 받음·받지 않음을 정하고, 받는 것을 원본에 넣는다. 급한 것은 가의 1~4. 판정: [항목별 판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md).
+- 완료 조건: 판정에서 받기로 한 항목마다 (1) 새 설정이 비었거나 0일 때 c6e0572와 같게 움직임을 시험이 고정하고 (2) 켰을 때의 행동을 새 시험이 확인하고 (3) 결함 고침은 고치기 전 재현 출력이 있고 (4) 독립 검증 PASS 뒤 로컬 main에 들어간다. 로컬 main HEAD의 전체 `tests/smoke.sh` 실패 0. 사용자 결정 항목(12가, 14, CHK-SPEC 승인)은 결정대로 처리됐다. 사용자 승인 뒤 push하고 `~/.claude/herdr/handoff/taffice-neo/harness-update.md`를 쓴다.
+- 허용 범위: `core/`, `templates/harness.env`, `README.md`·`docs/policy`·`docs/service-plan`의 해당 설명, `tests/`의 새 시험·가짜, `docs/progress`. taffice-neo 저장소는 읽기만. taffice-neo의 값·경로·언어 도구를 원본에 넣지 않는다. 무거운 시험은 공용 대기열로만 돌린다. 워커는 둘까지. `.agents/` 사본, SMOKE-PY 작업, 원격 push·sync·[하네스 수정판] 전달(사용자 승인 뒤)은 하지 않는다.
+- 탈출 조건: 항목이 "비우면 지금과 같게"를 지킬 수 없거나, 결함이 재현되지 않거나(그 항목은 다시 판정), 재배정 2번과 재계획 뒤에도 통과하지 못하면 보고한다.
+
+| 작업 ID | 묶음 | 내용 | 수용 기준 | 의존 | 바꿀 파일·모듈 |
+| --- | --- | --- | --- | --- | --- |
+| CHK-SPEC | chk | 가-1·2(묶음 검사, 검사 정책)의 스펙: 설정 이름, 기록 낱말, 관문이 통과로 보는 것, 프로젝트 명령과의 계약(문서) | 사용자 승인 | 없음 | `docs/service-plan` |
+| CHK-03 | chk | 가-3 문서만·주석만, `!` 제외, 라-6 안내 | 완료 조건 | PERM-01 첫 [완료] | `core/bin/herdr-check`·`herdr-report`, 템플릿 |
+| CHK-04 | chk | 가-4 실행별 임시 자리(새 설정 이름), 라-2 /tmp 쓰기 확인 | 완료 조건 | CHK-03 | `herdr-check`·`herdr-verify`·`herdr_lib.py`·`herdr-clean` |
+| CHK-01 | chk | 가-1 묶음 검사 | 스펙의 수용 기준 | CHK-SPEC 승인, CHK-04 | `herdr-check`·`herdr-report`·`herdr-flow`, 스킬 문서 |
+| CHK-02 | chk | 가-2 검사 정책 | 스펙의 수용 기준 | CHK-01 | 같음 |
+| CHK-05 | chk | 나-5 병합 뒤 검사 하나만, 나-11 지워진 cwd | 완료 조건(재현 먼저) | CHK-02 | `herdr-report`·`herdr-detach`, `orchestrator.md` |
+| CHK-07 | chk | 나-7 뒤 실행 보고 다시 보내기(전달 기록은 넣지 않음) | 완료 조건(재현 먼저) | CHK-05 | `herdr-report` |
+| CHK-06 | chk | 나-6 앞 로그 남김, 라-4 대기 시간 기록 | 완료 조건 | CHK-07 | `herdr-check`·`herdr-report`·`herdr_lib.py` |
+| WATCH-01 | perm-renotify | 라-1 워커의 비정상 종료를 Orchestrator에 알림 | 완료 조건(hc가 이미 알리는지 먼저 확인) | PERM-01 | `herdr-watch` 또는 `herdr-end-report` |
+| VQ-01 | vq | 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 supersede 범위 | 완료 조건 | WATCH-01(같은 워커) | `herdr-verify`·`herdr-queue`·`verify-agent.py` |
+| CLEAN-01 | vq | 라-3 끝난 세션 임시 폴더를 후보로 보여 주기만 | 완료 조건 | VQ-01, CHK-04(같은 파일) | `herdr-clean` |
+| DOC-13 | doc | 다-13 고침 순환 규칙을 있는 규칙에 합침 | 문서 대조 | 없음(경량) | `core/skills`, `herdr-verify` 검증 지시문 |
 
 ## 시작 계약: 오래 뜬 권한 창 다시 알리기 (2026-12-28T21:20:00+09:00)
 
