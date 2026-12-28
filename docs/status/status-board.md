@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-28T23:09:22+09:00
+갱신: 2026-12-28T23:50:37+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -59,7 +59,7 @@
 | SMOKE-PY-PWD | smoke-py | worker-1·t4g | 완료(원격 main 062f7c1) | SMOKE-PY-17 | `tests/installed_project.py`의 LauncherCase.session·CheckCase.spawn이 작업 폴더를 바꿀 때 `PWD`도 맞춤(+6 -4, 코드 커밋 157854c). pwd() None 고장을 잡는 항목 Ubuntu 49→336·macOS 51→330, 옛 셸 절만 잡던 항목 112·106 → 0. 전체 smoke macOS 1012/0(062f7c1 herdr-check PASS)·Ubuntu 1017/0(157854c), 이름·순서 같음. 독립 검증 1번째 PASS(macOS 실행, Ubuntu는 기록만). 한계: "줄어드는 항목 0"은 PWD가 어긋났을 때만의 고장(D1)에서 글자 그대로는 못 지킴(decisions.tsv 12-28 05:50). 12-28 09:53 일반 push `a6b566c..062f7c1`. [기록](../progress/2026-12-28T07-26-26+0900--smoke-python-port.md) |
 | SMOKE-PY-ISO | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-PWD | PWD 조사에서 나온 시험 구멍 셋을 `tests/` 안에서 고침: test_assign_gate가 남기는 herdr-requeue, 어긋난 PWD 갈래를 겨냥한 시험, 실제 HOME으로 도는 bin/harness 호출 |
 | PERM-01 | perm-renotify | worker-1·t22(이 기계, Ubuntu) | 리뷰 | 없음 | 커밋 5e98f6e(fix/perm-renotify), 독립 검증 1번째 PASS(12-28 21:52, 실제 hc 0.1.23으로 시간·간격·풀림·다른 project 확인). 범위는 배정 안 10파일. 관문의 전체 smoke가 공용 대기열에서 대기 중이라 [완료] 전 |
-| CHK-SPEC | chk | worker-2·t28 | 리뷰 | 없음 | 스펙 b47a8c4(docs/chk-spec), 사용자 승인 12-28 21:45(Q1~Q3 모두 (가)). 승인 반영 커밋과 [완료] 대기. [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
+| CHK-SPEC | chk | worker-2·t28 | 병합 지시 | 없음 | `[완료]` 12-28 23:50 받아들임: 0b7c3db(docs/chk-spec, b47a8c4 위 승인 반영), 문서 2파일(`git diff --stat`), 검사 PASS 0b7c3db(`herdr-check --status-of`). 문서라 독립 검증 없음. 사용자 승인 12-28 21:45(Q1~Q3 (가)). `[병합]` 12-28 23:53 보냄. [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
 | CHK-03 | chk | worker-2·t28 | 리뷰 | CHK-SPEC(그 브랜치 0b7c3db 위에 쌓음, CHK-SPEC 먼저 병합) | 커밋 c6b210b(feat/chk-03, 11파일), 독립 검증 1번째 PASS(Ubuntu, 권한 창 한 번 거절). 전체 smoke 대기열. 배정과 다른 점: 판별 명령에 `{base}`, 병합 뒤 주석만 이어받기는 가벼운 단계는 돎 |
 | CHK-04 | chk | worker-2·t28 | 진행 | CHK-03(그 위에 쌓음) | 12-28 22:38 배정. 가-4 실행별 임시 자리(`HERDR_RUN_TMP`), 라-2 임시 자리 쓰기 확인. worktree `docs/.worktrees/chk-04` |
 | ENV-TMP-01 | env | worker-1·t22 | 진행 | 없음(경량) | 12-28 23:10 배정. 사용자 결정 12-28 23:08: 22:05 [승인요청]의 (가). worktree `docs/.worktrees/env-tmp` |
@@ -74,7 +74,7 @@
 | CHK-03 | 검사: worker-2(t28) c6b210b 전체 smoke(공용 대기열, CHK-SPEC·PERM-01 뒤) | 12-28 22:31 | CHK-03 `[완료]` | 12-29 10:00 (PERM-01 줄과 같은 근거, 한 건 더) | `herdr-queue`로 순번 확인 |
 | CHK-04 | 세션: worker-2(t28) 구현·독립 검증 | 12-28 22:38 | CHK-04 `[완료]` | 12-29 08:00 (예측 6시간: CHK-03이 배정부터 판정까지 33분이었으나 검증 세션·clean까지 닿아 넉넉히) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
 | ENV-TMP-01 | 사용자 결정: worker-1(t22)에 직접 답(권한 창 거절 뒤 커밋·확인을 이어 가도 되는지, 12-28 23:25 [승인요청]). 한 줄 변경은 `docs/.worktrees/env-tmp`에 미커밋 | 12-28 23:25 | 사용자가 t22에 답하고 ENV-TMP-01 `[완료]` | 결정 없이 할 수 있는 일: CHK-04 | 병합 차례(worker-1 확인, herdr-check:490-492·herdr-report:748-752): ENV-TMP-01을 main에 먼저 병합 → 옛 명령으로 줄 선 0b7c3db·5e98f6e는 `herdr-queue drop <역할> --sha`로 빼고 `herdr-report --bg`로 다시 보내게 함. c6b210b는 아직 줄에 없어 병합 뒤 새 값을 읽음. 관문은 메인 체크아웃의 harness.env를 읽으므로 rebase는 필요 없음 |
-| CHK-SPEC | 세션·검사: worker-2(t28) 승인 반영 커밋과 관문의 전체 smoke(공용 대기열, 앞에 taffice-neo 검사 여럿) | 12-28 21:46 | CHK-SPEC `[완료]` | 12-29 06:00 (예측 5시간: 대기열 앞 검사들이 건마다 20~90분, 이 저장소 smoke 약 15분. 근거는 herdr-queue 12-28 21:34의 9건) | `herdr-queue`로 순번, `hc read t28`로 진행 확인 뒤 다시 예측 |
+| CHK-SPEC | 병합: worker-2(t28) docs/chk-spec 0b7c3db를 main에 | 12-28 23:53 | `[병합완료] CHK-SPEC` | 12-29 01:00 (예측 20분: 문서 2파일 rebase·빨리 감기, worker-2는 CHK-04 검사 대기 중) | `hc read t28` |
 
 ## 후속 제안(배정하지 않음)
 
