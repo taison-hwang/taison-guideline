@@ -363,14 +363,14 @@ systemd 사용자 관리자가 없는 환경(macOS 등)에서는 cgroup을 나�
 bin/harness sync <프로젝트>
 ```
 
-스킬 5개, 실행기, hook, 단가표, `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 지침 폴더(`.agents/project/`), 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 옛 판으로 설치한 프로젝트는 첫 `sync` 때 `AGENTS.md`의 "프로젝트 규칙" 절이 `.agents/project/instructions.md`로 옮겨진다(위 "프로젝트 고유 지침"). 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
+스킬 5개, 실행기, hook, 단가표, 규칙을 점검한 모델 기록(`reviewed-models.tsv`), `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 지침 폴더(`.agents/project/`), 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 옛 판으로 설치한 프로젝트는 첫 `sync` 때 `AGENTS.md`의 "프로젝트 규칙" 절이 `.agents/project/instructions.md`로 옮겨진다(위 "프로젝트 고유 지침"). 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
 
 ### 하네스 고장 보고와 수정판 전달
 
 프로젝트는 자기 하네스 사본(`.agents/`)을 고치지 않는다. 고장은 여기(하네스 원본)에서 고치고, 프로젝트는 sync로 받는다. 사본만 고치면 다음 sync에 지워지고, 같은 고장을 프로젝트마다 따로 고치게 된다.
 
 1. 고장: 막는 hook(`role-guard`, `guard-kill`)이 오류로 판단하지 못하면, 지키던 동작(편집·git 변경, kill)만 막고 나머지는 통과시킨다. `bash-guard`·`check-edit`는 뒤의 검사 관문이 다시 잡으므로 막지 않고 보고함에도 남기지 않는다. 막는 hook의 고장은 공용 보고함에 남기고, 처음 한 번 사용자에게 알린다. 세션도 하네스가 틀리면 `herdr-harness-report <출처> "<요약>"`으로 남기고, 프로젝트의 `docs/harness-errors/`에 증상·재현·원인을 자세히 기록한다.
-2. 보고함: `~/.claude/herdr/harness-inbox/<프로젝트>-<출처>-<키>.md`. 프로젝트, 하네스 판, 역할, 오류 추적과 입력 앞부분이 들어간다. 같은 고장은 다시 남은 시각만 더한다.
+2. 보고함: `~/.claude/herdr/harness-inbox/<프로젝트>-<출처>-<키>.md`. 프로젝트, 하네스 판, 역할, 오류 추적과 입력 앞부분이 들어간다. 같은 고장은 다시 남은 시각만 더한다. 출처가 `model-review`인 보고는 고장이 아니라, 규칙의 전제를 점검한 기록(`.agents/config/reviewed-models.tsv`)에 없는 모델로 세션이 떴다는 알림이다. 하네스 원본이 `docs/policy/rules-and-enforcement.md`의 "모델이 바뀔 때 재점검"대로 처리한다.
 3. 고치기(하네스 원본): 보고를 재현하고, 원인을 고치고, smoke에 시험을 넣고, 병합·푸시한다. 보고 파일의 `처리:` 줄을 `고침 <SHA>`로 바꿔 `harness-inbox/done/`으로 옮긴다.
 4. 수정판 알림: 그 프로젝트의 `~/.claude/herdr/handoff/<프로젝트>/harness-update.md`에 새 판, 고친 것, 실행할 명령(`<하네스 경로>/bin/harness sync <프로젝트 경로>`), 바꿔야 할 `harness.env` 값을 적는다. 그 프로젝트 Commander가 떠 있으면 `hc send`로 `[하네스 수정판] <파일 경로>`를 한 번 보낸다. 없으면 다음 시작 때 SessionStart hook이 알린다.
 5. 받기(프로젝트): Commander가 Orchestrator에 전하고, Orchestrator가 작업 경계에서 워커에게 sync와 `HARNESS-SYNC` 커밋을 배정한다. 병합되면 알림 파일을 지우고 멈췄던 작업을 다시 배정한다.
@@ -440,7 +440,7 @@ core/                 프로젝트에 복사되는 원본
   bin/herdr-clear     세션 정리(/clear) 뒤 다음 메시지
   bin/herdr-clean     하네스 캐시 정리(쓰지 않는 검사·검증 worktree, 오래된 로그, 남은 go-build 임시 폴더와 실행별 임시 자리)
   hooks/              역할 주입·compact 복구, 소프트 신호, compact 직전 스냅샷, 보고 누락 방지, 편집 직후 검사, 셸 명령 막기, 내장 Agent 검증(verify-agent.py)
-  config/             Claude·Codex hook 설정, 사용량 단가표
+  config/             Claude·Codex hook 설정, 사용량 단가표, 규칙을 점검한 모델 기록
 templates/            init 때 한 번만 넣는 파일(project/: 프로젝트 고유 지침의 틀. sync도 없을 때 한 번 넣는다)
 bin/harness           init, sync
 tests/smoke.sh        설치·hook·실행기의 기계적 확인

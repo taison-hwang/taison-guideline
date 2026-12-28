@@ -6,6 +6,7 @@
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -63,6 +64,25 @@ def log_session(dirp, role, source, data):
             f.write(sid + "\n")
     except OSError:
         pass
+
+
+def report_unreviewed_model(dirp, model):
+    """모델이나 도구를 바꾸면 규칙의 전제를 다시 시험한다는 원칙이 문구로만 있어 한 번도 실행되지 않았다(2026-12-27 리뷰).
+    점검 기록(config/reviewed-models.tsv)에 없는 모델이 뜨면 하네스 원본이 알도록 보고함에 프로젝트·모델마다 한 번 남긴다."""
+    listed = h.read(os.path.join(h.BIN, "..", "config", "reviewed-models.tsv"), None)
+    if not model or listed is None:
+        return
+    reviewed = [line.split("\t")[0] for line in listed.split("\n")[1:] if line and not line.startswith("#")]
+    marker = os.path.join(dirp, ".model-review.%s" % h.safe(model))
+    if any(name in model for name in reviewed) or os.path.exists(marker):
+        return
+    rc, _ = h.run([os.path.join(h.BIN, "herdr-harness-report"), "model-review", "규칙 전제를 점검한 기록이 없는 모델: %s" % model],
+                  stdin=subprocess.DEVNULL)
+    if rc in (0, 3):
+        try:
+            h.write(marker, "")
+        except OSError:
+            pass
 
 
 def commander_notes(dirp):
@@ -134,6 +154,7 @@ def main():
         pass
     count_compacts(dirp, role, source)
     log_session(dirp, role, source, data)
+    report_unreviewed_model(dirp, h.jq_text(data.get("model")))
     body = "".join(x + "\n" for x in role_notes(role, project, dirp))
     if source == "compact":
         body += recovery_notes(role, dirp)
