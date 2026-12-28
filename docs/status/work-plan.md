@@ -20,7 +20,7 @@
 | CHK-07 | chk | 나-7 뒤 실행 보고 다시 보내기(전달 기록은 넣지 않음) | 완료 조건(재현 먼저) | CHK-05 | `herdr-report` |
 | CHK-06 | chk | 나-6 앞 로그 남김, 라-4 대기 시간 기록. 덧붙임(Commander 12-28 23:03 전달, taffice-neo): 영향·좁은 검사 명령 안에서 `herdr-queue run`을 여러 번 부르면 대기 시간이 `HERDR_CHECK_TIMEOUT`에 들어가 코드와 무관하게 FAIL이 된다(taffice-neo f3434d243, 2시간 42분 대기 뒤 끊김). 원본에 같은 길이 있는지 재현 먼저, 있으면 대기 시간을 제한에서 빼는 것을 검토. CHK-01·02 배정문에도 이 길을 알린다. 근거(읽기만): `/home/revm/codejobs/projects/taffice-neo/docs/harness-errors/2026-12-28-repeated-stalls.md` ② 절 | 완료 조건 | CHK-07 | `herdr-check`·`herdr-report`·`herdr_lib.py` |
 | WATCH-01 | perm-renotify | 라-1 워커의 비정상 종료를 Orchestrator에 알림 | 완료 조건(hc가 이미 알리는지 먼저 확인) | PERM-01 | `herdr-watch` 또는 `herdr-end-report` |
-| VQ-01 | vq | 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 supersede 범위 | 완료 조건 | WATCH-01(같은 워커) | `herdr-verify`·`herdr-queue`·`verify-agent.py` |
+| VQ-01 | vq | 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 supersede 범위. 추가(Commander 12-28 23:46 전달, taffice-neo, 판정 미정): 독립 검증 서브에이전트가 무거운 시험을 검사 대기열 밖에서 직접 돌렸다(BATCH-1228 298771283, 원인은 그쪽 추정: '시험은 대기열 안에서만'이 검증자 지시문에 없음). 배정 때 원본의 검증 지시문·hook에 같은 자리가 있는지 먼저 확인하게 하고, 받음·고쳐서 받음·받지 않음을 정한다(후보: 검증 지시문에 규칙 넣기 또는 대기열 밖 실행 막기) | 완료 조건 | WATCH-01(같은 워커) | `herdr-verify`·`herdr-queue`·`verify-agent.py` |
 | CLEAN-01 | vq | 라-3 끝난 세션 임시 폴더를 후보로 보여 주기만 | 완료 조건 | VQ-01, CHK-04(같은 파일) | `herdr-clean` |
 | DOC-13 | doc | 다-13 고침 순환 규칙을 있는 규칙에 합침 | 문서 대조 | 없음(경량) | `core/skills`, `herdr-verify` 검증 지시문 |
 
