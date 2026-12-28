@@ -196,7 +196,7 @@ class QueueSupersedeTest(QueueCase):
 
     def test_뒤_커밋의_줄이_들어오면_그_커밋이_품는_실행_중인_줄을_76으로_끝낸다(self):
         pidfile = self.tmp / "old.pid"
-        first = self.start("merged", self.old, "sh", "-c", 'echo $$ >"$0"; exec sleep 60', str(pidfile), cwd=self.work)
+        first = self.start("merged", self.old, "sh", "-c", 'echo $$ >"$0"; exec sleep 60', str(pidfile), extra=("--supersede",), cwd=self.work)
         self.wait_ticket("merged", "run")
         self.assertTrue(wait_until(lambda: pidfile.exists() and pidfile.read_text().strip()))
         second = self.start("merged", self.new, "true", extra=("--supersede",), cwd=self.work)
@@ -210,7 +210,7 @@ class QueueSupersedeTest(QueueCase):
 
     def test_뒤_커밋의_줄이_들어오면_그_커밋이_품는_대기_줄을_76으로_끝낸다(self):
         holder, _ = self.hold()
-        first = self.start("merged", self.old, "true", cwd=self.work)
+        first = self.start("merged", self.old, "true", extra=("--supersede",), cwd=self.work)
         self.wait_ticket("merged", "wait")
         second = self.start("merged", self.new, "true", extra=("--supersede",), cwd=self.work)
         rc, err = self.end(first)

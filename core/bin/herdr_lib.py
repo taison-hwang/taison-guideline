@@ -1517,3 +1517,59 @@ def shell_quote_q(args):
         return ""
     return subprocess.run(["bash", "-c", 'printf "%q " "$@"', "_"] + list(args), stdout=subprocess.PIPE,
                           check=True).stdout.decode("utf-8", "surrogateescape")
+
+
+# --- 독립 검증이 공용 대기열에서 기다린 시간(herdr-queue가 적은 것을 herdr-verify·verify-agent.py가 읽는다)
+
+QUEUE_WAIT = ".herdr-queue-wait"  # 내장 Agent 검증의 대기 기록 폴더(검증 worktree 안). herdr-queue가 같은 이름을 찾는다
+_EPOCH = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
+def _epoch(text):
+    return float(text) if _EPOCH.fullmatch(text) else None
+
+
+def _wait_span(path, now):
+    """구간 파일("시작 [끝]") → (시작, 끝). 읽을 수 없으면 None"""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            words = f.readline().split()
+        start = _epoch(words[0]) if words else None
+        if start is None:
+            return None
+        if len(words) > 1:
+            end = _epoch(words[1]) or 0.0
+        else:  # 아직 기다리는 중. 그 프로세스가 죽었으면 마지막으로 적은 때 끝난 것으로 본다
+            end = now if alive(os.path.basename(path).split("-")[0]) else os.stat(path).st_mtime
+    except OSError:
+        return None
+    return start, max(start, end)  # 끝이 시작보다 앞서면(정밀도 차) 0초로 본다
+
+
+def queue_wait(folder, now):
+    """대기 기록 폴더, 지금 → (기다린 초, 그 가운데 대기열이 한 번도 움직이지 않은 채 가장 오래 기다린 초). 겹친 구간은 한 번만 센다.
+    멈춘 시간은 구간이 끊겨도(줄을 다시 넣음) 다음 움직임까지 이어서 센다. 기록이 없거나 읽을 수 없으면 움직이지 않은 것으로 본다"""
+    try:
+        names = [n for n in os.listdir(folder) if not n.startswith(".")]
+    except OSError:
+        return 0.0, 0.0
+    spans, end = [], 0.0
+    for a, b in sorted(filter(None, (_wait_span(os.path.join(folder, n), now) for n in names))):
+        if b > end:
+            spans.append((max(a, end), b))
+            end = b
+    try:
+        with open(os.path.join(folder, ".moved"), encoding="utf-8", errors="replace") as f:
+            moved = sorted(filter(None, (_epoch(line.split(" ")[0]) for line in f)))
+    except OSError:
+        moved = []
+    edges = [0.0] + moved + [float("inf")]
+    still = [sum(max(0.0, min(b, until) - max(a, since)) for a, b in spans) for since, until in zip(edges, edges[1:])]
+    return sum(b - a for a, b in spans), max(still)
+
+
+def request_alive(r):
+    """내장 Agent 검증 요청이 수명 안인가. 대기열이 움직이는 동안 기다린 시간은 수명에 세지 않는다"""
+    now = time.time()
+    waited, still = queue_wait(os.path.join(r["wt"], QUEUE_WAIT), now) if r.get("wt") else (0.0, 0.0)
+    return now - (waited - still) <= r.get("created", 0) + r.get("max_age", 0)
