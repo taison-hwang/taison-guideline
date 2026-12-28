@@ -968,22 +968,27 @@ def dead_seats(project):
     return [path for path, m in found if m and not alive(m.group(1)) and os.path.isdir(path) and not os.path.islink(path)]
 
 
-def remove_seat(path, tries=1):
-    """자리를 지운다. 링크는 따라가지 않는다. 끝나는 중인 검사가 아직 파일을 만들고 있을 수 있으면 tries를 늘린다"""
-    for left in range(tries, 0, -1):
-        if os.path.islink(path):
-            rm(path)
-        shutil.rmtree(path, ignore_errors=True)
-        if not os.path.lexists(path):
-            return
-        # 쓰기 권한을 뺀 폴더(Go 모듈 캐시 등) 안의 것은 그대로는 지워지지 않는다
-        _unlock_folder(path)
-        for folder, names, _ in os.walk(path):
-            for name in names:
-                _unlock_folder(os.path.join(folder, name))
-        shutil.rmtree(path, ignore_errors=True)
-        if left > 1 and os.path.lexists(path):
-            time.sleep(0.1)
+def remove_seat(path):
+    """자리를 지운다. 링크는 따라가지 않는다"""
+    if os.path.islink(path):
+        rm(path)
+        return
+    # TERM을 무시하는 검사가 이 경로에 계속 쓰면 지우는 것이 끝나지 않는다. 먼저 이름을 바꾼다. 지우다 죽어도 다음 실행이 알아보는 이름이다
+    aside = path[:-8] + os.urandom(4).hex()
+    try:
+        os.rename(path, aside)
+        path = aside
+    except OSError:
+        pass
+    shutil.rmtree(path, ignore_errors=True)
+    if not os.path.lexists(path):
+        return
+    # 쓰기 권한을 뺀 폴더(Go 모듈 캐시 등) 안의 것은 그대로는 지워지지 않는다
+    _unlock_folder(path)
+    for folder, names, _ in os.walk(path):
+        for name in names:
+            _unlock_folder(os.path.join(folder, name))
+    shutil.rmtree(path, ignore_errors=True)
 
 
 def _unlock_folder(path):
@@ -1000,8 +1005,6 @@ def try_write(folder):
     try:
         with open(fd, "wb") as f:
             f.write(bytes(1 << 20))
-            f.flush()
-            os.fsync(f.fileno())
     finally:
         rm(path)
 
@@ -1022,7 +1025,7 @@ def open_seat(project, role):
     for path in dead_seats(project):
         remove_seat(path)
     seat = tempfile.mkdtemp(prefix="%s.%d." % (safe(role) or "solo", os.getpid()), dir=folder)
-    atexit.register(remove_seat, seat, tries=30)
+    atexit.register(remove_seat, seat)
     try_write(seat)
     os.environ.update(TMPDIR=seat, GOTMPDIR=seat)
     return seat

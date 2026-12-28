@@ -704,7 +704,7 @@ def bg_after_merge(job):
     elif rc == 7:
         say("병합 뒤 전체 검사 거둠(%s) — 이 커밋을 품는 뒤 커밋의 검사가 대신 돈다. 실패 아님" % head[:12])
     elif rc == 5:
-        send("[진행] %s 병합 뒤 전체 검사를 돌리지 못했다(디스크 여유 부족, %s). 로그: %s" % (job.task, head[:12], log))
+        send("[진행] %s 병합 뒤 전체 검사를 돌리지 못했다(디스크 여유 부족, %s). 로그: %s%s" % (job.task, head[:12], log, SEAT_HINT and "." + SEAT_HINT))
     else:
         send("[진행] %s 병합 뒤 전체 검사 FAIL %s(기본 브랜치, %s 포함). 기본 브랜치가 깨졌을 수 있다. 로그: %s" % (job.task, head[:12], job.short, log))
 

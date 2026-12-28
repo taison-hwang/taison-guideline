@@ -19,6 +19,20 @@ from installed_project import read, wait_until
 setUpModule = installed.setUpModule
 SMALL = 4 << 20  # 꽉 채울 tmpfs의 크기
 
+# 자기 pid를 적고, TERM을 무시한 채 TMPDIR에 파일을 계속 만든다(지운 것은 다시 만든다)
+WRITER = '''import itertools, os, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+open(sys.argv[1], "w").write(str(os.getpid()))
+end = time.monotonic() + 100
+for n in itertools.count():
+    if time.monotonic() > end:
+        break
+    try:
+        open(os.environ["TMPDIR"] + "/f%d" % (n % 500), "w").close()
+    except OSError:
+        pass
+'''
+
 
 def can_mount():
     probe = ["bwrap", "--dev-bind", "/", "/", "--size", str(SMALL), "--tmpfs", "/mnt", "true"]
@@ -156,20 +170,26 @@ class CleanupTest(SeatCase):
     def running(self, then="sleep 60", heavy=False):
         """도중인 검사와 그 자리"""
         name = "heavy" if heavy else "light"
-        self.settings(**{"HERDR_CHECK_HEAVY_CMD" if heavy else "HERDR_CHECK_CMD": self.step(name, then)})
+        step = self.step(name, then)
+        self.settings(HERDR_CHECK_CMD="" if heavy else step, HERDR_CHECK_HEAVY_CMD=step if heavy else "")
         run = self.start("bin/herdr-check")
         wait_until("검사 명령이 돎", lambda: name in self.seen())
         return run, Path(self.seen()[name][0])
 
     def test_terminated(self):
-        """TERM을 받으면 그 신호로 끝나고, 검사가 그사이 파일을 만들어도 자리를 남기지 않음"""
+        """TERM을 받으면 그 신호로 끝나고, 검사가 TERM을 무시하고 자리에 계속 파일을 만들어도 자리를 남기지 않음"""
+        writer, pid = self.write("writer.py", WRITER), self.tmp / "writer.pid"
         for heavy in False, True:
             with self.subTest(heavy=heavy):
-                run, seat = self.running("trap '' TERM; for i in $(seq 100000); do : >$TMPDIR/$i || exit 1; done", heavy)
+                run, _ = self.running("exec python3 %s %s" % (writer, pid), heavy)
+                wait_until("파일을 만듦", lambda: self.left() and pid.exists() and read(pid))
                 run.process.terminate()
                 self.assertEqual(run.finish(), -signal.SIGTERM)
-                self.assertFalse(seat.exists())
+                left = self.left()
+                os.kill(int(read(pid)), signal.SIGKILL)
+                self.assertEqual(left, [])
                 self.seen_log.unlink()
+                pid.unlink()
 
     def test_killed(self):
         """KILL로 남은 자리는 다음 실행이 지우고, 도는 실행의 자리는 둠"""
@@ -288,6 +308,13 @@ class NoRoomTest(SeatCase):
                 self.assert_held(code, err, "No space left")
         self.settings(HERDR_CHECK_FILE_CMD=self.step("file", filling))
         self.assertEqual(self.boxed("--files", self.write("demo/a.sh", "a\n"))[0], 5)
+
+    @unittest.skipUnless(can_mount(), "bwrap으로 tmpfs를 만들 수 없다")
+    def test_filled_before_heavy(self):
+        """가벼운 단계가 자리를 다 채우고 통과해 무거운 단계를 돌릴 수 없으면 FAIL로 적지 않음"""
+        self.settings(HERDR_CHECK_CMD=self.step("light", "head -c 9000000 /dev/zero >$TMPDIR/big; exit 0"), HERDR_CHECK_HEAVY_CMD=self.step("heavy"))
+        code, err = self.boxed()
+        self.assert_held(code, err, "No space left")
 
     @unittest.skipUnless(can_mount(), "bwrap으로 tmpfs를 만들 수 없다")
     def test_filled_but_passed(self):
