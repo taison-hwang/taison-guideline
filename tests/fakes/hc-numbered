@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# 가짜 hc: demo 프로젝트에 w-1..w-$HCN(주소 t1..)
+case "$1" in
+  ls) jq -nc --argjson n "$HCN" '{terminals: [range(1; $n + 1) | {address: "t\(.)"}]}' ;;
+  get) echo "{\"labels\":{\"role\":\"w-${2#t}\"}}" ;;
+esac
