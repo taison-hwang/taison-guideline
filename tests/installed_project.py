@@ -2023,15 +2023,16 @@ class Viewing:
         yield "own role"
 
     def scene_stacked(self):
-        """세로로만 쌓인 보기 넷. 다섯째를 열려면 닫고 다시 나눠야 한다"""
-        self.new_screen()
-        self.open_views(1)
-        for role in "w-2", "w-3", "w-4":
-            self.add_view(self.pane_of("w-1"), "down", role)
-        self.clear_log()
-        yield "before"
-        self.seen("--all", hc=self.numbered, HCN="5", HERDR_PROJECT="demo", HERDR_VIEW_ANCHOR=self.ANCHOR)
-        yield "after"
+        """세로로만 쌓인 보기 넷. 다섯째를 열려면 닫고 다시 나눠야 한다. 기준이 아닌 herdr 패널 안에서 부를 때도 본다"""
+        for place, inherited in ("", {}), (" in another pane", {"HERDR_PANE_ID": "w5:p5"}):
+            self.new_screen()
+            self.open_views(1)
+            for role in "w-2", "w-3", "w-4":
+                self.add_view(self.pane_of("w-1"), "down", role)
+            self.clear_log()
+            yield "before" + place
+            self.seen("--all", hc=self.numbered, HCN="5", HERDR_PROJECT="demo", HERDR_VIEW_ANCHOR=self.ANCHOR, **inherited)
+            yield "after" + place
 
 
 class ViewedCase(WatchedCase):

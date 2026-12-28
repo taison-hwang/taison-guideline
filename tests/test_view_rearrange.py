@@ -46,11 +46,12 @@ class RearrangeTest(installed.ViewedCase):
         """닫고 다시 나눠 바둑판, 모든 역할이 원래 세션에 다시 붙음"""
         def kept(look):
             return [p for p in look.panes if p["pane_id"] == "w1:p1" or p["tab_id"] != "w1:t1"], look.rect("w1:p1")
-        before, look = self.after(("stacked", "before")), self.viewed(("stacked", "after"))
-        self.assertEqual(look.grid(), "2 2 1")
-        self.assertEqual(kept(look), kept(before))
-        self.assertEqual({p["label"]: look.state["run"][p["pane_id"]][1:] for p in look.labelled("hc:w-") if p["tab_id"] == "w1:t1"},
-                         {"hc:w-%d" % n: ["attach", "t%d" % n] for n in range(1, 6)})
+        for place in "", " in another pane":
+            before, look = self.after(("stacked", "before" + place)), self.viewed(("stacked", "after" + place))
+            self.assertEqual(look.grid(), "2 2 1")
+            self.assertEqual(kept(look), kept(before))
+            self.assertEqual({p["label"]: look.state["run"][p["pane_id"]][1:] for p in look.labelled("hc:w-") if p["tab_id"] == "w1:t1"},
+                             {"hc:w-%d" % n: ["attach", "t%d" % n] for n in range(1, 6)})
 
 
 def closed_test(number):

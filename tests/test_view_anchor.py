@@ -21,7 +21,8 @@ class AnchorTest(installed.ViewedCase):
 
     def test_here(self):
         """--here는 사용자 패널을 기준으로 넘김"""
-        self.assertIn("HERDR_VIEW_ANCHOR=w9:p1", self.command("--here", "commander", "codex", HERDR_PANE_ID="w9:p1"))
+        for inherited in {}, {"HERDR_VIEW_ANCHOR": "w2:p1"}:  # 보기 패널을 쓰는 세션에서 부르면 그 세션의 기준을 물려받는다
+            self.assertIn("HERDR_VIEW_ANCHOR=w9:p1", self.command("--here", "commander", "codex", HERDR_PANE_ID="w9:p1", **inherited))
 
     def test_child_session(self):
         """자식 세션에 기준 패널 전달"""
