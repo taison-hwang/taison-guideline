@@ -8,6 +8,8 @@
 #      Orchestrator가 쉴 때 대신 정리(herdr-clear orchestrator)하고 "재개"를 보낸다.
 #   4. --poll on이면 사용자 입력이 없는 동안 Commander에 [상태 조회]를 주기적으로 보낸다(check_poll 위 설명).
 #   5. 워커의 종료 보고나 세션 종료를 Orchestrator가 Commander에 전하지 않으면 유예 뒤 한 번 알린다.
+#   6. 세션의 권한 창이 HERDR_WATCH_PERMISSION초 넘게 떠 있으면 Orchestrator에 [권한 창]으로 알리고 HERDR_WATCH_RENOTIFY초마다
+#      다시 알린다. 알리기만 하고 창은 누르지 않는다.
 # hc holder와 다른 cgroup에서 돌아야 holder가 OOM으로 죽어도 남는다. systemd가 없으면 setsid로 띄운다(holder와 같이 죽을 수 있다).
 # 프로젝트에 살아 있는 세션도, 할 일도 없이 HERDR_WATCH_IDLE_EXIT초가 지나면 스스로 끝난다.
 # 기록: <handoff>/watch.log
@@ -58,7 +60,7 @@ def load_env():
     E = h.source_env(BIN + "/../harness.env", {
         "HERDR_WATCH": "1", "HERDR_WATCH_INTERVAL": "60", "HERDR_WATCH_MAX_RESTARTS": "3", "HERDR_WATCH_RENOTIFY": "1800",
         "HERDR_CLEAR_TIMEOUT": "1800", "HERDR_WATCH_IDLE_EXIT": "21600", "HERDR_POLL_IDLE": "300", "HERDR_POLL_EVERY": "300",
-        "HERDR_POLL_STALL": "1800", "HERDR_ENDREPORT_GRACE": "300"},
+        "HERDR_POLL_STALL": "1800", "HERDR_ENDREPORT_GRACE": "300", "HERDR_WATCH_PERMISSION": "600"},
         names=("HERDR_ORCHESTRATOR_TOOL", "HERDR_ORCHESTRATOR_MODEL", "HERDR_ORCHESTRATOR_EFFORT", "HERDR_NOTIFY", "PATH", "HOME",
                "HERDR_TESTING", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "HERDR_SOCKET_PATH", "XDG_RUNTIME_DIR"),
         flags="-uo pipefail", quiet=True)
@@ -181,7 +183,7 @@ def enrich(text):
     vals, bad = parse_json(got)
     if bad:
         return []
-    keys = ("address", "state", "status", "reason", "signal", "exit_code", "created_ms", "finished_ms", "labels", "argv")
+    keys = ("address", "state", "status", "status_ms", "reason", "signal", "exit_code", "created_ms", "finished_ms", "labels", "argv")
     rows = [{k: v.get(k) for k in keys} for v in vals if isinstance(v, dict)]
     return sorted(rows, key=lambda r: jq_sort_key(h.jq_alt(r["created_ms"], 0)))
 
@@ -674,6 +676,33 @@ def check_poll():
         log("상태 조회: Commander(%s)에 보내지 못함" % cmd)
 
 
+def check_permission():
+    limit, t = num(E["HERDR_WATCH_PERMISSION"]), now()
+    if limit <= 0:
+        return
+    live = [(r["labels"].get("role"), r) for r in unfinished(enrich(hc_ls("--label", "project=" + PROJECT)[1])) if isinstance(r["labels"], dict)]
+    # 막힌 터미널에 글을 넣으면 그 창의 답이 될 수 있다. Orchestrator도 막혀 있으면 보내지 않고 사용자에게 알린다
+    to = [jq_str(r["address"]) for role, r in live if role == "orchestrator" and status_word(r["status"]) != "blocked"]
+    for role, r in live:
+        status, since = r["status"], r["status_ms"]  # status_ms는 state가 바뀐 때다. 창이 풀리면 state가 바뀌므로 창마다 다르다
+        if (role in (None, "commander") or type(since) is not int or not isinstance(status, dict)
+                or (status.get("state"), status.get("kind")) != ("blocked", "permission") or t - since // 1000 < limit):
+            continue
+        addr = jq_str(r["address"])
+        mark = "%s/permission.%s" % (STATE, addr.replace("/", "_"))
+        told, _, at = h.cat(mark).partition(" ")
+        if told == str(since) and t - num(at) < num(E["HERDR_WATCH_RENOTIFY"]):
+            continue
+        h.write(mark, "%d %d\n" % (since, t))
+        who = "%s(%s)" % (role, addr)
+        msg = ("[권한 창] %s의 권한 창이 %s째 떠 있다. hc read %s 로 창을 읽고 판단한다. 하네스는 창을 누르지 않는다. 그대로면 %s 뒤 다시 알린다."
+               % (who, dur(t - since // 1000), addr, dur(num(E["HERDR_WATCH_RENOTIFY"]))))
+        sent = bool(to) and h.hc_send(to[-1], msg)
+        log("권한 창: %s %s째 — %s에 알림" % (who, dur(t - since // 1000), "Orchestrator(%s)" % to[-1] if sent else "사용자"))
+        if not sent:
+            notify("권한 창 대기: %s" % who, msg)
+
+
 POLL_MARKS = (".last", ".snap", ".busy", ".same")
 
 
@@ -787,6 +816,7 @@ def once():
     if rc != 0:
         log("종료 보고 누락 감시 실패")
     check_poll()
+    check_permission()
 
 
 def pid_of():

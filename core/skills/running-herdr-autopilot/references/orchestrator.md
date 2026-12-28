@@ -217,6 +217,7 @@ Commander·Orchestrator를 띄우면 실행기가 hc 밖에서 감시자(`herdr-
 - Orchestrator가 비정상으로 끝나면(hc holder가 죽음 `holder_lost`, SIGKILL·OOM) `재개`와 함께 다시 띄운다. 한 시간에 `HERDR_WATCH_MAX_RESTARTS`(기본 3)번까지다. 다시 뜬 Orchestrator는 첫 메시지에 같은 때 끝난 세션 목록을 받는다. 상태판·세션 장부를 읽고, 끝난 워커의 작업을 그 worktree의 커밋과 미커밋 변경을 이어받도록 다시 배정한다.
 - Commander가 없고 `pending-decisions.md`에 보고가 남아 있으면 사용자에게 다시 알린다.
 - `[CLEAR 요청]`이 처리되지 않으면 Orchestrator가 쉴 때 대신 정리하고 `재개`를 보낸다.
+- 세션의 권한 창이 `HERDR_WATCH_PERMISSION`초(기본 600) 넘게 떠 있으면 `[권한 창]`을 보내고, 그대로면 `HERDR_WATCH_RENOTIFY`초마다 다시 보낸다. 창은 누르지 않는다. 받으면 `hc read <t>`로 창의 행동을 읽고 `hc keys <t> <번호>`로 답한다. 사용자 승인 기준에 드는 행동이면 승인하지 않고, 거절하거나 `[승인요청]`으로 올린다. 답과 이유를 결정 기록에 남긴다.
 - `hc kill`이나 정상 종료는 사용자·Commander의 뜻으로 보고 다시 띄우지 않는다. 상태는 `herdr-watch --status`, 기록은 `~/.claude/herdr/handoff/<프로젝트>/watch.log`다.
 
 세션은 각자 systemd 사용자 scope(cgroup)에서 돈다(`herdr-scope`). 메모리가 모자라면 가장 큰 세션이나 검사 하나만 끝나고 나머지는 남는다. 워커가 그렇게 끝나면 `hc`가 알린다. 그 작업은 worktree의 상태를 확인한 뒤 다시 배정한다.
