@@ -306,11 +306,9 @@ echo "== 넓은 패턴 kill 막기"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_guard_kill.py"
 
 echo "== 보기 패널"
-check "--here는 사용자 패널을 기준으로 넘김" "env -u HC_TERMINAL_ID HERDR_PANE_ID=w9:p1 '$S' --dry-run --here commander codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
-check "자식 세션에 기준 패널 전달" "HERDR_VIEW_ANCHOR=w9:p1 HERDR_PANE_ID=w0:p0 '$S' --dry-run worker-1 codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
-check "hc 터미널 안의 --here는 기준을 만들지 않음" "! env -u HERDR_VIEW_ANCHOR HC_TERMINAL_ID=t5 HERDR_PANE_ID=w0:p0 '$S' --dry-run --here commander codex | grep -q HERDR_VIEW_ANCHOR"
-check "띄울 때 부모 Claude 세션 표지와 낡은 패널 ID를 지움" "CLAUDE_CODE_CHILD_SESSION=1 '$S' --dry-run worker-1 claude | grep -q -- '-u CLAUDE_CODE_CHILD_SESSION .*-u HERDR_PANE_ID'"
-check "지운 뒤에도 자기 compact 값은 넘김" "'$S' --dry-run worker-1 claude | grep -q 'CLAUDE_CODE_AUTO_COMPACT_WINDOW='"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_anchor.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_grid.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_rearrange.py"
 V="$P/.agents/bin/herdr-view"
 mkdir -p "$WORK/hstub"
 cp "$ROOT/tests/fakes/herdr-panes" "$WORK/hstub/herdr"
@@ -352,32 +350,20 @@ PY
 }
 outside() { fh pane list | jq -c '[.result.panes[] | select(((.label // "") | startswith("hc:w-")) | not)]'; }
 vreset; view w1:p1 t7 orchestrator 2>/dev/null
-check "첫 보기 패널은 기준 오른쪽" "grep -q '^pane split w1:p1 --direction right --no-focus' '$HLOG'"
-check "보기 패널 이름과 크기를 맞추는 접속" "grep -q '^pane rename w1:p9 hc:orchestrator' '$HLOG' && [ \"\$(jq -r '.run[\"w1:p9\"] | join(\" \")' '$HSTATE')\" = 'herdr-view:orchestrator/hc attach t7' ]"
 vreset; n=0
 for want in "1" "1 1" "2 1" "2 2" "2 2 1" "2 2 2" "3 3 1" "3 3 2" "3 3 3"; do
   n=$((n + 1)); view w1:p1 "t$n" "w-$n" >/dev/null 2>&1; rc=$?
-  check "보기 패널 ${n}개는 바둑판($want)" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '$want' ]"
 done
-check "다른 탭의 보기 패널과 기준 패널은 옮기지 않음" "! grep -qE '^kill .* (w1:p1|w1:p2)$' '$HLOG' && [ \"\$(fh pane layout --pane w1:p1 | jq '[.result.layout.panes[] | select(.pane_id == \"w1:p1\") | .rect.width][0]')\" = 216 ]"
-check "옮긴 패널의 라벨과 포커스 유지" "[ \"\$(fh pane list | jq '[.result.panes[] | select(.tab_id == \"w1:t1\" and ((.label // \"\") | startswith(\"hc:w-\")))] | length')\" = 9 ] && ! grep -E '^pane split' '$HLOG' | grep -qv -- '--no-focus'"
 vreset; open_views 4; : >"$HLOG"; view w1:p1 t3 w-3 2>/dev/null; rc=$?
-check "같은 역할의 보기 패널이 있으면 만들지 않고, 이미 바둑판이면 닫지 않음" "[ $rc -eq 0 ] && ! grep -qE '^(pane split|kill)' '$HLOG'"
 for k in 1 2 3 4; do
   vreset; open_views 4; fh pane close "$(vpane w-$k)" >/dev/null; view w1:p1 t5 w-5 2>/dev/null
-  check "2x2에서 ${k}번째를 닫고 새로 열면 다시 2x2" "[ \"\$(grid)\" = '2 2' ]"
 done
 others() { fh pane layout --pane w1:p1 | jq -c --argjson v "$(fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .pane_id]')" '[.result.layout.panes[] | select(.pane_id as $i | $v | index($i) | not)]'; }
 vreset; open_views 4; fh pane split w1:p1 --direction down >/dev/null; before="$(outside)$(others)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "보기 패널 밖의 라벨 없는 패널은 자리·크기까지 그대로" "[ $rc -eq 0 ] && [ \"\$(outside)\$(others)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
 vreset; open_views 4; fh pane split "$(vpane w-2)" --direction down >/dev/null; before="$(outside)$(others)"; : >"$HLOG"; out="$(view w1:p1 t5 w-5 2>&1)"; rc=$?
-check "보기 패널 사이에 낀 라벨 없는 패널이 있으면 열기만 하고 옮기지 않아 그 패널의 자리·크기가 그대로" "[ $rc -eq 0 ] && [ -n \"\$(vpane w-5)\" ] && [ \"\$(outside)\$(others)\" = '$before' ] && ! grep -q '^kill' '$HLOG' && printf '%s' \"\$out\" | grep -q '다시 놓지 않는다'"
 vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-2 >/dev/null; mark "$x" w-2; fh pane split "$(vpane w-1)" --direction right >/dev/null; fh pane split "$x" --direction right >/dev/null; x="$(fh pane split "$x" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-3 >/dev/null; mark "$x" w-3; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
-check "겉으로 사각형을 이뤄도 나누기가 다른 패널과 섞여 있으면 옮기지 않음" "[ \"\$(others)\" = '$before' ]"
 vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null; view "$x" t8 w-8 2>/dev/null
-check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -qE \"^kill .* $x\$\" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
 : >"$HLOG"; view "$x" t2 w-2 2>/dev/null
-check "기준 패널과 같은 역할이면 또 만들지 않음" "! grep -q '^pane split' '$HLOG'"
 mkdir -p "$WORK/hcall2"
 cp "$ROOT/tests/fakes/hc-numbered" "$WORK/hcall2/hc"
 chmod +x "$WORK/hcall2/hc"
@@ -389,7 +375,6 @@ rect() { fh pane layout --pane w1:p1 | jq -c --arg x "$1" '.result.layout.panes[
 stack() { local i; vreset; open_views 1; for i in 2 3 4; do addview "$(vpane w-1)" down "w-$i"; done; : >"$HLOG"; }
 kept() { fh pane list | jq -c '[.result.panes[] | select(.pane_id == "w1:p1" or .tab_id != "w1:t1")]'; rect w1:p1; }
 stack; b4="$(kept)"; alln 5 2>/dev/null; rc=$?
-check "닫고 다시 나눠 바둑판, 모든 역할이 원래 세션에 다시 붙음" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2 1' ] && [ \"\$(kept)\" = '$b4' ] && [ \"\$(jq -c '. as \$s | [.tabs[\"w1:t1\"].tree | .. | strings | select((\$s.label[.] // \"\") | startswith(\"hc:w-\")) | select(\$s.run[.][1:] != [\"attach\", \"t\" + \$s.label[.][5:]])] | length' '$HSTATE')\" = 0 ]"
 # 표지 없는 hc: 패널(직접 붙인 hc attach, 표지 없는 옛 보기, 이름만 남은 셸, 껍데기 hc로 표지가 사라진 것)이 하나라도 있으면
 # 닫기가 필요한 재배치(4→5)를 하지 않는다: 어느 패널도 닫거나 열지 않고(ID·rect·프로세스 그대로) 알린다
 whole() { fh pane list | jq -c .result; fh pane layout --pane w1:p1 | jq -c .result; jq -c '[.run, .pid]' "$HSTATE"; }
@@ -575,7 +560,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_watch_restart.py|test_watch_waiting.py|test_watch_ensure.py|test_watch_silence.py|test_herdr_scope.py|test_watch_poll_switch.py|test_commander_input.py|test_watch_poll_sending.py|test_watch_poll_transcript.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_view_anchor.py|test_view_grid.py|test_view_rearrange.py|test_watch_restart.py|test_watch_waiting.py|test_watch_ensure.py|test_watch_silence.py|test_herdr_scope.py|test_watch_poll_switch.py|test_commander_input.py|test_watch_poll_sending.py|test_watch_poll_transcript.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

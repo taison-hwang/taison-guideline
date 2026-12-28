@@ -1797,6 +1797,270 @@ class PolledCase(WatchedCase):
         return "".join(self.told().moments[name].hc for name in steps[:steps.index(step) + 1]).split("\n")[:-1]
 
 
+class Look(NamedTuple):
+    """보기 패널 장면(Viewing)의 한 걸음이 끝난 때의 herdr 화면"""
+    runs: list  # 이 걸음에서 본 herdr-view의 (끝 코드, 표준 출력, 표준 오류)
+    unprepared: list  # 이 걸음의 준비로 부른 것 가운데 실패한 것
+    forbidden: str  # 이 걸음에서 쓰지 말아야 할 명령(pane move·pane close·tab)을 부른 줄
+    log: str  # 비운 뒤로 가짜 herdr·kill이 받은 줄, 적힌 그대로
+    state: dict  # 가짜 herdr의 상태. run은 패널마다의 앞쪽 프로세스다
+    panes: list  # pane list
+    layout: list  # 기준 탭의 pane layout. 패널마다 자리·크기와 포커스
+
+    def labelled(self, prefix):
+        return [p for p in self.panes if p.get("label", "").startswith(prefix)]
+
+    def rect(self, pane):
+        (found,) = [p["rect"] for p in self.layout if p["pane_id"] == pane]
+        return found
+
+    def outside(self):
+        """모든 탭에서 보기 패널(hc:w-…)이 아닌 패널과, 기준 탭에 있는 그것의 자리·크기·포커스"""
+        views = [p["pane_id"] for p in self.labelled("hc:w-")]
+        return [p for p in self.panes if p["pane_id"] not in views], self.beside()
+
+    def beside(self):
+        """기준 탭에서 보기 패널(hc:w-…)이 아닌 패널의 자리·크기·포커스"""
+        views = [p["pane_id"] for p in self.labelled("hc:w-")]
+        return [p for p in self.layout if p["pane_id"] not in views]
+
+    def grid(self):
+        """기준 탭의 보기 패널을 행별 칸 수로 적은 것("2 2 1"). 크기나 자리가 바둑판이 아니면 bad"""
+        ids = [p["pane_id"] for p in self.labelled("hc:") if p["tab_id"] == "w1:t1"]
+        rows = {}
+        for r in sorted((p["rect"] for p in self.layout if p["pane_id"] in ids), key=lambda r: (r["y"], r["x"])):
+            rows.setdefault(r["y"], []).append(r)
+        ends = [top + row[0]["height"] for top, row in rows.items()]
+        heights = [row[0]["height"] for row in rows.values()]
+        fits = (list(rows)[1:] == ends[:-1]
+                and all(len({r["height"] for r in row}) == 1 for row in rows.values())
+                and all(a["x"] + a["width"] == b["x"] for row in rows.values() for a, b in zip(row, row[1:]))
+                and all(max(r["width"] for r in row) - min(r["width"] for r in row) <= 2 for row in rows.values())
+                and (not rows or max(heights) - min(heights) <= 2)
+                and len({(row[0]["x"], row[-1]["x"] + row[-1]["width"]) for row in rows.values()}) <= 1)
+        return " ".join(str(len(row)) for row in rows.values()) if fits else "bad"
+
+
+class Viewing:
+    """가짜 herdr(tests/fakes/herdr-panes) 화면에서 herdr-view로 보기 패널을 여는 장면들. 기준 패널은 탭 w1:t1의 w1:p1이고, 다른 탭 w1:t2에
+    남의 hc:worker-9가 있으며, 새 패널은 w1:p9부터다. 장면마다 화면을 새로 시작하고, HOME(시작 파일과 잠금이 있는 곳)은 첫 보기를 연 뒤의 것을 이어 쓴다"""
+    ANCHOR = "w1:p1"
+
+    def __init__(self, folder):
+        before = Polling(folder)  # 상태 주기 조회까지 지나온 프로젝트
+        self.project, self.tmp = before.project, before.tmp
+        self.env = isolated_env(self.tmp / "home", PWD=ROOT)
+        self.screen, self.numbered = self.tmp / "hstub", self.tmp / "hcall2"
+        for name in "herdr", "ps", "kill":
+            fake(name + "-panes", self.screen / name)
+        fake("hc-numbered", self.numbered / "hc")
+        self.log, self.state, self.bad = (self.tmp / name for name in ("herdr.log", "herdr.json", "herdr.bad"))
+        self.screen_env = dict(self.env, HLOG=str(self.log), HSTATE=str(self.state), HBAD=str(self.bad), HOME=str(self.tmp / "view-home"))
+        self.runs, self.unprepared = [], []
+        self.looks, self.stuck = {}, {}
+
+    def run(self, command, env):
+        """끝나기를 기다려 (끝 코드, 표준 출력, 표준 오류)를 낸다. 한도를 넘기면 그 프로세스를 끝내고 실패한다"""
+        done = subprocess.run([str(part) for part in command], cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=WAIT_SECONDS)
+        return (done.returncode, *(text.decode("utf-8", "surrogateescape") for text in (done.stdout, done.stderr)))
+
+    def launch(self, *args, **env):
+        """설치본의 herdr-session --dry-run"""
+        return self.run([self.project / ".agents/bin/herdr-session", "--dry-run", *args], dict(self.env, **env))
+
+    def view(self, *args, hc=None, **env):
+        """설치본의 herdr-view. hc를 주면 그 폴더의 가짜 hc도 앞세운다"""
+        path = ":".join(str(place) for place in (hc, self.screen, self.env["PATH"]) if place)
+        return self.run([self.project / ".agents/bin/herdr-view", *args], dict(self.screen_env, PATH=path, **env))
+
+    def seen(self, *args, **options):
+        self.runs.append(self.view(*args, **options))
+
+    def prepared(self, what, done):
+        """준비로 부른 것의 표준 출력. 실패하면 적어 둬 그 걸음을 보는 시험이 실패하게 한다"""
+        if done[0]:
+            self.unprepared.append((what, done))
+        return done[1]
+
+    def herdr(self, *args):
+        """시험이 herdr 화면을 직접 읽거나 바꾼다. 기록에 남지 않고, 이름을 붙인 패널은 hc attach가 돈다. 실패하면 None"""
+        out = self.prepared(args, self.run([self.screen / "herdr", "pane", *args], dict(self.screen_env, HLOG="/dev/null", HATT="1", HFAIL="")))
+        return json.loads(out)["result"] if out else None
+
+    def new_screen(self):
+        self.state.write_text("")
+        self.clear_log()
+
+    def clear_log(self):
+        self.log.write_text("")
+
+    def open_views(self, count):
+        """w-1부터 차례로 연다. 하나라도 실패하면 거기서 멈춘다"""
+        for n in range(1, count + 1):
+            done = self.view(self.ANCHOR, "t%d" % n, "w-%d" % n)
+            self.prepared("w-%d 열기" % n, done)
+            if done[0]:
+                break
+
+    def pane_of(self, role):
+        """그 역할의 보기 패널. 없으면 빈 글"""
+        listed = self.herdr("list")
+        return "\n".join(p["pane_id"] for p in listed["panes"] if p.get("label") == "hc:" + role) if listed else ""
+
+    def split(self, pane, direction):
+        done = self.herdr("split", pane, "--direction", direction)
+        return done["pane"]["pane_id"] if done else ""
+
+    def add_view(self, pane, direction, role):
+        """그 패널을 나눠, 실행기가 연 것과 같은 표지로 붙은 보기 패널을 둔다"""
+        new = self.split(pane, direction)
+        self.herdr("rename", new, "hc:" + role)
+        state = json.loads(read(self.state))
+        state["np"] = state.get("np", 5000) + 1
+        state["run"][new] = ["herdr-view:%s/hc" % role, "attach", "t" + role[len("w-"):]]
+        state.setdefault("pid", {})[new] = state["np"]
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        return new
+
+    def look(self):
+        listed, laid = self.herdr("list"), self.herdr("layout", "--pane", self.ANCHOR)
+        forbidden = read(self.bad) if self.bad.exists() else ""
+        self.bad.write_text("")
+        runs, unprepared, self.runs, self.unprepared = self.runs, self.unprepared, [], []
+        return Look(runs, unprepared, forbidden, self.log.read_bytes().decode("utf-8", "surrogateescape"),
+                    json.loads(read(self.state) or "{}"), listed["panes"] if listed else [], laid["layout"]["panes"] if laid else [])
+
+    def play(self, scene):
+        """장면을 끝까지 지나가며 걸음마다의 Look을 남긴다. 가다가 막히면 그 장면의 남은 걸음만 없다"""
+        looks = self.looks[scene] = {}
+        try:
+            for step in getattr(self, "scene_" + scene)():
+                looks[step] = self.look()
+        except Exception as error:
+            self.stuck[scene] = error
+
+    def until(self, step):
+        """(장면, 걸음)이 끝난 때의 Look"""
+        scene, step = step
+        for needed in "first", scene:
+            if needed not in self.looks:
+                self.play(needed)
+        if step not in self.looks[scene]:
+            raise AssertionError("%s 장면이 막혔다: %r" % (scene, self.stuck[scene]))
+        return self.looks[scene][step]
+
+    def scene_first(self):
+        self.new_screen()
+        self.seen(self.ANCHOR, "t7", "orchestrator")
+        yield "opened"
+
+    def scene_grid(self):
+        self.new_screen()
+        for n in range(1, 10):
+            self.seen(self.ANCHOR, "t%d" % n, "w-%d" % n)
+            yield n
+
+    def scene_same_role(self):
+        self.new_screen()
+        self.open_views(4)
+        self.clear_log()
+        self.seen(self.ANCHOR, "t3", "w-3")
+        yield "asked again"
+
+    def scene_reopened(self):
+        """2x2에서 하나를 닫고 다섯째를 연다"""
+        for n in range(1, 5):
+            self.new_screen()
+            self.open_views(4)
+            self.herdr("close", self.pane_of("w-%d" % n))
+            self.seen(self.ANCHOR, "t5", "w-5")
+            yield n
+
+    def scene_shell_outside(self):
+        """보기 넷 밖에 일반 셸이 있다"""
+        self.new_screen()
+        self.open_views(4)
+        self.split(self.ANCHOR, "down")
+        yield "before"
+        self.seen(self.ANCHOR, "t5", "w-5")
+        yield "after"
+
+    def scene_shell_between(self):
+        """보기 넷 사이에 일반 셸이 끼어 있다"""
+        self.new_screen()
+        self.open_views(4)
+        self.split(self.pane_of("w-2"), "down")
+        self.clear_log()
+        yield "before"
+        self.seen(self.ANCHOR, "t5", "w-5")
+        yield "after"
+
+    def scene_shells_interleaved(self):
+        """세로로 놓인 보기 셋의 오른쪽을 일반 셸들이 채워 나누기가 섞여 있다"""
+        self.new_screen()
+        self.open_views(1)
+        below = self.add_view(self.pane_of("w-1"), "down", "w-2")
+        self.split(self.pane_of("w-1"), "right")
+        self.split(below, "right")
+        self.add_view(below, "down", "w-3")
+        yield "before"
+        self.seen(self.ANCHOR, "t4", "w-4")
+        yield "after"
+
+    def scene_labelled_anchor(self):
+        """보기 패널 w-2를 기준으로 삼는다"""
+        self.new_screen()
+        self.open_views(4)
+        anchor = self.pane_of("w-2")
+        self.clear_log()
+        yield "before"
+        self.seen(anchor, "t9", "w-9")
+        self.seen(anchor, "t8", "w-8")
+        yield "others opened"
+        self.clear_log()
+        self.seen(anchor, "t2", "w-2")
+        yield "own role"
+
+    def scene_stacked(self):
+        """세로로만 쌓인 보기 넷. 다섯째를 열려면 닫고 다시 나눠야 한다"""
+        self.new_screen()
+        self.open_views(1)
+        for role in "w-2", "w-3", "w-4":
+            self.add_view(self.pane_of("w-1"), "down", role)
+        self.clear_log()
+        yield "before"
+        self.seen("--all", hc=self.numbered, HCN="5", HERDR_PROJECT="demo", HERDR_VIEW_ANCHOR=self.ANCHOR)
+        yield "after"
+
+
+class ViewedCase(WatchedCase):
+    """보기 패널 장면(Viewing)의 한 걸음을 보는 시험. 걸음은 (장면, 걸음)으로 적는다"""
+    _watching = []
+
+    @classmethod
+    def told(cls):
+        if not cls._watching:
+            folder = tempfile.TemporaryDirectory()
+            unittest.addModuleCleanup(folder.cleanup)
+            unittest.addModuleCleanup(cls._watching.clear)
+            cls._watching.append(Viewing(folder.name))
+        return cls._watching[0]
+
+    def after(self, step):
+        """그 걸음이 끝난 때. 준비가 모두 되었고, 쓰지 말아야 할 herdr 명령을 부르지 않았다"""
+        look = super().after(step)
+        self.assertEqual((look.unprepared, look.forbidden), ([], ""))
+        return look
+
+    def viewed(self, step):
+        """herdr-view가 모두 성공한 걸음"""
+        look = self.after(step)
+        self.assertEqual([(code, out) for code, out, _ in look.runs], [(0, "")] * len(look.runs), look.runs)
+        self.assertTrue(look.runs)
+        return look
+
+
 def command_line(pid):
     """그 번호로 도는 프로세스의 명령 줄. 없으면 빈 글"""
     return subprocess.run(["ps", "-o", "command=", "-p", pid], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
