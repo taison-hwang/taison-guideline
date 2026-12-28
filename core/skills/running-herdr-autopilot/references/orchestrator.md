@@ -8,7 +8,7 @@
 | --- | --- |
 | 배정할 작업이 더 없어 Commander에 최종 `[완료]`를 보내려 할 때 | [orchestrator-finish.md](orchestrator-finish.md) |
 | 사용자 결정을 기다리게 됐을 때, 대기열에서 기다리는 검사를 앞세우거나(`herdr-queue urgent`) 쓸모없어진 줄을 뺄 때(`herdr-queue drop`) | [orchestrator-waiting.md](orchestrator-waiting.md) |
-| 첫 `[병합]`을 보내기 전에 `.agents/harness.env`의 `HERDR_MERGE_MODE`를 본다. 그 값이 approve나 user일 때, `[병합대기]`를 받았을 때 | [orchestrator-events.md](orchestrator-events.md) |
+| `.agents/harness.env`의 `HERDR_MERGE_MODE`가 approve나 user일 때(첫 `[병합]`을 보내기 전에 확인한다), `[병합대기]`를 받았을 때 | [orchestrator-events.md](orchestrator-events.md) |
 | `[알림 요청]`·`[하네스 수정판]`을 받았을 때, 독립 검증이 `ERROR`나 검증 보류로 끝났을 때, `재개`로 다시 떴거나 워커가 비정상으로 끝났을 때(`[워커 종료]`), `[권한 창]`을 받았을 때 | [orchestrator-events.md](orchestrator-events.md) |
 | 세션을 띄우는데 `harness.env`의 모델·effort가 비어 있을 때, 실행기가 모델·effort 인자를 거부했을 때, 한도·`[모델 전환]`을 만났을 때 | [orchestrator-models.md](orchestrator-models.md) |
 

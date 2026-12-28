@@ -1,5 +1,5 @@
 model	reviewed	basis
-# 규칙의 전제(하네스 원본의 docs/policy/rules-and-enforcement.md)를 이 모델로 점검한 때. 세션의 모델 이름에 model 칸이 들어 있으면 점검한 모델이다.
+# 규칙의 전제(하네스 원본의 docs/policy/rules-and-enforcement.md)를 이 모델로 점검한 때. 세션의 모델 이름이 model 칸과 같거나 거기에 공급자·날짜·판·창 크기 표기만 붙었으면 점검한 모델이다.
 # 여기 없는 모델로 세션이 뜨면 session-start hook이 하네스 보고함에 한 번 알린다. 재점검을 마친 모델만 더한다.
 claude-opus-5-5	2026-11	전제를 실측한 시기에 쓰던 모델(세션 장부)
 claude-sonnet-5-5	2026-11	전제를 실측한 시기에 쓰던 모델(세션 장부)
