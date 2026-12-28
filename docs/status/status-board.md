@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-28T10:00:00+09:00
+갱신: 2026-12-28T21:20:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -58,12 +58,14 @@
 | SMOKE-PY-17 | smoke-py | worker-1·t4g | 완료(원격 main a6b566c) | SMOKE-PY-16 | 상태 주기 조회 절(94d31bf의 301~384행, 두 OS 모두 검사 23개)을 `tests/test_watch_poll_switch.py`(9)·`test_commander_input.py`(3)·`test_watch_poll_sending.py`(8)·`test_watch_poll_transcript.py`(3)로 옮김(셸에 남긴 검사 없음). 절 84줄 → 7줄(준비는 `rm -f reports.tsv` 한 줄). 가짜 `hc-polled` 추가, `tests/installed_project.py`에 Polling·PolledCase 추가. `tests/smoke.sh` 861 → 781줄. 덧붙인 일: 쓰는 곳 없는 `CX`·`cx_used`·`REFUSED`·`codex_first` 지움. 전체 항목 수 Ubuntu 1017 = 1017, macOS 1012 = 1012, 뒤 항목(Ubuntu 272, macOS 273)의 이름·결과·순서 같음. 뮤테이션 68가지(켜기·끄기·설정 11·입력 시각 hook 9·알림과 간격 14·바뀐 것·차단·결정 8·대화 기록 8·/clear 뒤 6·적는 꼴 8·준비한 상태 4, 두 OS)에서 옛 검사만 잡은 것 0. 뒤 항목 고장 Ubuntu 10가지·macOS 5가지 같음. 훑기(1ebe418, 씨앗 17): 조건 빼기 Ubuntu 110/110·macOS 110/110, 3초 지연 Ubuntu 219/600·macOS 159/600(옛 절이 자주 지나는 381줄은 뺌), 글자·비교 Ubuntu 1,074/1,074·macOS 302/1,076. 구멍 없음. 워커 기록. 독립 검증 1번째(a6b566c) PASS(macOS에서 고장 17가지와 표본 40개 직접, 옛만 0. Ubuntu는 기록만). 마지막 코드 커밋 1ebe418에서 macOS 통과 1012·실패 0, Ubuntu 24.04 컨테이너 통과 1017·실패 0(로그 끝 줄 확인). 한계: 지연 훑기에서 자주 지나는 줄을 뺌, macOS 글자 훑기는 표본, 줄인 셸 준비에서 없어진 것을 뒤 셸·jq·grep이 읽지 않는다는 것은 코드 대조, 기록 표에 macOS의 .pyc 캐시 차이 하나가 빠짐. 배정 12-27 20:56부터 [완료] 12-28 01:19까지 약 4.5시간(예측 10시간). 12-28 01:19 일반 push `45996b6..a6b566c`. [기록](../progress/2026-12-27T23-58-16+0900--smoke-python-port.md) |
 | SMOKE-PY-PWD | smoke-py | worker-1·t4g | 완료(원격 main 062f7c1) | SMOKE-PY-17 | `tests/installed_project.py`의 LauncherCase.session·CheckCase.spawn이 작업 폴더를 바꿀 때 `PWD`도 맞춤(+6 -4, 코드 커밋 157854c). pwd() None 고장을 잡는 항목 Ubuntu 49→336·macOS 51→330, 옛 셸 절만 잡던 항목 112·106 → 0. 전체 smoke macOS 1012/0(062f7c1 herdr-check PASS)·Ubuntu 1017/0(157854c), 이름·순서 같음. 독립 검증 1번째 PASS(macOS 실행, Ubuntu는 기록만). 한계: "줄어드는 항목 0"은 PWD가 어긋났을 때만의 고장(D1)에서 글자 그대로는 못 지킴(decisions.tsv 12-28 05:50). 12-28 09:53 일반 push `a6b566c..062f7c1`. [기록](../progress/2026-12-28T07-26-26+0900--smoke-python-port.md) |
 | SMOKE-PY-ISO | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-PWD | PWD 조사에서 나온 시험 구멍 셋을 `tests/` 안에서 고침: test_assign_gate가 남기는 herdr-requeue, 어긋난 PWD 갈래를 겨냥한 시험, 실제 HOME으로 도는 bin/harness 호출 |
+| PERM-01 | perm-renotify | worker-1(이 기계, Ubuntu) | 진행 | 없음 | 12-28 21:20 배정. worktree `docs/.worktrees/perm-renotify`, 브랜치 `fix/perm-renotify`. SMOKE-PY-ISO 줄은 다른 기계의 기록이라 이 세션이 고치지 않는다(origin/main 657a020에 ISO 커밋 2ff27ba~657a020이 이미 있음) |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-ISO | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-28 10:05 | SMOKE-PY-ISO `[완료]` | 12-28 18:00 (예측 5시간: 고침은 작지만 두 OS 전체 smoke 각 30분, 되풀이, 독립 검증 약 2시간. SMOKE-PY-PWD는 배정부터 [완료]까지 8.5시간, 그 가운데 2시간은 권한 창) | `hc get t4g --json`으로 권한 창인지 보고 `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
+| PERM-01 | 세션: worker-1(이 기계) 구현·전체 smoke·독립 검증 | 12-28 21:25 | PERM-01 `[완료]` | 12-29 03:30 (예측 4시간: 구현·시험 2시간, Ubuntu 전체 smoke 약 15분과 대기열, 독립 검증 최대 1시간, 실제 hc 확인. 이 기계의 지난 기록 없음) | `hc get <t> --json`으로 권한 창인지 보고 `hc read <t>`로 진행 확인 뒤 만료 다시 예측 |
 
 ## 후속 제안(배정하지 않음)
 
