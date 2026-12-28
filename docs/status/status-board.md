@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-28T22:00:00+09:00
+갱신: 2026-12-28T22:40:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -60,8 +60,9 @@
 | SMOKE-PY-ISO | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-PWD | PWD 조사에서 나온 시험 구멍 셋을 `tests/` 안에서 고침: test_assign_gate가 남기는 herdr-requeue, 어긋난 PWD 갈래를 겨냥한 시험, 실제 HOME으로 도는 bin/harness 호출 |
 | PERM-01 | perm-renotify | worker-1·t22(이 기계, Ubuntu) | 리뷰 | 없음 | 커밋 5e98f6e(fix/perm-renotify), 독립 검증 1번째 PASS(12-28 21:52, 실제 hc 0.1.23으로 시간·간격·풀림·다른 project 확인). 범위는 배정 안 10파일. 관문의 전체 smoke가 공용 대기열에서 대기 중이라 [완료] 전 |
 | CHK-SPEC | chk | worker-2·t28 | 리뷰 | 없음 | 스펙 b47a8c4(docs/chk-spec), 사용자 승인 12-28 21:45(Q1~Q3 모두 (가)). 승인 반영 커밋과 [완료] 대기. [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
-| CHK-03 | chk | worker-2·t28 | 진행 | CHK-SPEC(이어서) | 12-28 21:58 배정. 가-3 문서만·주석만·`!` 제외, 라-6 안내, 영향 검사의 75·76. worktree `docs/.worktrees/chk-03` |
-| CHK-04·01·02·05·07·06, WATCH-01, VQ-01, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
+| CHK-03 | chk | worker-2·t28 | 리뷰 | CHK-SPEC(그 브랜치 0b7c3db 위에 쌓음, CHK-SPEC 먼저 병합) | 커밋 c6b210b(feat/chk-03, 11파일), 독립 검증 1번째 PASS(Ubuntu, 권한 창 한 번 거절). 전체 smoke 대기열. 배정과 다른 점: 판별 명령에 `{base}`, 병합 뒤 주석만 이어받기는 가벼운 단계는 돎 |
+| CHK-04 | chk | worker-2·t28 | 진행 | CHK-03(그 위에 쌓음) | 12-28 22:38 배정. 가-4 실행별 임시 자리(`HERDR_RUN_TMP`), 라-2 임시 자리 쓰기 확인. worktree `docs/.worktrees/chk-04` |
+| CHK-01·02·05·07·06, WATCH-01, VQ-01, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
 
 ## 대기
 
@@ -69,7 +70,9 @@
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-ISO | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-28 10:05 | SMOKE-PY-ISO `[완료]` | 12-28 18:00 (예측 5시간: 고침은 작지만 두 OS 전체 smoke 각 30분, 되풀이, 독립 검증 약 2시간. SMOKE-PY-PWD는 배정부터 [완료]까지 8.5시간, 그 가운데 2시간은 권한 창) | `hc get t4g --json`으로 권한 창인지 보고 `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
 | PERM-01 | 검사: worker-1(t22) 5e98f6e 전체 smoke(공용 대기열 9번째, 앞에 taffice-neo 7건과 CHK-SPEC) | 12-28 21:52 | PERM-01 `[완료]` | 12-29 09:00 (예측 7시간: 앞 검사 8건이 건마다 20~90분, taffice-neo 기록 평균 좁은 20분·범위 44분·전체 87분, 이 저장소 smoke 약 15분) | `herdr-queue`로 순번 확인. 줄이 움직이면 다시 예측, 멈췄으면 `hc read t22` |
-| CHK-03 | 세션: worker-2(t28) 구현·독립 검증 | 12-28 21:58 | CHK-03 `[완료]` | 12-29 10:00 (예측 8시간: 구현·시험 3시간, 독립 검증 1시간, 전체 smoke는 공용 대기열) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28`로 진행 확인 |
+| CHK-03 | 검사: worker-2(t28) c6b210b 전체 smoke(공용 대기열, CHK-SPEC·PERM-01 뒤) | 12-28 22:31 | CHK-03 `[완료]` | 12-29 10:00 (PERM-01 줄과 같은 근거, 한 건 더) | `herdr-queue`로 순번 확인 |
+| CHK-04 | 세션: worker-2(t28) 구현·독립 검증 | 12-28 22:38 | CHK-04 `[완료]` | 12-29 08:00 (예측 6시간: CHK-03이 배정부터 판정까지 33분이었으나 검증 세션·clean까지 닿아 넉넉히) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
+| CHK-SPEC·PERM-01·CHK-03 | 사용자 결정: /tmp 여유 1.7G로 전체 smoke가 디스크 가드(끝 코드 5)에 걸릴 것, `HERDR_CHECK_HEAVY_CMD`를 디스크 임시 폴더로 돌릴지(12-28 22:05 [승인요청]) | 12-28 22:05 | Commander가 전하는 사용자 답 | 결정 없이 할 수 있는 일: CHK-04 구현 | 답대로 워커에 경량 배정, 실패한 검사는 다시 보냄 |
 | CHK-SPEC | 세션·검사: worker-2(t28) 승인 반영 커밋과 관문의 전체 smoke(공용 대기열, 앞에 taffice-neo 검사 여럿) | 12-28 21:46 | CHK-SPEC `[완료]` | 12-29 06:00 (예측 5시간: 대기열 앞 검사들이 건마다 20~90분, 이 저장소 smoke 약 15분. 근거는 herdr-queue 12-28 21:34의 9건) | `herdr-queue`로 순번, `hc read t28`로 진행 확인 뒤 다시 예측 |
 
 ## 후속 제안(배정하지 않음)
