@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-28T01:25:00+09:00
+갱신: 2026-12-28T10:00:00+09:00
 
 ## 시작 계약: smoke 점진적 Python 이식 (2026-12-22T15:30:00+09:00)
 
@@ -29,8 +29,9 @@
 | SMOKE-PY-15(완료 132aac1) | smoke-py | 독립 검증 서브에이전트 절의 남은 셸 검사 이식(행 번호는 a94a1ae의 `tests/smoke.sh`): 382행~478행(14단계 워커가 센 수 macOS 14·Ubuntu 13개. S-M 오류로 끝난 호출, 깨진 요청, 잠금 순서). 옮긴 뒤 이 절의 셸 준비(250~381행)를 읽는 셸 검사가 없으므로, 절 끝의 상태를 옛 판과 견준 뒤 뒤 절이 읽는 것만 만드는 준비로 줄인다. 14단계 검증자의 지적 둘(refused 이름 겹침, swapbin codex 글 중복)도 고친다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-14 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-16(완료 45996b6) | smoke-py | 감시자 절 이식(행 번호는 132aac1의 `tests/smoke.sh`): 293행 `== 감시자`부터 412행까지(15단계 워커가 센 수 약 26개. herdr-watch --once·--ensure, herdr-scope). 15단계에서 넘어온 두 가지(`test_verify_agent_fallback.py:63`의 swapbin 글 사본, 15단계 기록의 문장)도 고친다. 옛 검사가 날 출력·파일 글에서 찾던 것은 새 시험도 날 글에서 찾는다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-15 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-17(완료 a6b566c) | smoke-py | 상태 주기 조회 절 이식(행 번호는 45996b6의 `tests/smoke.sh`): 301행 `== 상태 주기 조회(herdr-watch --poll)`부터 384행까지(check 줄 23개. herdr-watch --poll의 알림·다시 알리기, Commander 입력 시각, 대화 기록에서 마지막 사용자 입력 읽기). 16단계에서 넘어온 것: 쓰는 곳 없는 `CX`·`cx_used`·`codex_first`·`REFUSED` 지우기, 앞 단계 도우미가 `PWD`를 맞추지 않는 것의 영향 조사(고치는 것은 조사 결과를 보고 따로 정함). 새 시험 준비의 `harness.env`가 옛 절이 받던 것과 한 줄도 다르지 않은지 diff로 본다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-16 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-PWD | smoke-py | 앞 단계 시험 도우미의 구멍 고침: `tests/installed_project.py`의 LauncherCase.session과 CheckCase.spawn이 작업 폴더를 바꿔 명령을 부를 때 `PWD` 환경 변수도 맞춘다(17단계 조사: 이 도우미를 쓰는 47파일 486항목이 `core/lib/herdr_lib.py`의 pwd() None 고장을 22항목만 잡고, 맞추면 298항목). 이미 있는 시험의 단언은 바꾸지 않는다. 가짜를 거치지 않은 `hc ls` 호출이 어느 시험인지도 찾는다(고침은 결과를 보고 정함) | 두 OS 전체 smoke 수 그대로·실패 0, 고장에서 잡는 항목이 줄지 않음, 독립 검증 PASS, 병합·push | SMOKE-PY-17 | `tests/installed_project.py`, `docs/progress` |
-| SMOKE-PY-18 이후 | smoke-py | 후보(17단계 워커 제안, 행 번호는 a6b566c): 18 = 보기 패널 308~588행 29개(가짜 herdr·hc·ps·kill을 `tests/fakes`로 옮기는 커밋 먼저), 19 = 589~656행 44개(표지 없는 패널, 끼어듦), 20 = 657~748행 59개(시작 파일, 실패·유실·강제 종료 뒤 복원, --all). 그 뒤 smoke.sh에 남는 셸이 설치·갱신 준비와 py_tests 호출뿐인지 확인하고 시작 계약의 끝을 사용자에게 보고 | | SMOKE-PY-PWD | |
+| SMOKE-PY-PWD(완료 062f7c1) | smoke-py | 앞 단계 시험 도우미의 구멍 고침: `tests/installed_project.py`의 LauncherCase.session과 CheckCase.spawn이 작업 폴더를 바꿔 명령을 부를 때 `PWD` 환경 변수도 맞춘다(17단계 조사: 이 도우미를 쓰는 47파일 486항목이 `core/lib/herdr_lib.py`의 pwd() None 고장을 22항목만 잡고, 맞추면 298항목). 이미 있는 시험의 단언은 바꾸지 않는다. 가짜를 거치지 않은 `hc ls` 호출이 어느 시험인지도 찾는다(고침은 결과를 보고 정함) | 두 OS 전체 smoke 수 그대로·실패 0, 고장에서 잡는 항목이 줄지 않음, 독립 검증 PASS, 병합·push. 12-28 05:50 Orchestrator가 다시 정함: "잡는 항목이 줄지 않음"은 PWD가 맞을 때의 고장과 값을 쓰는 자리의 고장으로 재고, PWD가 어긋났을 때만의 고장(D1)은 줄어든 항목이 고친 뒤 pwd() None 고장에서 같은 이름으로 잡히는지와 옛 셸 절이 그 갈래를 0으로 잡았는지로 잰다(배정문의 결함, decisions.tsv) | SMOKE-PY-17 | `tests/installed_project.py`, `docs/progress` |
+| SMOKE-PY-ISO | smoke-py | PWD 조사에서 나온 시험 구멍을 `tests/` 안에서 고침: (가) `tests/test_assign_gate.py` 세 항목이 띄운 herdr-requeue가 시험 뒤에 남아 진짜 hc를 부르는 것 (나) `core/lib/herdr_lib.py`의 pwd()가 PWD가 어긋났을 때 가는 갈래를 겨냥한 시험 추가(D1·D2) (다) 도우미를 거치지 않는 `bin/harness` 호출이 실제 HOME으로 도는지 조사하고 시험 쪽에서 고침. `core/`·`bin/`은 바꾸지 않는다 | 시험이 끝난 뒤 남은 프로세스 0·진짜 hc 호출 0(test_call_contract의 뜻한 호출 제외), D1·D2 고장을 새 시험이 잡음(고치기 전 D2 0항목), 두 OS 전체 smoke 실패 0·이미 있던 항목의 이름·결과 같음, 독립 검증 PASS, 병합·push | SMOKE-PY-PWD | `tests/`, `docs/progress` |
+| SMOKE-PY-18 이후 | smoke-py | 후보(17단계 워커 제안, 행 번호는 a6b566c): 18 = 보기 패널 308~588행 29개(가짜 herdr·hc·ps·kill을 `tests/fakes`로 옮기는 커밋 먼저), 19 = 589~656행 44개(표지 없는 패널, 끼어듦), 20 = 657~748행 59개(시작 파일, 실패·유실·강제 종료 뒤 복원, --all). 그 뒤 smoke.sh에 남는 셸이 설치·갱신 준비와 py_tests 호출뿐인지 확인하고 시작 계약의 끝을 사용자에게 보고 | | SMOKE-PY-ISO | |
 
 ## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
 
