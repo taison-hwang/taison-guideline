@@ -127,10 +127,10 @@ HERDR_COMMANDER_TOOL=codex          # --here commander 에서 도구를 생략�
 HERDR_COMMANDER_MODEL=gpt-6.1-sol
 HERDR_COMMANDER_EFFORT=high
 HERDR_ORCHESTRATOR_TOOL=claude
-HERDR_ORCHESTRATOR_MODEL=fable      # claude 별칭은 그 계열의 최신 버전(지금 Fable 5.2). 비우면 실행기 기본 표
-HERDR_ORCHESTRATOR_EFFORT=high
+HERDR_ORCHESTRATOR_MODEL=           # 비우면 실행기 기본 표(claude는 fable/medium). claude 별칭은 그 계열의 최신 버전으로 뜬다
+HERDR_ORCHESTRATOR_EFFORT=
 HERDR_WORKER_TOOL=claude
-HERDR_WORKER_MODEL=opus             # 지금 Opus 5.5
+HERDR_WORKER_MODEL=opus
 HERDR_WORKER_EFFORT=medium
 HERDR_VERIFIER_TOOL=codex           # 독립 검증 서브에이전트(herdr-verify). 작성자와 다른 도구를 권한다
 HERDR_VERIFIER_MODEL=gpt-6.2-astra
@@ -268,7 +268,7 @@ Commander에게 목표를 말한다. Orchestrator가 없으면 Commander가 띄�
 - 중복 제거: Claude는 응답 하나가 줄 여러 개로 남아 `message.id`로, Codex는 `response_id`로 센다. 서브에이전트 기록(`<세션>/subagents/`)도 넣는다.
 - 열 정의: 입력은 캐시를 뺀 입력, 캐시 쓰기는 5분·1시간 TTL 합, 캐시 읽기는 Codex의 `cached_input_tokens`를 입력에서 떼어 낸 값이다. Codex 출력에는 reasoning이 들어 있다.
 - 작업 대응: 같은 세션에서 그 사용 시각 뒤의 첫 보고에 적힌 작업에 붙인다. 마지막 보고 뒤의 사용량은 `(보고 없음)`이다. 작업 ID를 태그 바로 뒤에 쓰는 보고 규칙(`[완료] A-01 …`)을 지켜야 정확하다.
-- 비용: `.agents/config/usage-prices.tsv`(USD/MTok, `--prices`로 바꿀 수 있다)에 있는 모델만 API 단가로 환산한다. 지금은 Claude Opus·Sonnet 5.5만 들어 있다. 구독으로 쓰면 실제 청구액이 아니다.
+- 비용: `.agents/config/usage-prices.tsv`(USD/MTok, `--prices`로 바꿀 수 있다)에 있는 모델만 API 단가로 환산한다. 들어 있는 모델은 그 파일에 있다(Codex 모델과 Haiku 5.5는 없다). 구독으로 쓰면 실제 청구액이 아니다.
 - 장부는 이 기능이 들어간 하네스로 `sync`한 뒤 새로 띄운 세션부터 쌓인다. 장부에 있지만 기록 파일을 찾지 못한 세션은 출력 첫 줄에 "기록 없음"으로 나온다.
 
 ### 작업 흐름과 대기
