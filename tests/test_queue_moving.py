@@ -155,7 +155,8 @@ class RecordTest(QueueCase):
         self.assertLess(waited - still, 0.3)
 
     def test_깨진_움직임_기록은_버리고_다시_적는다(self):
-        (self.folder / ".moved").write_bytes(b"\xff\xfe\n")
+        running = self.wait_ticket("h", "run")["id"]
+        (self.folder / ".moved").write_text("1 ² %s\n" % running, encoding="utf-8")
         p = self.verifier()
         self.holder.terminate()
         self.assertEqual(self.end(p)[0], 0)

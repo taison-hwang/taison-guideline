@@ -976,7 +976,7 @@ def wait_sh(pid):
 
 def watchdog(apid, start):
     """검증 세션 실행기 PID, 세션을 띄운 때. 실행 시간(경과 - 대기)이나 움직이지 않은 대기가 상한을 넘으면 끊고 이유를 남긴다"""
-    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
     still, used = "0", "0"
     while h.alive(apid) and not os.path.exists(waitdir + "/.end"):  # 세션이 끝났으면(정리·회수 중) 더 재지 않는다
         # 감시 주기와 남은 실행·대기 예산 중 짧은 만큼 잔다(상한을 넘긴 채 주기만큼 더 돌지 않게)

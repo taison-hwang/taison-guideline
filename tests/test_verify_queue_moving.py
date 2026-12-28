@@ -83,23 +83,30 @@ class HeadlessTest(LineCase):
         self.assertIn(OVER_WAIT % 3, self.last_record("V-92"))
 
     def test_lost_watchdog(self):
-        """독립 검증: 상한을 재는 감시 프로세스가 죽으면 검증 세션을 끝내고, 먼저 써 둔 PASS도 채택하지 않고 ERROR"""
+        """독립 검증: 상한을 재는 감시 프로세스가 KILL로 죽으면 검증 세션을 끝내고, 먼저 써 둔 PASS도 채택하지 않고 ERROR"""
+        self.lose_watchdog("V-93", signal.SIGKILL)
+
+    def test_terminated_watchdog(self):
+        """독립 검증: 감시 프로세스만 TERM으로 끝나도 검증 세션을 끝내고, 먼저 써 둔 PASS도 채택하지 않고 ERROR"""
+        self.lose_watchdog("V-99", signal.SIGTERM)
+
+    def lose_watchdog(self, task, sig):
         self.limits(60, poll=0.5)
         self.change("EARLY")
-        run = self.judging("V-93")
+        run = self.judging(task)
         self.give(5, lambda: self.sleeping("97.3"))
         self.by_then(self.sleeping("97.3"), "5초 안에 검증 도구가 실행 중")
         listed = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,args="], stdout=subprocess.PIPE, encoding="utf-8", errors="replace", check=True)
         rows = [line.split(None, 2) for line in listed.stdout.splitlines()]
         forks = sorted(int(pid) for pid, parent, *command in rows if int(parent) == run.process.pid and "herdr-verify" in "".join(command))
         self.assertEqual(len(forks), 2)
-        os.kill(forks[1], signal.SIGKILL)  # 먼저 뜨는 것이 실행기, 다음이 감시 프로세스다
+        os.kill(forks[1], sig)  # 먼저 뜨는 것이 실행기, 다음이 감시 프로세스다
         began = time.monotonic()
         self.assertEqual(run.finish(), 6, run.out + run.err)
         self.assertLess(time.monotonic() - began, 20)
         self.assertEqual(self.sleeping("97.3"), [])
-        self.assertIn("감시 프로세스가 죽어", self.last_record("V-93"))
-        self.assertEqual(self.status("V-93"), "NONE")
+        self.assertIn("감시 프로세스가 죽어", self.last_record(task))
+        self.assertEqual(self.status(task), "NONE")
 
     def test_stubborn_cancelled(self):
         """독립 검증: TERM을 무시하는 검증도 취소하면 30초 뒤 묶음째 KILL하고 143"""
