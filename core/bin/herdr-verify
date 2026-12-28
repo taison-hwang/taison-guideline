@@ -29,6 +29,8 @@
 # 시간 제한: HERDR_VERIFY_TIMEOUT은 실행 시간이다. 검증 세션이 herdr-queue로 넣은 명령이 대기열·시작 가드에서 기다린 시간
 #   (겹치면 한 번)은 세지 않는다. 기다린 시간이 HERDR_VERIFY_WAIT_MAX를 넘어도 끊는다. 둘 다 끝 코드 124로 보고 ERROR로 적는다.
 #   timeout 명령은 있으면 바깥 안전판으로 쓴다. 없어도(macOS 기본) 감시 프로세스가 상한을 재어 묶음째 끊는다.
+# 임시 자리(HERDR_RUN_TMP=1): 헤드리스 검증 세션은 이 실행의 자리를 TMPDIR·GOTMPDIR으로 받는다. 자리에 쓸 수 없으면 띄우지 않는다(끝 코드 7).
+#   내장 Agent는 워커 프로세스 안에서 돌아 그 환경을 그대로 쓰므로, 검증 worktree 안의 폴더를 지시문으로 알린다(worktree와 함께 지워진다).
 # 이 명령·검증 세션 실행기·감시 프로세스는 셸 판처럼 따로 도는 프로세스(fork)다. 검증 세션의 묶음을 이 명령이 끝날 때 거둔다.
 import collections
 import glob
@@ -340,7 +342,7 @@ E = h.source_env(BIN + "/../harness.env", {
     "HERDR_VERIFY_TIMEOUT": "3600", "HERDR_VERIFY_WAIT_MAX": "7200", "HERDR_VERIFY_POLL": "5", "HERDR_VERIFY_MAX_ROUNDS": "3",
     "HERDR_VERIFY_MAX_ERRORS": "2", "HERDR_AUTONOMOUS": "1",
     "HERDR_VERIFIER_LIMIT_PCT": "95", "HERDR_VERIFIER_FALLBACK_TOOL": "", "HERDR_VERIFIER_FALLBACK_MODEL": "",
-    "HERDR_VERIFIER_FALLBACK_EFFORT": "", "HERDR_HEAVY_MEM_MAX": "50%"},
+    "HERDR_VERIFIER_FALLBACK_EFFORT": "", "HERDR_HEAVY_MEM_MAX": "50%", "HERDR_RUN_TMP": ""},
     names=("HERDR_TOOL", "HC_TERMINAL_ID", "HERDR_VERIFY_NOTIFY", "HERDR_VERIFY_DETACHED", "PATH"), flags="-uo pipefail")
 h.ExitTrap.install()
 
@@ -692,6 +694,8 @@ def agent_create(prior=""):
     rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
     f = "%s/%s.json" % (areq, rid)
     os.makedirs(areq, exist_ok=True)
+    if E["HERDR_RUN_TMP"] == "1":
+        os.makedirs(agent_tmp, exist_ok=True)
     h.write(wt + "/.herdr-owner", "agent:%s\n" % rid)  # 이 실행이 끝나도 검증 worktree를 지우지 않는다(요청이 끝나면 hook이 지운다)
     d = {"id": jq_arg(rid), "project": jq_arg(PROJECT), "role": jq_arg(ROLE), "task": jq_arg(task), "sha": sha, "base": base,
          "patch": patch, "round": n, "record": jq_arg(record), "wt": jq_arg(wt), "out_file": jq_arg(out_file),
@@ -846,6 +850,18 @@ h.ExitTrap.set(cleanup)
 out_file, last_msg, waitdir = wt + "/.herdr-verdict.md", wt + "/.herdr-last-message.md", wt + ".queue-wait"
 
 
+agent_tmp = wt + "/.herdr-tmp"
+
+
+def tmp_note():
+    """검증자에게 임시 파일을 둘 자리를 알리는 줄. 쓰지 않으면 빈 값"""
+    if E["HERDR_RUN_TMP"] != "1":
+        return ""
+    if agent:
+        return "- 임시 파일은 %s 에만 만들고 /tmp를 직접 적지 않는다. 임시 파일을 만들 수 있는 명령은 export TMPDIR=%s GOTMPDIR=%s && … 로 실행한다.\n" % ((agent_tmp,) * 3)
+    return "- 임시 파일은 %s (이 세션의 TMPDIR)에만 만들고 /tmp를 직접 적지 않는다. 검증이 끝나면 지워진다.\n" % os.environ["TMPDIR"]
+
+
 def make_prompt():
     """지금 agent 기준의 검증 프롬프트(내장 Agent로 바뀌면 다시 만든다: 시간 안내, 위치 안내, 메모)"""
     if agent:
@@ -863,7 +879,7 @@ def make_prompt():
 - 차단 기준: 재현 명령과 출력으로 증명한 것만 막는다. 사용자가 겪을 버그, 실패한 검사, 이번 변경으로 틀려진 문서가 해당한다. 이미 있던 문제, 스타일, 가능성만 있는 위험은 막지 않고 후속 제안으로 적으며, 그것으로 작업 범위를 넓히지 않는다. 다시 검증할 때는 이미 확인한 범위를 다시 훑지 않고 새 수정과 아직 풀리지 않은 위험만 본다. 찾은 문제를 사소하다고 넘기지 말고 이 기준으로 나눈다.
 - 기록: {out_file} 에 쓴다. 첫 줄은 정확히 "판정: PASS", "판정: ISSUES", "판정: BLOCKED" 중 하나다. 이어서 항목별 결과, 실행한 명령과 출력, 차단 결함(재현 명령과 출력), 후속 제안을 적는다. BLOCKED는 실행할 수 없었던 이유를 적는다.
 - 끝나면 최종 보고(마지막 메시지)의 마지막 줄에 판정 줄을 한 번 더 쓴다.
-""".format(wt=wt, sha=sha, base=base, bin=BIN, role=ROLE, limit=limit, out_file=out_file)
+""".format(wt=wt, sha=sha, base=base, bin=BIN, role=ROLE, limit=limit, out_file=out_file) + tmp_note()
     # 검증 위치의 사본은 검증받는 변경이 고쳤을 수 있어, 그 저장소의 메인 체크아웃 파일을 가리킨다
     if h.nonempty(main + "/.agents/project/instructions.md"):
         out += "- 프로젝트 공통 지침: %s/.agents/project/instructions.md 를 읽고 그 규약·검사 명령을 기준으로 삼는다. 이 위치 안의 사본이 아니라 그 경로의 파일을 본다.\n" % main
@@ -891,6 +907,12 @@ def make_prompt():
     return h.chomp(h.utf8_clean(out))
 
 
+if E["HERDR_RUN_TMP"] == "1" and not agent:
+    try:
+        h.open_seat(PROJECT, ROLE)
+    except OSError as e:
+        hold("임시 자리(HERDR_RUN_TMP) %s/herdr/run-tmp/%s 에 쓸 수 없다(%s). 검증을 띄우지 않았다(횟수·오류에 세지 않음). 풀 수 없으면 herdr-report \"[차단] %s 임시 자리 부족 …\"로 올린다."
+             % (h.cache_home(), PROJECT, e.strerror, task))
 prompt = make_prompt()
 
 # 검증 세션이 이 세션의 hook(보고 강제, 받은 지시 기록)을 타지 않게 역할을 지운다. 바깥 Claude 세션의 표지도 지운다

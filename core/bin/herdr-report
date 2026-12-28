@@ -165,7 +165,9 @@ except OSError as e:
     err("mkdir: %s: %s" % (dir_, e.strerror))
 check = BIN + "/herdr-check"
 ENV = h.load_env({"HERDR_LIGHT_MAX_LINES": "150", "HERDR_LIGHT_DENY_PATHS": "", "HERDR_NOTIFY_TAGS": "승인요청 차단 완료",
-                  "HERDR_VERIFY_CODE": "1"}, flags="-uo pipefail")
+                  "HERDR_VERIFY_CODE": "1", "HERDR_RUN_TMP": ""}, flags="-uo pipefail")
+# herdr-check 끝 코드 5의 안내에 붙인다: 디스크 여유가 아니라 임시 자리 때문일 수 있다
+SEAT_HINT = " 임시 자리(HERDR_RUN_TMP) 때문일 수도 있다. 어느 자리인지와 까닭은 검사 출력(로그)의 끝에 있다." if ENV["HERDR_RUN_TMP"] == "1" else ""
 
 
 def tag_of(m):
@@ -837,8 +839,8 @@ def check_held(job, log, verify):
             pass
         verify.proc.wait()
     if HC:
-        hc_send(HC, "[검사 보류] %s 커밋 %s — 디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). 로그: %s. 하네스 캐시 정리로도 모자라므로 herdr-report \"[차단] %s 디스크 여유 부족 …\"로 올린다."
-                % (job.task, job.short, log, job.task))
+        hc_send(HC, "[검사 보류] %s 커밋 %s — 디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). 로그: %s. 하네스 캐시 정리로도 모자라므로 herdr-report \"[차단] %s 디스크 여유 부족 …\"로 올린다.%s"
+                % (job.task, job.short, log, job.task, SEAT_HINT))
     send("[진행] %s 커밋 %s 디스크 여유 부족으로 검사 보류" % (job.task, job.short))
 
 
@@ -1122,6 +1124,8 @@ def light_label(state, main_head, sha):
         return "가벼운 검사 PASS %s(경량)" % sha
     if rc == 3:
         return "가벼운 검사 미설정(경량, HERDR_CHECK_FILE_CMD 없음)"
+    if rc == 5:
+        refuse(1, "검사를 끝내지 못했다(코드 문제 아님)." + SEAT_HINT)
     refuse(1, "경량 검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다.")
 
 
@@ -1133,7 +1137,7 @@ def checked_label(base):
     if rc == 3:
         return "검사 미설정"
     if rc == 5:
-        refuse(1, "디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). herdr-report \"[차단] <작업> 디스크 여유 부족 …\"로 올린다.")
+        refuse(1, "디스크 여유가 모자라 검사를 돌리지 않았다(코드 문제 아님). herdr-report \"[차단] <작업> 디스크 여유 부족 …\"로 올린다." + SEAT_HINT)
     refuse(1, "검사가 실패해 [완료]를 보내지 않았다. 고친 뒤 커밋하고 다시 보낸다. 고칠 수 없으면 [차단]으로 이유를 보낸다.")
 
 

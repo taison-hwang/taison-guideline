@@ -7,6 +7,7 @@
 - hook 입력: 셸 판이 jq -r 로 읽어 $()로 받은 값과 같게 푼다
 """
 import atexit
+import errno
 import io
 import json
 import locale
@@ -17,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 # 셸 판은 로캘과 무관하게 바이트를 그대로 다뤄 한글을 UTF-8로 읽고 썼다. ISO8859-1 같은 로캘에서는 UTF-8 모드로 다시 띄운다
@@ -937,6 +939,93 @@ def lock_busy(path):
     """살아 있는 프로세스가 쥐고 있으면 참"""
     holder = read(path + ".lockd/pid")
     return bool(holder) and alive(holder)
+
+
+# --- 실행별 임시 자리(harness.env의 HERDR_RUN_TMP=1)
+
+NO_SPACE = (errno.ENOSPC, errno.EDQUOT)
+SEAT_NAME = re.compile(r".+\.([1-9][0-9]*)\.[a-z0-9_]{8}")  # <역할>.<pid>.<mkdtemp가 붙이는 무작위 글자>
+
+
+def seats_dir(project):
+    """이 프로젝트의 자리를 모으는 폴더. 다른 폴더를 가리킬 수 있으면(상대 경로, 폴더 이름이 아닌 프로젝트 이름, 링크) OSError"""
+    root = os.path.join(cache_home(), "herdr", "run-tmp")
+    name = safe(project)
+    folder = os.path.join(root, name)
+    if not os.path.isabs(root) or name in ("", ".", "..") or os.path.islink(root) or os.path.islink(folder):
+        raise OSError(errno.EINVAL, "임시 자리로 쓸 수 없는 경로(상대 경로나 링크)", folder)
+    return folder
+
+
+def dead_seats(project):
+    """만든 프로세스가 강제 종료돼 남은 이 프로젝트의 자리들"""
+    try:
+        folder = seats_dir(project)
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    found = [(os.path.join(folder, name), SEAT_NAME.fullmatch(name)) for name in names]
+    return [path for path, m in found if m and not alive(m.group(1)) and os.path.isdir(path) and not os.path.islink(path)]
+
+
+def remove_seat(path, tries=1):
+    """자리를 지운다. 링크는 따라가지 않는다. 끝나는 중인 검사가 아직 파일을 만들고 있을 수 있으면 tries를 늘린다"""
+    for left in range(tries, 0, -1):
+        if os.path.islink(path):
+            rm(path)
+        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.lexists(path):
+            return
+        # 쓰기 권한을 뺀 폴더(Go 모듈 캐시 등) 안의 것은 그대로는 지워지지 않는다
+        _unlock_folder(path)
+        for folder, names, _ in os.walk(path):
+            for name in names:
+                _unlock_folder(os.path.join(folder, name))
+        shutil.rmtree(path, ignore_errors=True)
+        if left > 1 and os.path.lexists(path):
+            time.sleep(0.1)
+
+
+def _unlock_folder(path):
+    try:
+        if not os.path.islink(path):
+            os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
+def try_write(folder):
+    """폴더에 1MiB를 실제로 써 본다. 쓸 수 없으면 OSError. 사용자 한도로 막힌 곳도 df에는 여유가 보인다"""
+    fd, path = tempfile.mkstemp(prefix=".probe.", dir=folder)
+    try:
+        with open(fd, "wb") as f:
+            f.write(bytes(1 << 20))
+            f.flush()
+            os.fsync(f.fileno())
+    finally:
+        rm(path)
+
+
+def no_space_left(folder):
+    """폴더에 자리(디스크·사용자 한도)가 없어 더 쓸 수 없으면 그 OSError, 아니면 None"""
+    try:
+        try_write(folder)
+    except OSError as e:
+        return e if e.errno in NO_SPACE else None
+    return None
+
+
+def open_seat(project, role):
+    """이 실행의 자리를 만들어 이 프로세스와 자식의 TMPDIR·GOTMPDIR으로 삼고, 끝날 때(atexit) 지운다. 쓸 수 없으면 OSError"""
+    folder = seats_dir(project)
+    os.makedirs(folder, exist_ok=True)
+    for path in dead_seats(project):
+        remove_seat(path)
+    seat = tempfile.mkdtemp(prefix="%s.%d." % (safe(role) or "solo", os.getpid()), dir=folder)
+    atexit.register(remove_seat, seat, tries=30)
+    try_write(seat)
+    os.environ.update(TMPDIR=seat, GOTMPDIR=seat)
+    return seat
 
 
 # --- hc
