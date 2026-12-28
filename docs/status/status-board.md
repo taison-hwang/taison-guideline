@@ -73,7 +73,7 @@
 | PERM-01 | 검사: worker-1(t22) 5e98f6e 전체 smoke(공용 대기열 9번째, 앞에 taffice-neo 7건과 CHK-SPEC) | 12-28 21:52 | PERM-01 `[완료]` | 12-29 09:00 (예측 7시간: 앞 검사 8건이 건마다 20~90분, taffice-neo 기록 평균 좁은 20분·범위 44분·전체 87분, 이 저장소 smoke 약 15분) | `herdr-queue`로 순번 확인. 줄이 움직이면 다시 예측, 멈췄으면 `hc read t22` |
 | CHK-03 | 검사: worker-2(t28) c6b210b 전체 smoke(공용 대기열, CHK-SPEC·PERM-01 뒤) | 12-28 22:31 | CHK-03 `[완료]` | 12-29 10:00 (PERM-01 줄과 같은 근거, 한 건 더) | `herdr-queue`로 순번 확인 |
 | CHK-04 | 세션: worker-2(t28) 구현·독립 검증 | 12-28 22:38 | CHK-04 `[완료]` | 12-29 08:00 (예측 6시간: CHK-03이 배정부터 판정까지 33분이었으나 검증 세션·clean까지 닿아 넉넉히) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
-| ENV-TMP-01 | 세션: worker-1(t22) `.agents/harness.env`의 `HERDR_CHECK_HEAVY_CMD`를 디스크 임시 폴더로(사용자 결정 12-28 23:08 (가)) | 12-28 23:10 | ENV-TMP-01 `[완료]` | 12-29 01:10 (예측 30분: 한 줄 바꿈과 코드 확인, 넉넉히) | `hc read t22`. 병합 뒤 옛 명령으로 실패한 대기 검사는 워커가 다시 보냄. 가4(CHK-04)가 들어가면 `HERDR_RUN_TMP` 설정으로 바꿈 |
+| ENV-TMP-01 | 사용자 결정: worker-1(t22)에 직접 답(권한 창 거절 뒤 커밋·확인을 이어 가도 되는지, 12-28 23:25 [승인요청]). 한 줄 변경은 `docs/.worktrees/env-tmp`에 미커밋 | 12-28 23:25 | 사용자가 t22에 답하고 ENV-TMP-01 `[완료]` | 결정 없이 할 수 있는 일: CHK-04 | 병합 차례(worker-1 확인, herdr-check:490-492·herdr-report:748-752): ENV-TMP-01을 main에 먼저 병합 → 옛 명령으로 줄 선 0b7c3db·5e98f6e는 `herdr-queue drop <역할> --sha`로 빼고 `herdr-report --bg`로 다시 보내게 함. c6b210b는 아직 줄에 없어 병합 뒤 새 값을 읽음. 관문은 메인 체크아웃의 harness.env를 읽으므로 rebase는 필요 없음 |
 | CHK-SPEC | 세션·검사: worker-2(t28) 승인 반영 커밋과 관문의 전체 smoke(공용 대기열, 앞에 taffice-neo 검사 여럿) | 12-28 21:46 | CHK-SPEC `[완료]` | 12-29 06:00 (예측 5시간: 대기열 앞 검사들이 건마다 20~90분, 이 저장소 smoke 약 15분. 근거는 herdr-queue 12-28 21:34의 9건) | `herdr-queue`로 순번, `hc read t28`로 진행 확인 뒤 다시 예측 |
 
 ## 후속 제안(배정하지 않음)
