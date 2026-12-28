@@ -277,13 +277,17 @@ def send(message):
     return say("보냄: %s" % sent_to)
 
 
+PARTIAL_LABELS = {"AFFECTED": "영향 검사 PASS %s", "LIGHT": "가벼운 검사 PASS %s(경량)", "DOCS": "문서만 검사 PASS %s",
+                  "COMMENTS": "주석만 검사 PASS %s"}  # 전체 검사가 아닌 통과 기록 → 보고에 붙일 표시
+PARTIAL_STATES = tuple(word + " " for word in PARTIAL_LABELS)
+
+
 def state_label(s):
     """검사 기록 → 보고에 붙일 표시"""
-    if s.startswith("AFFECTED "):
-        return "영향 검사 PASS %s" % s[len("AFFECTED "):]
-    if s.startswith("LIGHT "):
-        return "가벼운 검사 PASS %s(경량)" % s[len("LIGHT "):]
-    return "검사 PASS %s" % (s[len("PASS "):] if s.startswith("PASS ") else s)
+    word, _, rest = s.partition(" ")
+    if s.startswith(PARTIAL_STATES):
+        return PARTIAL_LABELS[word] % rest
+    return "검사 PASS %s" % (rest if word == "PASS" else s)
 
 
 def after_merge(job):
@@ -520,7 +524,7 @@ def running_note(m, job):
     st = h.capture([check, "--status-of", job.sha], quiet_err=True)[1]
     if not os.path.isfile(m + "/checked"):
         st = ""  # 이 실행의 검사가 아직이면 같은 SHA의 앞 기록(실패 뒤 재시도의 FAIL 등)을 쓰지 않는다
-    if st.startswith(("PASS ", "AFFECTED ", "LIGHT ")):
+    if st.startswith(("PASS ",) + PARTIAL_STATES):
         st = state_label(st)
     elif st.startswith("FAIL "):
         st = "검사 FAIL"
@@ -1098,8 +1102,8 @@ def gate_merged(message, common):
     job = Job(message, task_of(message), sha)
     yield_to_running(job)
     state = h.capture([check, "--status-of", sha])[1]
-    if state.startswith(("LIGHT ", "AFFECTED ")):
-        # 영향·경량 검사만 거친 SHA는 병합을 막지 않는다. 기본 브랜치의 전체 검사를 뒤에서 돌린다
+    if state.startswith(PARTIAL_STATES):
+        # 영향·경량·문서만·주석만 검사만 거친 SHA는 병합을 막지 않는다. 기본 브랜치의 전체 검사를 뒤에서 돌린다
         must_send("%s · %s · 전체 검사는 뒤에서" % (message, state_label(state)))
         after_merge(job)
         sys.exit(0)
