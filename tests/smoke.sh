@@ -311,11 +311,7 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_grid.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_rearrange.py"
 V="$P/.agents/bin/herdr-view"
 mkdir -p "$WORK/hstub"
-cp "$ROOT/tests/fakes/herdr-panes" "$WORK/hstub/herdr"
-chmod +x "$WORK/hstub/herdr"
-cp "$ROOT/tests/fakes/ps-panes" "$WORK/hstub/ps"
-cp "$ROOT/tests/fakes/kill-panes" "$WORK/hstub/kill"
-chmod +x "$WORK/hstub/ps" "$WORK/hstub/kill"
+for c in herdr ps kill; do cp "$ROOT/tests/fakes/$c-panes" "$WORK/hstub/$c"; chmod +x "$WORK/hstub/$c"; done # tests/installed_project.py의 Viewing도 이 파일을 쓴다
 export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" HBAD="$WORK/herdr.bad" HOME_OLD="$HOME" HOME="$WORK/view-home"
 # 기준 w1:p1(탭 w1:t1), 다른 탭 w1:t2에 남의 hc:worker-9. 새 패널은 w1:p9부터
 vreset() { : >"$HSTATE"; : >"$HLOG"; }
@@ -348,22 +344,8 @@ ok &= not hs or max(hs) - min(hs) <= 2 and len(spans) == 1
 print(" ".join(str(len(r)) for r in rows.values()) if ok else "bad")
 PY
 }
-outside() { fh pane list | jq -c '[.result.panes[] | select(((.label // "") | startswith("hc:w-")) | not)]'; }
-vreset; view w1:p1 t7 orchestrator 2>/dev/null
-vreset; n=0
-for want in "1" "1 1" "2 1" "2 2" "2 2 1" "2 2 2" "3 3 1" "3 3 2" "3 3 3"; do
-  n=$((n + 1)); view w1:p1 "t$n" "w-$n" >/dev/null 2>&1; rc=$?
-done
-vreset; open_views 4; : >"$HLOG"; view w1:p1 t3 w-3 2>/dev/null; rc=$?
-for k in 1 2 3 4; do
-  vreset; open_views 4; fh pane close "$(vpane w-$k)" >/dev/null; view w1:p1 t5 w-5 2>/dev/null
-done
+vreset; view w1:p1 t7 orchestrator 2>/dev/null # 뒤 검사는 보기를 연 적이 있는 HOME에서 시작한다
 others() { fh pane layout --pane w1:p1 | jq -c --argjson v "$(fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .pane_id]')" '[.result.layout.panes[] | select(.pane_id as $i | $v | index($i) | not)]'; }
-vreset; open_views 4; fh pane split w1:p1 --direction down >/dev/null; before="$(outside)$(others)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-vreset; open_views 4; fh pane split "$(vpane w-2)" --direction down >/dev/null; before="$(outside)$(others)"; : >"$HLOG"; out="$(view w1:p1 t5 w-5 2>&1)"; rc=$?
-vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-2 >/dev/null; mark "$x" w-2; fh pane split "$(vpane w-1)" --direction right >/dev/null; fh pane split "$x" --direction right >/dev/null; x="$(fh pane split "$x" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-3 >/dev/null; mark "$x" w-3; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
-vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null; view "$x" t8 w-8 2>/dev/null
-: >"$HLOG"; view "$x" t2 w-2 2>/dev/null
 mkdir -p "$WORK/hcall2"
 cp "$ROOT/tests/fakes/hc-numbered" "$WORK/hcall2/hc"
 chmod +x "$WORK/hcall2/hc"
@@ -374,7 +356,6 @@ rect() { fh pane layout --pane w1:p1 | jq -c --arg x "$1" '.result.layout.panes[
 # 세로로만 쌓인 4개. 다섯 번째를 열려면 닫고 다시 나눠야 한다
 stack() { local i; vreset; open_views 1; for i in 2 3 4; do addview "$(vpane w-1)" down "w-$i"; done; : >"$HLOG"; }
 kept() { fh pane list | jq -c '[.result.panes[] | select(.pane_id == "w1:p1" or .tab_id != "w1:t1")]'; rect w1:p1; }
-stack; b4="$(kept)"; alln 5 2>/dev/null; rc=$?
 # 표지 없는 hc: 패널(직접 붙인 hc attach, 표지 없는 옛 보기, 이름만 남은 셸, 껍데기 hc로 표지가 사라진 것)이 하나라도 있으면
 # 닫기가 필요한 재배치(4→5)를 하지 않는다: 어느 패널도 닫거나 열지 않고(ID·rect·프로세스 그대로) 알린다
 whole() { fh pane list | jq -c .result; fh pane layout --pane w1:p1 | jq -c .result; jq -c '[.run, .pid]' "$HSTATE"; }
