@@ -43,4 +43,6 @@ report: taison-guideline-herdr-verifier____Agent_-3606572992.md
 
 ## 다시 남
 
+- 2026-12-28 22:14쯤(이 기계 Ubuntu, worker-2 t28, CHK-03 c6b210b의 독립 검증 1회차): 검증 Agent가 검증 worktree의 `.vtmp` 안에서 `for k in new old; do rm -rf $T/$k; …` 를 부르자 같은 창이 떴다. 이번 창의 까닭 글은 `Dangerous rm operation on possibly-empty variable path: $T/$k`였다(`bash -c`가 아니라 변수로 된 경로). `hc wait --children any`가 `status blocked`로 돌아와 `hc get t28 --json`으로 `kind=permission`을 보고 `hc read t28`로 명령을 읽은 뒤 22:17에 `hc keys t28 2`(No)로 거절했다. 승인하지 않았다. 떠 있던 시간은 몇 분이다. 거절 뒤 t28은 `working`으로 돌아왔다.
+
 ## 해결
