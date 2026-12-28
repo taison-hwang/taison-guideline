@@ -59,23 +59,23 @@
 | SMOKE-PY-PWD | smoke-py | worker-1·t4g | 완료(원격 main 062f7c1) | SMOKE-PY-17 | `tests/installed_project.py`의 LauncherCase.session·CheckCase.spawn이 작업 폴더를 바꿀 때 `PWD`도 맞춤(+6 -4, 코드 커밋 157854c). pwd() None 고장을 잡는 항목 Ubuntu 49→336·macOS 51→330, 옛 셸 절만 잡던 항목 112·106 → 0. 전체 smoke macOS 1012/0(062f7c1 herdr-check PASS)·Ubuntu 1017/0(157854c), 이름·순서 같음. 독립 검증 1번째 PASS(macOS 실행, Ubuntu는 기록만). 한계: "줄어드는 항목 0"은 PWD가 어긋났을 때만의 고장(D1)에서 글자 그대로는 못 지킴(decisions.tsv 12-28 05:50). 12-28 09:53 일반 push `a6b566c..062f7c1`. [기록](../progress/2026-12-28T07-26-26+0900--smoke-python-port.md) |
 | SMOKE-PY-ISO | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-PWD | PWD 조사에서 나온 시험 구멍 셋을 `tests/` 안에서 고침: test_assign_gate가 남기는 herdr-requeue, 어긋난 PWD 갈래를 겨냥한 시험, 실제 HOME으로 도는 bin/harness 호출 |
 | PERM-01 | perm-renotify | worker-1·t22(이 기계, Ubuntu) | 완료 | 없음 | 로컬 main fb14da5(rebase 전 5e98f6e, 같은 패치). `[병합완료]` 12-29 02:05, `git merge-base --is-ancestor`로 확인, 전체 smoke 1021/0(`herdr-check --status-of fb14da5` PASS), 독립 검증 1번째 PASS(handoff의 판정 기록 PERM-01-5e98f6e668fe-1.md). worktree·브랜치 정리됨. 미확인: macOS, 실제 Claude Orchestrator가 `[권한 창]`을 받고 답하는 것, 검증 Agent의 창 재현. 이 프로젝트의 `.agents` 설치본에는 아직 없다(sync는 사용자 승인 뒤) |
-| CHK-SPEC | chk | worker-2·t28 | 병합됨([병합완료] 대기) | 없음 | `[완료]` 12-28 23:50 받아들임: 0b7c3db(docs/chk-spec, b47a8c4 위 승인 반영), 문서 2파일(`git diff --stat`), 검사 PASS 0b7c3db(`herdr-check --status-of`). 문서라 독립 검증 없음. 사용자 승인 12-28 21:45(Q1~Q3 (가)). `[병합]` 12-28 23:53 보냄. 로컬 main 0ef9e59에 들어감(10385f7 위 빨리 감기, `git log`·`git diff --stat 10385f7..HEAD` 2파일로 확인, worktree·브랜치 정리됨). `[병합완료]`는 0ef9e59의 전체 smoke PASS 뒤 자동으로 옴. [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
+| CHK-SPEC | chk | worker-2·t28 | 완료 | 없음 | 로컬 main 0ef9e59, `[병합완료]` 12-29 04:32(`herdr-check --status-of 0ef9e59` PASS). `[완료]` 12-28 23:50 받아들임: 0b7c3db(docs/chk-spec, b47a8c4 위 승인 반영), 문서 2파일(`git diff --stat`), 검사 PASS 0b7c3db(`herdr-check --status-of`). 문서라 독립 검증 없음. 사용자 승인 12-28 21:45(Q1~Q3 (가)). `[병합]` 12-28 23:53 보냄. 로컬 main 0ef9e59에 들어감(10385f7 위 빨리 감기, `git log`·`git diff --stat 10385f7..HEAD` 2파일로 확인, worktree·브랜치 정리됨). `[병합완료]`는 0ef9e59의 전체 smoke PASS 뒤 자동으로 옴. [판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md) |
 | CHK-03 | chk | worker-2·t28 | 리뷰(병합 보류, 2번째 독립 검증) | CHK-SPEC(main 0ef9e59에 있음) | `[완료]` 12-29 02:59 받아들임: feat/chk-03 fad4dc5+c6b210b, `git diff --stat 0b7c3db..c6b210b` 11파일(배정 범위 안, 기존 시험은 그대로), 검사 PASS c6b210b(`herdr-check --status-of`), 독립 검증 1번째 PASS(handoff의 판정 기록 CHK-03-c6b210b43d15-1.md: 코드가 바뀐 커밋이 DOCS·COMMENTS로 적히는 길 없음, DOCS·COMMENTS가 전체 PASS로 답해지지 않음, 비우면 c6e0572와 같음). 배정과 다른 점: 판별 명령에 `{base}`, 병합 뒤 주석만 이어받기는 가벼운 단계는 돎. 미확인: macOS, 진짜 hc로 Orchestrator에 닿는 것. `[병합]` 12-29 03:00 보냄. 12-29 03:01 워커가 병합을 멈춤: main 0cd7300 위 rebase는 충돌 없이 a1620d2(두 커밋 patch-id 같음)이나 `herdr-verify --status`가 NONE. 앞 판정의 기준점이 6303957이라 패치에 CHK-SPEC 문서 두 커밋이 들어 있었고 지금은 그것이 main에 있어 빠짐. 2번째 검증 PASS 뒤 `[완료]`를 다시 보냄 |
 | CHK-04 | chk | worker-2·t28 | 리뷰 통과(병합 대기) | CHK-03(그 위에 쌓음, CHK-03 병합 뒤 `[병합]`) | `[완료]` 12-29 01:30 받아들임: feat/chk-04 2f8f723+9668b48, `git diff --stat c6b210b..9668b48` 11파일(배정 범위와 `references/worker.md` 한 줄), 검사 PASS 9668b48, 독립 검증 1번째 PASS(2f8f723)·2번째 PASS(9668b48, handoff의 판정 기록 CHK-04-9668b488784b-2.md). 미확인: macOS, EDQUOT, NFS류, 진짜 `codex exec`. 병합 뒤 이 프로젝트 harness.env를 `HERDR_RUN_TMP`로 바꾸는 경량이 남음(사용자 결정 12-28 23:08) |
 | ENV-TMP-01 | env | worker-1·t22 | 진행 | 없음(경량) | 12-28 23:10 배정. 사용자 결정 12-28 23:08: 22:05 [승인요청]의 (가). worktree `docs/.worktrees/env-tmp` |
-| WATCH-01 | perm-renotify | worker-1·t22 | 리뷰 통과(병합 지시) | PERM-01(병합됨) | `[완료]` 12-29 04:00, 수락 12-29 04:00. 131d16e(fix/watch-01), 8파일(배정 범위 안), 검사 PASS, 독립 검증 1번째 PASS(handoff의 판정 기록 WATCH-01-131d16e37c8f-1.md, 실제 hc 0.1.23 격리 코어). 부모가 옛 Orchestrator 주소인 워커와 holder_lost만 감시자가 `[워커 종료]`로 한 번 알린다. 새 설정 칸 없음(HERDR_WATCH=0으로 감시자 전체를 끔). 미확인: holder 둘 중 한쪽만 죽는 경우, 진짜 systemd-oomd, 실제 Orchestrator의 수신·재배정, macOS. 설치본은 sync·감시자 재시작 전이라 미적용 |
-| CHK-01·02·05·07·06, VQ-01, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
+| WATCH-01 | perm-renotify | worker-1·t22 | 완료 | PERM-01(병합됨) | 로컬 main eb77945(rebase 전 131d16e, 같은 패치). `[병합완료]` 12-29 05:20, 전체 smoke 1022/0(`herdr-check --status-of eb77945` PASS). `[완료]` 12-29 04:00, 수락 12-29 04:00. 131d16e(fix/watch-01), 8파일(배정 범위 안), 검사 PASS, 독립 검증 1번째 PASS(handoff의 판정 기록 WATCH-01-131d16e37c8f-1.md, 실제 hc 0.1.23 격리 코어). 부모가 옛 Orchestrator 주소인 워커와 holder_lost만 감시자가 `[워커 종료]`로 한 번 알린다. 새 설정 칸 없음(HERDR_WATCH=0으로 감시자 전체를 끔). 미확인: holder 둘 중 한쪽만 죽는 경우, 진짜 systemd-oomd, 실제 Orchestrator의 수신·재배정, macOS. 설치본은 sync·감시자 재시작 전이라 미적용 |
+| VQ-01 | vq | worker-1·t22 | 진행 | WATCH-01(병합됨) | 12-29 05:21 배정(/clear 뒤). 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 --supersede 범위, 검증자의 대기열 밖 시험 실행 건(판정은 워커 확인 뒤). worktree `docs/.worktrees/vq-01` |
+| CHK-01·02·05·07·06, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-ISO | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-28 10:05 | SMOKE-PY-ISO `[완료]` | 12-28 18:00 (예측 5시간: 고침은 작지만 두 OS 전체 smoke 각 30분, 되풀이, 독립 검증 약 2시간. SMOKE-PY-PWD는 배정부터 [완료]까지 8.5시간, 그 가운데 2시간은 권한 창) | `hc get t4g --json`으로 권한 창인지 보고 `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
-| WATCH-01 | 세션·검사: worker-1(t22) rebase와 전체 smoke, ff 병합 | 12-29 04:00 | `[병합완료] WATCH-01` | 12-29 08:00 (예측: smoke 약 31분에 공용 대기열 대기 1~2시간, PERM-01 병합이 약 1시간 반 걸렸다) | `herdr-queue`로 줄을 보고 `hc get t22 --json` |
 | CHK-03 | 세션·검사: worker-2(t28) a1620d2의 2번째 독립 검증과 전체 smoke(공용 대기열) | 12-29 03:01 | CHK-03 `[완료]`(새 SHA, 판정 PASS) | 12-29 09:00 (예측 3시간: 워커 예상 검증 21분·검사 31분에 대기열 대기) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28`, `herdr-queue`. 오면 새 판정 SHA로 `[병합]`을 다시 보냄. 그동안 main 커밋은 해도 됨(겹치는 파일만 피함) |
+| VQ-01 | 세션: worker-1(t22) 확인·재현·구현·독립 검증 | 12-29 05:21 | VQ-01 `[완료]` 또는 (3)번 판정 `[진행]` | 12-29 12:00 (예측 6시간: WATCH-01이 배정부터 [완료]까지 약 2시간, 여기에 재현과 대기열 대기) | `hc get t22 --json`으로 권한 창인지 보고 `hc read t22` |
 | CHK-04 | 병합 차례: CHK-03 `[완료]`·병합 뒤 | 12-29 01:30 | `[병합완료] CHK-03` | 12-29 12:00 (CHK-03 검사 줄과 같음) | CHK-03 줄을 따름 |
 | ENV-TMP-01 | 사용자 결정: worker-1(t22)에 직접 답(권한 창 거절 뒤 커밋·확인을 이어 가도 되는지, 12-28 23:25 [승인요청]). 한 줄 변경은 `docs/.worktrees/env-tmp`에 미커밋 | 12-28 23:25 | 사용자가 t22에 답하고 ENV-TMP-01 `[완료]` | 결정 없이 할 수 있는 일: CHK-04 | 병합 차례(worker-1 확인, herdr-check:490-492·herdr-report:748-752): ENV-TMP-01을 main에 먼저 병합 → 옛 명령으로 줄 선 0b7c3db·5e98f6e는 `herdr-queue drop <역할> --sha`로 빼고 `herdr-report --bg`로 다시 보내게 함. c6b210b는 아직 줄에 없어 병합 뒤 새 값을 읽음. 관문은 메인 체크아웃의 harness.env를 읽으므로 rebase는 필요 없음 |
-| CHK-SPEC | 검사: worker-2(t28) 0ef9e59 전체 smoke(이미 main에 있음. worker-2 검사는 한 번에 하나: CHK-04 9668b48 → CHK-03 c6b210b → 0ef9e59, 공용 대기열 8건) | 12-28 23:51 | `[병합완료] CHK-SPEC` | 12-29 12:00 (예측 8시간: worker-2 검사 3건이 건마다 약 31분에 공용 대기열 대기, 앞 taffice-neo 검사 건마다 20~90분) | `herdr-queue`로 순번 확인 뒤 다시 예측. 이 대기로 다른 병합을 미루지 않음 |
 
 ## 후속 제안(배정하지 않음)
 
@@ -97,6 +97,7 @@
 - 원격에 이 세션이 만들지 않은 브랜치 `origin/feat/pr-review-impl`(12-27 04:40, PRREV-02)이 있다. 건드리지 않았고 Commander에 알림.
 - `core/bin/herdr-check:352`가 `herdr-check-files`를 실행할 수 없으면 안내 대신 Traceback을 낸다(같은 알림).
 - 시험 쪽: `test_herdr_detach`의 "입력은 비움"은 시험의 표준 입력이 이미 비어 있으면 잡지 못한다. `test_herdr_timeout`은 앞에서 도는 sleep을 보지 않는다(SMOKE-PY-05 독립 검증의 막지 않는 제안). `test_no_project_guide`는 함께 쓰는 설치본의 instructions.md를 옮겼다 되돌린다(SMOKE-PY-03).
+- WATCH-01 워커·검증자 제안(12-29 04:00, 막지 않음): (1) hc가 옛 Orchestrator에 알린 직후 그 Orchestrator가 바뀌면 새 쪽은 그 종료를 모른다 (2) SIGKILL이 아닌 신호(SIGTERM, hc의 signaled·stopped_by_restart)는 알리지 않는다 (3) hc 설정 notes=false면 hc가 알리지 않는데 감시자는 모른다 (4) `herdr-end-report`가 깨진 hc 출력에서 Traceback(이전부터) (5) `재개` 글의 1분 창이 이미 알린 워커를 다시 적는다 (6) 기록 글 `사용자에 알림`과 `사용자에게 알림`이 섞여 있다.
 
 ## 알림 요청
 
@@ -122,4 +123,3 @@
 - `herdr-clean`은 요청 파일이 잘렸거나 없으면 전처럼 지운다. 끝 코드 0에 모르는 답을 내는 경우의 시험은 없다.
 - fix/root-auth 전체는 macOS bash 3.2에서만 돌렸다. Linux bash 5에서는 미확인이다.
 - 유료 계정 quota 소진은 미확인이다. KMS U-02 재개는 기존 프로젝트 경로에서 처리한다.
-- WATCH-01 워커·검증자 제안(12-29 04:00, 막지 않음): (1) hc가 옛 Orchestrator에 알린 직후 그 Orchestrator가 바뀌면 새 쪽은 그 종료를 모른다 (2) SIGKILL이 아닌 신호(SIGTERM, hc의 signaled·stopped_by_restart)는 알리지 않는다 (3) hc 설정 notes=false면 hc가 알리지 않는데 감시자는 모른다 (4) `herdr-end-report`가 깨진 hc 출력에서 Traceback(이전부터) (5) `재개` 글의 1분 창이 이미 알린 워커를 다시 적는다 (6) 기록 글 `사용자에 알림`과 `사용자에게 알림`이 섞여 있다.
