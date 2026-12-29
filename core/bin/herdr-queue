@@ -24,7 +24,8 @@
 HERDR_QUEUE_WAIT_DIR이 있으면 그 폴더에 기다린 구간("시작 [끝]" epoch, 파일 이름 <pid>-<표>)을 적는다. herdr-verify가
 검증 세션의 실행 시간에서 대기 시간을 빼는 데 쓴다(기다리는 중에는 끝이 없다). 없으면 지금 폴더를 품는 검증 worktree의
 .herdr-queue-wait 에 적는다(내장 Agent 검증에는 환경 변수를 넘길 수 없어 herdr-verify가 이 폴더를 만들어 둔다).
-이때는 그 안의 .queue 가 가리키는 기록 위치의 줄만 적는다: 검증자가 시험하느라 따로 둔 대기열의 움직임이 섞이지 않게 한다.
+폴더 안의 .queue 가 가리키는 기록 위치의 줄만 적는다: 검증자가 시험하느라 따로 둔 대기열의 움직임이 섞이지 않게 한다.
+받은 폴더에 .queue 가 없으면 적는다. 그 움직임을 믿을지는 읽는 쪽이 정한다(herdr-verify는 믿지 않는다).
 같은 폴더의 .moved 에는 기다리는 동안 대기열이 움직인 때를 "때 앞줄수 실행중인표,…"로 덧붙인다. 움직임은 실행 중인 줄이
 바뀌었거나, 앞에 선 줄이 그 뒤로 가장 적어진 것이다. 줄을 다시 넣은 것은 움직임이 아니다.
 명령은 새 프로세스 묶음으로 돌리고, 시간 초과나 중단 때 묶음째 끝낸다(고아 검사가 남지 않는다).
@@ -290,7 +291,7 @@ def wait_folder():
     """이 줄이 기다린 것을 적을 폴더(머리 주석). 검증이 넣은 줄이 아니면 None"""
     given = os.environ.get("HERDR_QUEUE_WAIT_DIR")
     if given:
-        return given
+        return given if records_here(given) or not os.path.lexists(os.path.join(given, ".queue")) else None
     try:
         here = os.getcwd()
     except OSError:

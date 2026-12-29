@@ -348,6 +348,11 @@ E = h.source_env(BIN + "/../harness.env", {
 h.ExitTrap.install()
 
 
+def queue_base():
+    """검증자가 부르는 herdr-queue의 기록 위치. 대기 기록 폴더의 .queue에 적는다(herdr-queue 머리 주석)"""
+    return os.environ.get("HERDR_HEAVY_DIR") or os.path.expanduser("~/.claude/herdr/heavy")
+
+
 def max_age():
     """내장 Agent 요청의 수명(초): 실행 제한 + 대기 상한. 대기열이 움직이는 동안 기다린 시간은 빼고 잰다(herdr_lib.request_alive)"""
     return h.bash_int(E["HERDR_VERIFY_TIMEOUT"]) + h.bash_int(E["HERDR_VERIFY_WAIT_MAX"])
@@ -693,7 +698,7 @@ def agent_create(prior=""):
         hold("codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 Agent를 부른다.%s"
              % (task, " codex 기록: " + prior if prior else ""))
     os.makedirs(os.path.join(wt, h.QUEUE_WAIT), exist_ok=True)
-    h.write(os.path.join(wt, h.QUEUE_WAIT, ".queue"), (os.environ.get("HERDR_HEAVY_DIR") or os.path.expanduser("~/.claude/herdr/heavy")) + "\n")
+    h.write(os.path.join(wt, h.QUEUE_WAIT, ".queue"), queue_base() + "\n")
     rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
     f = "%s/%s.json" % (areq, rid)
     os.makedirs(areq, exist_ok=True)
@@ -925,8 +930,10 @@ UNSETS = ["HERDR_ROLE", "HC_TERMINAL_ID", "HERDR_VERIFY_NOTIFY", "HERDR_VERIFY_D
 
 
 def queue_waited(now):
-    """지금(epoch) → 이 검증 세션의 herdr-queue가 (기다린 초, 대기열이 움직이지 않은 채 가장 오래 기다린 초)"""
-    return tuple("%.3f" % secs for secs in h.queue_wait(waitdir, float(now)))
+    """지금(epoch) → 이 검증 세션의 herdr-queue가 (기다린 초, 대기열이 움직이지 않은 채 가장 오래 기다린 초).
+    .queue가 적은 그대로가 아니면 다른 대기열의 움직임이 섞였을 수 있어 모두 움직이지 않은 것으로 본다"""
+    waited, still = h.queue_wait(waitdir, float(now))
+    return "%.3f" % waited, "%.3f" % (still if h.cat(waitdir + "/.queue") == queue_base() else waited)
 
 
 def over(u, q):
@@ -1109,6 +1116,7 @@ def launch(agent_argv, start):
     pids = {"a": 0, "w": 0}
     rm_rf(waitdir)
     os.makedirs(waitdir, exist_ok=True)
+    h.write(waitdir + "/.queue", queue_base() + "\n")
 
     def cancel(*_):
         if pids["w"]:

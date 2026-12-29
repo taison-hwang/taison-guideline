@@ -82,6 +82,42 @@ class HeadlessTest(LineCase):
         self.assertEqual(code, 6, out + err)
         self.assertIn(OVER_WAIT % 3, self.last_record("V-92"))
 
+    def own_queue(self, task, first=":"):
+        """멈춘 대기열에서 기다리며 따로 둔 대기열을 돌리는 검증자의 (끝 코드, 걸린 초, 기록). first는 검증자가 처음 하는 일이다"""
+        self.change("PASS")
+        fake("codex-own-queue", self.tmp / task / "codex", DIR=self.agent, PROJECT=self.project, FIRST=first)
+        runs = self.line_up(40)
+        began = time.monotonic()
+        code, _, _ = self.judge(task, PATH="%s:%s" % (self.tmp / task, self.env["PATH"]))
+        took = time.monotonic() - began
+        self.stop(runs)
+        return code, took, self.last_record(task)
+
+    def test_own_queue(self):
+        """독립 검증: 따로 둔 대기열에 줄이 드나들어도 진짜 대기열이 멈춘 채 대기 상한(3초)을 넘으면 끊고 ERROR"""
+        self.limits(20, wait=3, poll=0.5)
+        code, took, record = self.own_queue("V-100")
+        self.assertEqual(code, 6, record)
+        self.assertLess(took, 7)
+        self.assertIn(OVER_WAIT % 3, record)
+        self.assertEqual(self.status("V-100"), "NONE")
+
+    def test_own_queue_unmarked(self):
+        """독립 검증: 대기 기록이 어느 대기열 것인지 적은 파일이 없어지면 움직임을 믿지 않고 대기 상한(3초)에서 끊음"""
+        self.limits(20, wait=3, poll=0.5)
+        code, took, record = self.own_queue("V-101", 'rm -f "$HERDR_QUEUE_WAIT_DIR/.queue"')
+        self.assertEqual(code, 6, record)
+        self.assertLess(took, 7)
+        self.assertIn(OVER_WAIT % 3, record)
+
+    def test_own_queue_mismarked(self):
+        """독립 검증: 그 파일이 깨지면 대기를 적지 않아 실행 시간 제한(5초)에서 끊음"""
+        self.limits(5, wait=30, poll=0.5)
+        code, took, record = self.own_queue("V-102", 'printf "\\377\\0" >"$HERDR_QUEUE_WAIT_DIR/.queue"')
+        self.assertEqual(code, 6, record)
+        self.assertLess(took, 9)
+        self.assertIn("실행 시간 제한 HERDR_VERIFY_TIMEOUT=5초를 넘었다", record)
+
     def test_lost_watchdog(self):
         """독립 검증: 상한을 재는 감시 프로세스가 KILL로 죽으면 검증 세션을 끝내고, 먼저 써 둔 PASS도 채택하지 않고 ERROR"""
         self.lose_watchdog("V-93", signal.SIGKILL)

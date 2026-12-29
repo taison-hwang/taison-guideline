@@ -186,6 +186,30 @@ class RecordTest(QueueCase):
         time.sleep(0.3)
         self.assertEqual([x.name for x in folder.iterdir()], [".queue"])
 
+    def test_받은_폴더도_다른_대기열의_것이거나_표시가_깨졌으면_적지_않고_돈다(self):
+        marks = {"other": str(self.tmp / "real").encode(), "empty": b"", "binary": b"\xff\xfe\x00\n"}
+        folders = [self.tmp / name for name in marks] + [self.tmp / "folder"]
+        for folder in folders:
+            folder.mkdir()
+            if folder.name in marks:
+                (folder / ".queue").write_bytes(marks[folder.name])
+            else:
+                (folder / ".queue").mkdir()
+            self.folder = folder
+            waiter = self.verifier(folder.name)
+            time.sleep(0.3)
+            self.assertEqual([x.name for x in folder.iterdir()], [".queue"], folder.name)
+            self.leave(waiter)
+
+    def test_받은_폴더에_표시가_없으면_적고_이_대기열을_가리켜도_적는다(self):
+        marked = self.tmp / "marked"
+        self.mark(marked)
+        for folder in self.folder, marked:
+            self.folder = folder
+            self.verifier(folder.name)
+            time.sleep(0.5)
+            self.assertGreater(self.now()[0], 0.4, folder.name)
+
     def test_검증이_끝나_지운_worktree를_뒤늦게_끝난_줄이_되살리지_않는다(self):
         folder = self.tmp / "wt"
         self.mark(folder / ".herdr-queue-wait")
