@@ -693,6 +693,7 @@ def agent_create(prior=""):
         hold("codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 Agent를 부른다.%s"
              % (task, " codex 기록: " + prior if prior else ""))
     os.makedirs(os.path.join(wt, h.QUEUE_WAIT), exist_ok=True)
+    h.write(os.path.join(wt, h.QUEUE_WAIT, ".queue"), (os.environ.get("HERDR_HEAVY_DIR") or os.path.expanduser("~/.claude/herdr/heavy")) + "\n")
     rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
     f = "%s/%s.json" % (areq, rid)
     os.makedirs(areq, exist_ok=True)

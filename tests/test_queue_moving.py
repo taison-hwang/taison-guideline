@@ -81,6 +81,11 @@ class RecordTest(QueueCase):
         self.wait_ticket(role, "wait")
         return p
 
+    def mark(self, folder, heavy=None):
+        """herdr-verify가 내장 Agent의 검증 worktree에 두는 폴더. 기다린 것을 적을 대기열을 가리킨다"""
+        folder.mkdir(parents=True)
+        (folder / ".queue").write_text("%s\n" % (heavy or self.env["HERDR_HEAVY_DIR"]), encoding="utf-8")
+
     def leave(self, p):
         p.terminate()
         self.end(p)
@@ -166,7 +171,7 @@ class RecordTest(QueueCase):
         marked = self.tmp / "wt" / ".herdr-queue-wait"
         inside = self.tmp / "wt" / "a" / "b"
         inside.mkdir(parents=True)
-        marked.mkdir()
+        self.mark(marked)
         self.verifier(cwd=inside, given=False)
         self.verifier("outside", given=False)
         time.sleep(0.5)
@@ -174,9 +179,16 @@ class RecordTest(QueueCase):
         self.assertEqual(len([x for x in marked.iterdir() if not x.name.startswith(".")]), 1)
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_검증_worktree_안에서_돌린_다른_대기열의_줄은_적지_않는다(self):
+        folder = self.tmp / "wt" / ".herdr-queue-wait"
+        self.mark(folder, self.tmp / "real")
+        self.verifier(cwd=folder.parent, given=False)
+        time.sleep(0.3)
+        self.assertEqual([x.name for x in folder.iterdir()], [".queue"])
+
     def test_검증이_끝나_지운_worktree를_뒤늦게_끝난_줄이_되살리지_않는다(self):
         folder = self.tmp / "wt"
-        (folder / ".herdr-queue-wait").mkdir(parents=True)
+        self.mark(folder / ".herdr-queue-wait")
         p = self.verifier(cwd=folder, given=False)
         shutil.rmtree(str(folder))
         self.holder.terminate()

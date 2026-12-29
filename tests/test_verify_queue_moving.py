@@ -185,6 +185,20 @@ class AgentTest(LineCase, installed.FellBackCase):
         self.assertEqual([row[7] for row in self.verdicts("V-96")], ["ERROR"])
         self.assertIn("요청 수명", read(Path(self.request(rid)["record"])))
 
+    def test_stuck_with_own_queue(self):
+        """[S-D] 내장 Agent: 검증자가 임시 폴더에 따로 둔 대기열을 돌려도 멈춘 대기열의 요청 수명은 늘지 않아 ERROR"""
+        runs = self.line_up(30)
+        rid, folder = self.started("V-89", 4)
+        waiter = self.queued_by_agent(folder)
+        inner = folder / ".herdr-tmp"
+        inner.mkdir(exist_ok=True)
+        for n in range(4):
+            runs.append(self.start("bin/herdr-queue", "run", "--role", "inner-%d" % n, "--", "sleep", 1.5, cwd=inner, HERDR_HEAVY_DIR=inner / "heavy"))
+        self.pause(6)
+        self.stop([waiter] + runs)
+        self.assertIsNone(self.agent_stopped(rid, "toolu_V-89", "판정: PASS"))
+        self.assertEqual([row[7] for row in self.verdicts("V-89")], ["ERROR"])
+
     def test_told(self):
         """내장 Agent: 움직이는 대기열의 대기는 시간 한도에 세지 않는다고 검증자에게 알림"""
         self.commit(self.work, {"told.txt": "x\n"})
