@@ -64,8 +64,8 @@
 | CHK-04 | chk | worker-2·t28 | 완료 | CHK-03(병합됨) | 로컬 main 00d1a97(1fb75b3+00d1a97, 11파일), `[병합완료]` 12-29 08:42, 검사 PASS 00d1a97, 독립 검증 3번째 PASS(c1ab274, 같은 패치, handoff의 판정 기록 CHK-04-c1ab274d602c-3.md). 이 프로젝트에서 켜려면 sync 뒤 HERDR_RUN_TMP=1(sync는 사용자 승인 전). 앞 기록: `[완료]` 12-29 01:30 받아들임: feat/chk-04 2f8f723+9668b48, `git diff --stat c6b210b..9668b48` 11파일(배정 범위와 `references/worker.md` 한 줄), 검사 PASS 9668b48, 독립 검증 1번째 PASS(2f8f723)·2번째 PASS(9668b48, handoff의 판정 기록 CHK-04-9668b488784b-2.md). 미확인: macOS, EDQUOT, NFS류, 진짜 `codex exec`. 병합 뒤 이 프로젝트 harness.env를 `HERDR_RUN_TMP`로 바꾸는 경량이 남음(사용자 결정 12-28 23:08) |
 | ENV-TMP-01 | env | worker-1·t22 | 진행 | 없음(경량) | 12-28 23:10 배정. 사용자 결정 12-28 23:08: 22:05 [승인요청]의 (가). worktree `docs/.worktrees/env-tmp` |
 | WATCH-01 | perm-renotify | worker-1·t22 | 완료 | PERM-01(병합됨) | 로컬 main eb77945(rebase 전 131d16e, 같은 패치). `[병합완료]` 12-29 05:20, 전체 smoke 1022/0(`herdr-check --status-of eb77945` PASS). `[완료]` 12-29 04:00, 수락 12-29 04:00. 131d16e(fix/watch-01), 8파일(배정 범위 안), 검사 PASS, 독립 검증 1번째 PASS(handoff의 판정 기록 WATCH-01-131d16e37c8f-1.md, 실제 hc 0.1.23 격리 코어). 부모가 옛 Orchestrator 주소인 워커와 holder_lost만 감시자가 `[워커 종료]`로 한 번 알린다. 새 설정 칸 없음(HERDR_WATCH=0으로 감시자 전체를 끔). 미확인: holder 둘 중 한쪽만 죽는 경우, 진짜 systemd-oomd, 실제 Orchestrator의 수신·재배정, macOS. 설치본은 sync·감시자 재시작 전이라 미적용 |
-| VQ-01 | vq | worker-1·t22 | 진행 | WATCH-01(병합됨) | 12-29 05:21 배정(/clear 뒤). 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 --supersede 범위, 검증자의 대기열 밖 시험 실행 건(판정은 워커 확인 뒤). worktree `docs/.worktrees/vq-01` 1번째 판정 PASS(a6b99b3) 뒤 워커가 후퇴 둘을 고쳐 c34ca6e로 2번째 검증 뒤 검사 대기([진행] 07:46). (3)은 고쳐서 받음, 기존 시험 두 준비 줄 허락 |
-| CHK-01 | chk | worker-2·t28 | 진행 | CHK-SPEC·CHK-04(병합됨) | 12-29 08:43 배정(/clear 뒤). 스펙 8절 B1~B13, 스펙 4절 옛 DOCS 문장 고침, 대기 시간이 검사 제한에 드는 길 재현, 쌓은 브랜치 판정 무효 검토(보고만). worktree `docs/.worktrees/chk-01` |
+| VQ-01 | vq | worker-1·t22 | 리뷰 통과(병합 지시) | WATCH-01(병합됨) | `[완료]` 12-29 09:25, 수락 12-29 09:26: fix/vq-01 a6b99b3+c34ca6e, 14파일(배정 범위와 허락한 기존 시험 두 줄), 검사 PASS c34ca6e, 독립 검증 1번째 PASS(a6b99b3, 5항목)·2번째 PASS(c34ca6e, 후퇴 둘 고침. handoff의 판정 기록 VQ-01-c34ca6e08c43-2.md). 검증자가 물은 기존 시험 두 줄은 내가 허락한 것(결정 기록 12-29). 새 설정 칸 없음. 미확인: 진짜 codex exec·claude -p, 진짜 내장 Agent 호출, macOS. CHK-04와 `herdr-verify`가 충돌해 rebase에서 패치가 바뀌면 3번째 검증. 앞 기록: 12-29 05:21 배정(/clear 뒤). 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 --supersede 범위, 검증자의 대기열 밖 시험 실행 건(판정은 워커 확인 뒤). worktree `docs/.worktrees/vq-01` 1번째 판정 PASS(a6b99b3) 뒤 워커가 후퇴 둘을 고쳐 c34ca6e로 2번째 검증 뒤 검사 대기([진행] 07:46). (3)은 고쳐서 받음, 기존 시험 두 준비 줄 허락 |
+| CHK-01 | chk | worker-2·t28 | 진행 | CHK-SPEC·CHK-04(병합됨) | 12-29 08:43 배정(/clear 뒤). 스펙 8절 B1~B13, 스펙 4절 옛 DOCS 문장 고침, 대기 시간이 검사 제한에 드는 길 재현, 쌓은 브랜치 판정 무효 검토(보고만). worktree `docs/.worktrees/chk-01` 5cb92cd 커밋(09:09), VQ-01의 대기 시간 함수에 기대 임시 커밋 위에 있음. VQ-01 병합을 알리면 rebase → 독립 검증 → `[완료]` |
 | CHK-02·05·07·06, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
 
 ## 대기
@@ -74,7 +74,7 @@
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-ISO | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-28 10:05 | SMOKE-PY-ISO `[완료]` | 12-28 18:00 (예측 5시간: 고침은 작지만 두 OS 전체 smoke 각 30분, 되풀이, 독립 검증 약 2시간. SMOKE-PY-PWD는 배정부터 [완료]까지 8.5시간, 그 가운데 2시간은 권한 창) | `hc get t4g --json`으로 권한 창인지 보고 `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
 | CHK-01 | 세션: worker-2(t28) 구현·독립 검증·검사 | 12-29 08:43 | CHK-01 `[완료]` 또는 나누기 제안 `[진행]` | 12-29 18:00 (예측 9시간: CHK-03이 배정부터 첫 [완료]까지 약 5시간이었고 B1~B13으로 더 크다) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
-| VQ-01 | 세션: worker-1(t22) 확인·재현·구현·독립 검증 | 12-29 05:21 | VQ-01 `[완료]` 또는 (3)번 판정 `[진행]` | 12-29 12:00 (예측 6시간: WATCH-01이 배정부터 [완료]까지 약 2시간, 여기에 재현과 대기열 대기) | `hc get t22 --json`으로 권한 창인지 보고 `hc read t22` |
+| VQ-01 | 세션·검사: worker-1(t22) main 위 rebase(herdr-verify 충돌 풀기), 패치가 바뀌면 3번째 독립 검증, 전체 smoke, ff 병합 | 12-29 09:26 | `[병합완료] VQ-01` 또는 새 `[완료]`·`[차단]` | 12-29 13:00 (예측: 검증 약 25분, smoke 31분 한두 번, 대기열 대기) | `herdr-queue`, `hc get t22 --json` |
 | ENV-TMP-01 | 사용자 결정: worker-1(t22)에 직접 답(권한 창 거절 뒤 커밋·확인을 이어 가도 되는지, 12-28 23:25 [승인요청]). 한 줄 변경은 `docs/.worktrees/env-tmp`에 미커밋 | 12-28 23:25 | 사용자가 t22에 답하고 ENV-TMP-01 `[완료]` | 결정 없이 할 수 있는 일: CHK-04 | 병합 차례(worker-1 확인, herdr-check:490-492·herdr-report:748-752): ENV-TMP-01을 main에 먼저 병합 → 옛 명령으로 줄 선 0b7c3db·5e98f6e는 `herdr-queue drop <역할> --sha`로 빼고 `herdr-report --bg`로 다시 보내게 함. c6b210b는 아직 줄에 없어 병합 뒤 새 값을 읽음. 관문은 메인 체크아웃의 harness.env를 읽으므로 rebase는 필요 없음 |
 
 ## 후속 제안(배정하지 않음)
@@ -100,6 +100,7 @@
 - WATCH-01 워커·검증자 제안(12-29 04:00, 막지 않음): (1) hc가 옛 Orchestrator에 알린 직후 그 Orchestrator가 바뀌면 새 쪽은 그 종료를 모른다 (2) SIGKILL이 아닌 신호(SIGTERM, hc의 signaled·stopped_by_restart)는 알리지 않는다 (3) hc 설정 notes=false면 hc가 알리지 않는데 감시자는 모른다 (4) `herdr-end-report`가 깨진 hc 출력에서 Traceback(이전부터) (5) `재개` 글의 1분 창이 이미 알린 워커를 다시 적는다 (6) 기록 글 `사용자에 알림`과 `사용자에게 알림`이 섞여 있다.
 - CHK-03 2번째 검증자(12-29 05:53): `herdr-report`의 code_changed가 한글 이름 문서만 더한 작업을 코드 변경으로 봐 HERDR_VERIFY_CODE=1이면 `[완료]`를 끝 코드 3으로 거절한다(검증자 재현, 이번 변경 밖).
 - CHK-04 병합 때(12-29 08:42): `docs/progress/2026-12-28T22-43-08+0900--run-tmp.md`의 '고치기 전 원본(2f8f723)'은 rebase 전 SHA다(main에서는 1fb75b3). 이 프로젝트 `harness.env`를 `HERDR_RUN_TMP`로 바꾸는 일(사용자 결정 12-28 23:08)은 설치본에 그 코드가 있어야 하므로 `harness sync` 승인 뒤에 한다.
+- VQ-01 워커·검증자 제안(12-29 09:25, 전부터 있던 것): 모양이 다른 JSON 표(`[]` 등)에 `herdr-queue`가 Traceback. `HERDR_VERIFY_WAIT_MAX`가 비었거나 0이면 대기가 없어도 검증이 모두 ERROR. `stopped_by`의 `re.split`이 Python 3.14에서 DeprecationWarning. 내장 Agent가 검증 worktree 밖에서 `herdr-queue`를 부르면 대기가 적히지 않는다. 대기열이 계속 움직이면 검증 대기에 끝이 없다(목표대로).
 
 ## 알림 요청
 
