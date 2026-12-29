@@ -96,7 +96,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | 상태 주기 조회 켜기·끝내기(Commander) | `herdr-watch --poll on [--idle 초] [--every 초] "<목표>"`, `herdr-watch --poll done "<근거>"`, `herdr-watch --poll status` | `상태 조회: 켰다`·`끝냈다(done)` 줄 |
 | 세션 정리·끝내기 | `herdr-clear [--send "<메시지>"] <role>`, `hc kill <t>` | 끝 코드 0(`herdr-clear`는 `정리함:` 줄도 나온다. 끝 코드 3이면 정리되지 않았으니 대상이 쉰 뒤 다시 실행한다) |
 | 검사·독립 검증 | `herdr-check`, `herdr-verify [--bg] <작업 ID>` | 기록(`herdr-check --status`, `herdr-verify --status <작업 ID>`) |
-| 검사 묶음의 전체 검사(통합 담당, `HERDR_CHECK_NARROW_CMD`가 있을 때) | `herdr-check --batch <묶음 작업 ID>` | 끝 코드 0과 `검사 PASS` 줄. 끝 코드 2면 빠졌거나 판정과 다른 작업을 알리고 검사하지 않은 것이다 |
+| 검사 묶음의 전체 검사(통합 담당, `HERDR_CHECK_NARROW_CMD`가 있을 때) | `herdr-check --batch <묶음 작업 ID>` | 끝 코드 0과 `검사 PASS` 줄(범위 검사를 쓰면 `범위 검사 PASS` 줄. 끝 코드 77이면 일부 미실행이다). 끝 코드 2면 빠졌거나 판정과 다른 작업을 알리고 검사하지 않은 것이다 |
 | 자동으로 뜬 독립 검증 끄기(사용자가 검증을 빼기로 정했을 때) | `herdr-verify --cancel [--role <워커 role>] <작업 ID>` | `독립 검증을 취소했다` 줄. 판정 표에 줄이 남지 않고 작성 세션에 `[검증 취소]`가 간다. 같은 보고를 다시 보내면 검증이 다시 뜬다: 검증을 빼려면 경량 기준 안이면 사용자 승인을 받아 `등급: 경량`으로 다시 배정하고, 기준 밖이면 `[승인요청]`·`[차단]`으로 사용자 결정을 받는다. 작업 하나 때문에 `HERDR_VERIFY_CODE`(프로젝트 전체 설정)를 끄지 않는다 |
 | 사용자 알림·캐시 정리 | `herdr-notify "<제목>" "<본문>"`, `herdr-clean` | |
 | 하네스 고장 보고 | `herdr-harness-report <출처> "<요약>"`(자세한 내용은 표준 입력) | 출력된 보고함 파일 경로 |
@@ -113,7 +113,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[배정]` | Orchestrator → 워커 | 작업 ID, 등급(`등급: 경량`, 적지 않으면 일반), 목표, 범위·담당 파일, 의존성, 수용 기준(행동과 확인 방법), 검증 명령, worktree 경로. 코드·테스트를 바꾸면 `독립 검증: <확인 항목, 위험이 큰 것부터>`. 묶음 검사를 쓰는 프로젝트에서 급한 작업이면 `검사 묶음: 제외`, 묶음의 통합 담당이면 작업마다 `검사 묶음: <작업 ID> <판정 SHA>` |
 | `[병합]` | Orchestrator → 워커 | 대상 작업 ID와 병합 순서. 독립 검증을 받았으면 판정 SHA. 병합 방식 approve면 `승인: <근거>` |
 | `[판정]` | 하네스 → 그 워커 자신 | 독립 검증 서브에이전트의 `PASS`·`ISSUES`·`BLOCKED`, SHA, 기록 경로. `[완료]`가 가지 않았을 때와 `herdr-verify --bg`가 끝났을 때 온다. 워커 Claude Code + 검증 claude면 검증 요청은 오지 않는다(전경 `herdr-verify`가 부를 방법을 안내한다) |
-| `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업(경량 기준 안의 경량은 `독립 검증:` 줄이 있을 때만)이면 `독립 검증 PASS <SHA> <기록>`을 붙인다. 묶음 검사를 쓰면 일반 작업은 `좁은 검사 PASS <SHA> · 묶음 검사 전`, 묶음은 `묶음 확인(<작업 ID>…) · 검사 PASS <SHA>`다. 이 기계에서 못 돌린 것이 있으면 `못 돌림: …`이 붙는다 |
+| `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업(경량 기준 안의 경량은 `독립 검증:` 줄이 있을 때만)이면 `독립 검증 PASS <SHA> <기록>`을 붙인다. 묶음 검사를 쓰면 일반 작업은 `좁은 검사 PASS <SHA> · 묶음 검사 전`, 묶음은 `묶음 확인(<작업 ID>…) · 검사 PASS <SHA>`다. 범위 검사를 쓰는 묶음은 `범위 검사 PASS <SHA> · 범위: …`나 `일부 미실행(통과 아님) <SHA> · 범위: … · 못 돌림: …`이다. 이 기계에서 못 돌린 것이 있으면 `못 돌림: …`이 붙는다 |
 | `[병합완료]` | 워커 → Orchestrator | 작업 ID, 기본 브랜치에 들어간 SHA. `herdr-report`가 그 SHA가 들어갔는지와 검사 PASS 기록을 확인해 붙인다 |
 | `[병합대기]` | 워커 → Orchestrator, Orchestrator → Commander | 병합 방식 user에서만. 작업 ID, PR 주소 또는 브랜치. `herdr-report`가 원격에 올린 HEAD인지 보고 검사·판정 PASS를 붙인다. 병합은 사용자가 한다 |
 | `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건. 커밋이 없는 조사·확인 작업은 확인 결과와 다음 조치 |

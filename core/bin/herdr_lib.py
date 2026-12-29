@@ -1632,12 +1632,12 @@ def judged_patches(role, project, tasks, main_head):
 
 
 def unlike_judged(patches, main_head, sha):
-    """통합 브랜치(기본 브랜치와 갈라진 곳..sha)가 판정받은 패치들을 적힌 차례로 이은 것과 다른 점들. 같으면 빈 목록.
+    """통합 브랜치(기본 브랜치와 갈라진 곳..sha)가 판정받은 패치들을 적힌 차례로 이은 것과 다른 점들(같으면 빈 목록)과, 작업마다의 커밋 범위.
     앞 작업 위에 쌓아 받은 판정은 앞 작업까지 품은 패치이므로 그 작업들의 앞에서 시작해도 된다. 품지 않은 작업의 앞에서
     시작하면 그 작업이 사라진 것을 놓친다"""
     base = capture_git("merge-base", sha, main_head)
     if base is None:
-        return ["기본 브랜치와 갈라진 곳을 찾지 못했다"]
+        return ["기본 브랜치와 갈라진 곳을 찾지 못했다"], []
     commits = [base] + (capture_git("rev-list", "--reverse", "--topo-order", "%s..%s" % (base, sha)) or "").split()
     known = {}
 
@@ -1667,13 +1667,15 @@ def unlike_judged(patches, main_head, sha):
         before.append(judged)
     if capture_git("rev-parse", commits[ends[-1]] + "^{tree}") != capture_git("rev-parse", sha + "^{tree}"):
         trouble.append(strangers(ends[-1], len(commits) - 1))
-    return trouble
+    return trouble, ["%s..%s" % (commits[i], commits[j]) for i, j in zip(ends, ends[1:])]
 
 
 def batch_trouble(role, project, tasks, main_head, sha):
-    """검사 묶음의 작업들과 통합 브랜치의 끝 → (판정이 없어 막는 까닭들, 판정받은 패치와 다른 점들)"""
+    """검사 묶음의 작업들과 통합 브랜치의 끝 → (판정이 없어 막는 까닭들, 판정받은 패치와 다른 점들, 작업마다의 커밋 범위(다른 점이 있으면 쓰지 않는다))"""
     patches, trouble = judged_patches(role, project, tasks, main_head)
-    return trouble, [] if trouble else unlike_judged(patches, main_head, sha)
+    if trouble:
+        return trouble, [], []
+    return ([],) + unlike_judged(patches, main_head, sha)
 
 
 # --- 프로젝트 검사 명령이 알리는 글(HERDR_SCOPE_RESULT가 가리키는 파일)
@@ -1696,6 +1698,15 @@ def told_by_check(path):
     return {name: cut_text(" ".join(texts)) for name, texts in told.items()}
 
 
-def cut_text(text):
-    """TOLD_MAX 글자를 넘으면 글자 경계에서 자른다. 바이트로 자른 한글은 보고가 거부된다"""
-    return text if len(text) <= TOLD_MAX else text[:TOLD_MAX] + "…"
+def cut_text(text, room=TOLD_MAX):
+    """room 글자를 넘으면 글자 경계에서 자른다. 바이트로 자른 한글은 보고가 거부된다"""
+    return text if len(text) <= room else text[:room] + "…"
+
+
+def cut_together(*texts):
+    """합쳐 TOLD_MAX 글자가 되게 자른 글들. 앞의 글부터 자리를 준다"""
+    room, cut = TOLD_MAX, []
+    for text in texts:
+        cut.append(cut_text(text, room))
+        room = max(room - len(text), 0)
+    return cut
