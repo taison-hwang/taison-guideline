@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-29T19:46:00+09:00
+갱신: 2026-12-29T20:33:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -67,17 +67,18 @@
 | VQ-01 | vq | worker-1·t22 | 완료 | WATCH-01(병합됨) | 로컬 main 8ef32d9(97aedf2+dbe3998+8ef32d9, 14파일), `[병합완료]` 12-29 10:57, 검사 PASS 8ef32d9, 독립 검증 3번째 PASS(handoff의 판정 기록 VQ-01-8ef32d982814-3.md). rebase 때 CHK-04와 합쳐 생긴 결함(검증 worktree 안 시험용 대기열이 요청 수명을 늘림)을 고침. 남은 구멍(헤드리스 검증)은 VQ-02. `[완료]` 12-29 09:25, 수락 12-29 09:26: fix/vq-01 a6b99b3+c34ca6e, 14파일(배정 범위와 허락한 기존 시험 두 줄), 검사 PASS c34ca6e, 독립 검증 1번째 PASS(a6b99b3, 5항목)·2번째 PASS(c34ca6e, 후퇴 둘 고침. handoff의 판정 기록 VQ-01-c34ca6e08c43-2.md). 검증자가 물은 기존 시험 두 줄은 내가 허락한 것(결정 기록 12-29). 새 설정 칸 없음. 미확인: 진짜 codex exec·claude -p, 진짜 내장 Agent 호출, macOS. CHK-04와 `herdr-verify`가 충돌해 rebase에서 패치가 바뀌면 3번째 검증. 앞 기록: 12-29 05:21 배정(/clear 뒤). 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 --supersede 범위, 검증자의 대기열 밖 시험 실행 건(판정은 워커 확인 뒤). worktree `docs/.worktrees/vq-01` 1번째 판정 PASS(a6b99b3) 뒤 워커가 후퇴 둘을 고쳐 c34ca6e로 2번째 검증 뒤 검사 대기([진행] 07:46). (3)은 고쳐서 받음, 기존 시험 두 준비 줄 허락 |
 | VQ-02 | vq | worker-1·t22 | 완료 | VQ-01(병합됨) | 로컬 main 134437c(rebase 전 67be276, 같은 패치, 7파일), `[병합완료]` 12-29 19:45, 검사 PASS 134437c(새 임시 자리로 돈 첫 전체 smoke, 2729초), 독립 검증 1번째 PASS(handoff의 판정 기록 VQ-02-67be2766d6fb-1.md). 미확인: 진짜 codex exec·claude -p, macOS |
 | CHK-01 | chk | worker-2·t28 | 완료 | CHK-SPEC·CHK-04(병합됨) | 로컬 main a7db9f9(0934e2d+a7db9f9, 14파일. 배정 밖은 허락한 `herdr-timeout` 인자 하나), `[병합완료]` 12-29 15:27, 검사 PASS a7db9f9, 독립 검증 1번째 ISSUES 2건(묶음에서 작업이 사라져도 통과, 기존 시험 둘 실패)을 고쳐 2번째 PASS(handoff의 판정 기록 CHK-01-a7db9f98459a-2.md). 스펙 4절 옛 DOCS 문장 고침. 영향 검사의 대기 시간 문제는 재현만(CHK-06). 전체 검사의 77은 CHK-02로. 미확인: macOS, 켠 프로젝트의 실제 운영. 설치본은 sync 전이라 미적용 |
-| CHK-02 | chk | worker-2·t28 | 리뷰 통과(병합 지시) | CHK-01(병합됨) | `[완료]` 12-29 18:59 수락: 054830d(d6c3c3c 위), 12파일(배정 범위 안), 검사 PASS 054830d, 독립 검증 1번째 PASS(handoff의 판정 기록 CHK-02-054830dd0289-1.md, 6항목 실행 확인, 차단 없음). 전체 검사의 77은 SCOPE_CMD가 있을 때만 INCOMPLETE(스펙 3절 문장은 PUSH-01에서 고침: Commander 18:59 (가)). 미확인: macOS, 실제 에이전트 세션, taffice-neo에서의 사용. 12-29 19:46 `[병합]` |
-| PUSH-01 | 원격 맞추기 | worker-1·t22 | 진행(준비, 합치기는 CHK-02 병합 뒤) | CHK-02 | 사용자 결정 12-29 14:59 (가): CHK-01·VQ-02 병합 뒤 origin/main(다른 곳에서 올린 SMOKE-PY-18 커밋 8개)과 합쳐 push. `decisions.tsv`·`status-board.md`·`work-plan.md`는 양쪽 기록을 보존해 합친다. 합친 커밋이 검사를 통과한 뒤에만 올린다. 강제 push 금지. sync·taffice-neo 전달은 승인 아님. 결과는 Commander에 보고 12-29 19:46 배정(/clear 뒤): 병합 커밋으로 합치고 스펙 3절 문장 고침을 함께 얹어 전체 검사 한 번. 차례는 VQ-02 → CHK-02 → PUSH-01(Commander 18:59) |
-| CHK-05·07·06, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
+| CHK-02 | chk | worker-2·t28 | 완료 | CHK-01(병합됨) | 로컬 main e0b153c(rebase 전 054830d, 같은 패치, 12파일), `[병합완료]` 12-29 20:33, 검사 PASS e0b153c, 독립 검증 1번째 PASS(handoff의 판정 기록 CHK-02-054830dd0289-1.md, 6항목 실행 확인). 전체 검사의 77은 SCOPE_CMD가 있을 때만 INCOMPLETE(스펙 3절 문장은 PUSH-01에서 고침). 미확인: macOS, 실제 에이전트 세션, taffice-neo에서의 사용. 설치본은 sync 전이라 미적용 |
+| PUSH-01 | 원격 맞추기 | worker-1·t22 | 진행 | CHK-02 | 사용자 결정 12-29 14:59 (가): CHK-01·VQ-02 병합 뒤 origin/main(다른 곳에서 올린 SMOKE-PY-18 커밋 8개)과 합쳐 push. `decisions.tsv`·`status-board.md`·`work-plan.md`는 양쪽 기록을 보존해 합친다. 합친 커밋이 검사를 통과한 뒤에만 올린다. 강제 push 금지. sync·taffice-neo 전달은 승인 아님. 결과는 Commander에 보고 12-29 19:46 배정(/clear 뒤): 병합 커밋으로 합치고 스펙 3절 문장 고침을 함께 얹어 전체 검사 한 번. 차례는 VQ-02 → CHK-02 → PUSH-01(Commander 18:59) 12-29 20:33 'PUSH-01 진행' 알림(main = CHK-02 e0b153c + 이 상태 커밋). `HERDR_CHECK_TIMEOUT` 3600 → 5400을 같은 브랜치에 얹음(Commander 19:46, 사용자 위임) |
+| CHK-05 | chk | worker-2·t28 | 진행 | CHK-02(병합됨) | 12-29 20:33 배정(/clear 뒤). 나-5 병합 뒤 검사는 하나만, 나-11 지워진 worktree를 cwd로(재현 먼저), `test_killed`의 TMPDIR. worktree `docs/.worktrees/chk-05` |
+| CHK-07·06, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-ISO | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-28 10:05 | SMOKE-PY-ISO `[완료]` | 12-28 18:00 (예측 5시간: 고침은 작지만 두 OS 전체 smoke 각 30분, 되풀이, 독립 검증 약 2시간. SMOKE-PY-PWD는 배정부터 [완료]까지 8.5시간, 그 가운데 2시간은 권한 창) | `hc get t4g --json`으로 권한 창인지 보고 `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
-| CHK-02 | 세션·검사: worker-2(t28) main 위 rebase, 판정 유지면 전체 smoke, ff 병합 | 12-29 19:46 | `[병합완료] CHK-02` 또는 새 `[완료]` | 12-29 22:00 (예측: smoke 약 46분, 대기열은 비어 있었음) | `herdr-queue`, `hc get t28 --json` |
-| PUSH-01 | 병합 차례: `[병합완료] CHK-02` 뒤 worker-1이 합치기·검사·push | 12-29 19:46 | `[병합완료] CHK-02` | 12-29 22:00 (CHK-02 줄과 같음) | CHK-02 줄을 따름 |
+| CHK-05 | 세션: worker-2(t28) 재현·고침·독립 검증·검사 | 12-29 20:33 | CHK-05 `[완료]` | 12-30 03:00 (예측 6시간: 재현 둘과 고침, 검증 약 25분, smoke 약 46분과 대기) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
+| PUSH-01 | 세션·검사: worker-1(t22) 병합 커밋·스펙 문장·TIMEOUT 5400을 얹어 독립 검증·전체 smoke | 12-29 20:33 | PUSH-01 `[완료]` | 12-30 00:00 (예측 4시간: 검증 약 25분, smoke 약 50분, 대기열) | `herdr-queue`, `hc get t22 --json`. 시간 초과면 상한을 먼저 main에 반영하고 다시(Commander 19:46) |
 
 ## 후속 제안(배정하지 않음)
 
@@ -108,6 +109,7 @@
 - CHK-02 워커(12-29 15:43): 승인된 스펙 3절('두 칸 중 하나라도 있으면 전체 검사의 77을 일부 미실행으로')과 8절 S1('SCOPE_CMD가 비면 전과 같다')이 묶음 검사만 켠 프로젝트에서 부딪친다. 구현은 S1 쪽. 3절 문장을 고칠지는 CHK-02 완료 때 사용자에 묻는다.
 - CHK-02 워커·검증자 제안(12-29 18:59): (1) 검사 명령이 끝 코드 0인데 `notrun` 줄을 남기면 못 돌린 것이 기록에서 사라진다(계약대로지만 프로젝트 스크립트가 77을 빠뜨리면 조용히 통과. taffice-neo 전달 안내에 넣을 것) (2) 범위 명령이 77+notrun인데 scope 줄이 없으면 전체로 넓히고 전체가 0이면 앞의 notrun이 남지 않는다 (3) 범위 검사를 켜도 디스크 부족 알림이 '병합 뒤 전체 검사'라고 적는다 (4) INCOMPLETE 위에 다음 병합이 통과하면 못 돌린 것은 `[진행]`과 상태판에만 남는다 (5) 장부를 처음 만들 때 동시 쓰기로 머리글이 두 번(ledger_append, 전부터).
 - 12-29 19:45 worker-1: 전체 smoke 시간이 상한(HERDR_CHECK_TIMEOUT 3600초)에 가까워진다(2302 → 2512 → 2724 → 2729초, 시험이 는 탓인지 디스크 탓인지 재지 않음). `~/.cache/herdr/tmp/taison-smoke/herdr-scope.acbqck85`가 CHK-02 검사(054830d) 때 남았다(범위 검사가 만드는 이름, 원인 미확인: worker-2에 확인 요청).
+- CHK-02 병합 때(12-29 20:33): `herdr-scope.*` 임시 폴더는 `herdr-check`가 SIGKILL로 끝나면 남는다(finally가 돌지 못함. TERM·HUP·INT는 남지 않음: 워커 실행 확인). 시험 `test_killed`가 전체 smoke마다 1개씩 남긴다(`~/.cache/herdr/tmp/taison-smoke/herdr-scope.acbqck85`, `/mnt/data/app-data/temp-data/taison-smoke/herdr-scope.8hjzj5pl`: 지우지 않음). 시험 고침은 CHK-05에 넣음. `HERDR_RUN_TMP`를 켜지 않은 곳에서 검사가 KILL되면 작은 폴더가 1개씩 남고 하네스가 지우지 않는다.
 
 ## 알림 요청
 
