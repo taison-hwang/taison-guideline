@@ -109,7 +109,7 @@ taffice-neo가 자기 사본에 더한 묶음 검사(커밋 4cbcaa53b·7c82666af
 - **덮인 지점**: 기본 브랜치에서 `PASS`인 커밋, 또는 덮인 지점부터 자기까지를 범위 검사로 통과한(`SCOPED`·`INCOMPLETE`) 커밋이다.
 - 지금 값의 근거: `[완료]`는 `PASS`·`AFFECTED`를 받는다(`core/bin/herdr-report:1188`). 경량은 `:1161-1169`다. `[병합완료]`는 `LIGHT`·`AFFECTED`면 보고를 보내고 전체 검사를 뒤에서 띄우며, `PASS`면 바로 보내고, 그 밖이면 전체 검사부터 한다(`:1101-1110`). `[병합대기]`는 `PASS`만 받는다(`:1077-1081`). 완료 선언은 기본 브랜치의 그 SHA에 `PASS`를 요구한다(`core/skills/running-herdr-autopilot/references/orchestrator.md:230`).
 - `SUPERSEDED`·`DROPPED`는 `checks.tsv`에만 남고 검사 기록에는 남지 않는다(`core/bin/herdr-check:422-425`). 그래서 관문은 "기록 없음"으로 본다. 바꾸지 않는다. `INHERIT`(이어받음)도 `checks.tsv`에만 쓰인다(`:205-206`).
-- 모르는 낱말은 통과가 아니다. 지금 보고 글은 모르는 낱말에도 `검사 PASS`를 붙이므로(`core/bin/herdr-report:286`) 새 낱말마다 자기 글이 있어야 한다. taffice-neo의 옛 낱말(`PART`·`NOAPP`·`DOCS`)도 모르는 낱말로 두고 변환하지 않는다. 그쪽은 sync 뒤 첫 병합에서 전체 검사가 한 번 돌 수 있다.
+- 모르는 낱말은 통과가 아니다. 지금 보고 글은 모르는 낱말에도 `검사 PASS`를 붙이므로(`core/bin/herdr-report:286`) 새 낱말마다 자기 글이 있어야 한다. taffice-neo의 옛 낱말(`PART`·`NOAPP`)도 모르는 낱말로 두고 변환하지 않는다. 그쪽 옛 `DOCS` 기록은 CHK-03의 `DOCS`로 읽힌다: 전체 검사 `PASS`로 치지 않고, `[완료]`는 바뀐 파일로 단계를 다시 가려 문서만이 아니면 좁은·영향 검사를 돌며, `[병합완료]`는 보내되 병합 뒤 전체 검사를 돌고, `[병합대기]`는 전체 검사를 돈다. 그쪽은 sync 뒤 첫 병합에서 전체 검사가 한 번 돌 수 있다.
 - 보고 기록(`reports.tsv`)의 SHA 칸은 새 글에서도 채워져야 한다. 지금은 `검사 PASS <SHA>` 꼴에서만 뽑는다(`core/bin/herdr-report:245`).
 - `herdr-flow`는 새 낱말의 횟수를 역할별 요약에 보인다. 지금은 PASS·FAIL·이어받음·경량 칸만 있다(`core/bin/herdr-flow:210-213`).
 

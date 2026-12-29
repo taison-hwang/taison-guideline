@@ -7,6 +7,7 @@
 - hook 입력: 셸 판이 jq -r 로 읽어 $()로 받은 값과 같게 푼다
 """
 import atexit
+import collections
 import errno
 import io
 import json
@@ -1573,3 +1574,122 @@ def request_alive(r):
     now = time.time()
     waited, still = queue_wait(os.path.join(r["wt"], QUEUE_WAIT), now) if r.get("wt") else (0.0, 0.0)
     return now - (waited - still) <= r.get("created", 0) + r.get("max_age", 0)
+
+
+# --- 검사 묶음(harness.env의 HERDR_CHECK_NARROW_CMD)
+
+Batch = collections.namedtuple("Batch", "left_out tasks")  # [배정]의 '검사 묶음:' 줄: 제외인가, 합칠 작업들((작업 ID, 판정 SHA), …)
+_BATCH_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)?검사[ \t]*묶음[ \t]*:([^\n]*)", re.M)
+_ORDER_WRAP = re.compile(r"</?(?:hc|pasted_content)\b[^>]*>")
+_LATER_ORDER = re.compile(r"^--- 보완 배정 \(.*\) ---$", re.M)
+_SHA = re.compile(r"[0-9a-f]{7,40}")
+
+
+def assigned_batch(folder, role, task):
+    """그 역할이 받은 그 작업의 [배정] 원문 → Batch. 보완 배정이 있으면 그 줄이 있는 마지막 것이 정한다"""
+    text = re.sub(r"[`*]", "", _ORDER_WRAP.sub("", cat(os.path.join(folder, "assign", role, safe(task) + ".txt"))))
+    for part in reversed(_LATER_ORDER.split(text)):
+        given = [words for words in (line.split() for line in _BATCH_LINE.findall(part)) if words]
+        if given:
+            tasks = tuple(tuple((words + [""])[:2]) for words in given if not words[0].startswith("제외"))
+            return Batch(not tasks, tasks)
+    return Batch(False, ())
+
+
+def received_last(folder, role, task, n):
+    """그 역할이 받은 그 작업의 마지막 [배정]의 n번째 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
+    v = ""
+    r_, t = awk_v(role), awk_v(task)
+    for r in awk_rows(folder + "/received.tsv") or []:
+        f = r.split("\t")
+        if awk_eq(col(f, 3), r_) and col(f, 5) == "배정" and awk_eq(col(f, 6), t):
+            v = col(f, n)
+    return v
+
+
+def patch_id(base, sha):
+    """두 커밋 사이의 패치 값. 독립 검증의 판정이 묶이는 값(herdr-verify)과 같다. 바뀐 것이 없으면 빈 값"""
+    with subprocess.Popen(["git", "diff-tree", "-p", base, sha], stdout=subprocess.PIPE) as diff:
+        found = subprocess.run(["git", "patch-id", "--verbatim"], stdin=diff.stdout, stdout=subprocess.PIPE)
+    return found.stdout.decode().split(" ")[0]
+
+
+def judged_patches(role, project, tasks, main_head):
+    """검사 묶음의 작업들 → ([(작업, 판정받은 패치)], [독립 검증 PASS가 없는 작업과 까닭])"""
+    env, patches, trouble = dict(os.environ, HERDR_ROLE=role, HERDR_PROJECT=project), [], []
+    for task, given in tasks:
+        sha = _SHA.fullmatch(given) and capture_git("rev-parse", "--verify", "--quiet", given + "^{commit}")
+        if not sha:
+            trouble.append("%s: '검사 묶음:' 줄의 판정 SHA(%s)를 커밋으로 읽지 못했다" % (task, given or "없음"))
+            continue
+        state = capture([os.path.join(BIN, "herdr-verify"), "--status", "--sha", sha, task], quiet_err=True, env=env)[1]
+        patch = patch_id(capture_git("merge-base", sha, main_head), sha) if state.startswith("PASS ") else ""
+        if patch:
+            patches.append((task, patch))
+        else:
+            trouble.append("%s: %s 의 독립 검증 PASS가 없다(%s)" % (task, sha[:12], state.split(" ")[0]))
+    return patches, trouble
+
+
+def unlike_judged(patches, main_head, sha):
+    """통합 브랜치(기본 브랜치와 갈라진 곳..sha)가 판정받은 패치들을 적힌 차례로 이은 것과 다른 점들. 같으면 빈 목록.
+    앞 작업 위에 쌓아 받은 판정은 앞 작업까지 품은 패치이므로, 앞 작업들의 경계 어디에서 시작해도 된다"""
+    base = capture_git("merge-base", sha, main_head)
+    if base is None:
+        return ["기본 브랜치와 갈라진 곳을 찾지 못했다"]
+    commits = [base] + (capture_git("rev-list", "--reverse", "--topo-order", "%s..%s" % (base, sha)) or "").split()
+    known = {}
+
+    def patch(i, j):
+        if (i, j) not in known:
+            known[i, j] = patch_id(commits[i], commits[j])
+        return known[i, j]
+
+    def strangers(i, j):
+        return "적히지 않은 변경이 있다: %s" % " ".join(c[:12] for c in commits[i + 1:j + 1])
+    ends, trouble = [0], []
+    for task, want in patches:
+        after = range(ends[-1] + 1, len(commits))
+        found = next(((i, j) for j in after for i in ends if patch(i, j) == want), None)
+        if not found:  # 알릴 말을 고르는 데만 쓴다: 앞에 적히지 않은 변경이 끼었는지, 이 작업이 빠졌는지
+            found = next(((i, j) for i in after for j in range(i + 1, len(commits)) if patch(i, j) == want), None)
+            if not found:
+                trouble.append("%s: 판정받은 패치 그대로 들어 있지 않다(빠졌거나, 고쳤거나, 적힌 차례와 다르다)" % task)
+                continue
+            trouble.append(strangers(ends[-1], found[0]))
+            ends = [found[0]]
+        ends.append(found[1])
+    if capture_git("rev-parse", commits[ends[-1]] + "^{tree}") != capture_git("rev-parse", sha + "^{tree}"):
+        trouble.append(strangers(ends[-1], len(commits) - 1))
+    return trouble
+
+
+def batch_trouble(role, project, tasks, main_head, sha):
+    """검사 묶음의 작업들과 통합 브랜치의 끝 → (판정이 없어 막는 까닭들, 판정받은 패치와 다른 점들)"""
+    patches, trouble = judged_patches(role, project, tasks, main_head)
+    return trouble, [] if trouble else unlike_judged(patches, main_head, sha)
+
+
+# --- 프로젝트 검사 명령이 알리는 글(HERDR_SCOPE_RESULT가 가리키는 파일)
+
+TOLD_MAX = 400
+
+
+def told_by_check(path):
+    """결과 파일 → {이름: 한 줄 글}. 깨진 바이트는 버리고 탭·줄바꿈 같은 제어 글자는 공백으로 바꾼다. 같은 이름의 줄은 잇는다"""
+    try:
+        with open(path, "rb") as f:
+            rows = [line.partition(b"\t") for line in f.read().split(b"\n")]
+    except OSError:
+        return {}
+    told = {}
+    for name, _, value in rows:
+        text = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", value.decode("utf-8", "ignore")).split())
+        if text:
+            told.setdefault(name.decode("utf-8", "ignore"), []).append(text)
+    return {name: cut_text(" ".join(texts)) for name, texts in told.items()}
+
+
+def cut_text(text):
+    """TOLD_MAX 글자를 넘으면 글자 경계에서 자른다. 바이트로 자른 한글은 보고가 거부된다"""
+    return text if len(text) <= TOLD_MAX else text[:TOLD_MAX] + "…"
