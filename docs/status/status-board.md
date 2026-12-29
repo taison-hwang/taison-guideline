@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-29T03:01:28+09:00
+갱신: 2026-12-29T15:28:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -66,15 +66,18 @@
 | WATCH-01 | perm-renotify | worker-1·t22 | 완료 | PERM-01(병합됨) | 로컬 main eb77945(rebase 전 131d16e, 같은 패치). `[병합완료]` 12-29 05:20, 전체 smoke 1022/0(`herdr-check --status-of eb77945` PASS). `[완료]` 12-29 04:00, 수락 12-29 04:00. 131d16e(fix/watch-01), 8파일(배정 범위 안), 검사 PASS, 독립 검증 1번째 PASS(handoff의 판정 기록 WATCH-01-131d16e37c8f-1.md, 실제 hc 0.1.23 격리 코어). 부모가 옛 Orchestrator 주소인 워커와 holder_lost만 감시자가 `[워커 종료]`로 한 번 알린다. 새 설정 칸 없음(HERDR_WATCH=0으로 감시자 전체를 끔). 미확인: holder 둘 중 한쪽만 죽는 경우, 진짜 systemd-oomd, 실제 Orchestrator의 수신·재배정, macOS. 설치본은 sync·감시자 재시작 전이라 미적용 |
 | VQ-01 | vq | worker-1·t22 | 완료 | WATCH-01(병합됨) | 로컬 main 8ef32d9(97aedf2+dbe3998+8ef32d9, 14파일), `[병합완료]` 12-29 10:57, 검사 PASS 8ef32d9, 독립 검증 3번째 PASS(handoff의 판정 기록 VQ-01-8ef32d982814-3.md). rebase 때 CHK-04와 합쳐 생긴 결함(검증 worktree 안 시험용 대기열이 요청 수명을 늘림)을 고침. 남은 구멍(헤드리스 검증)은 VQ-02. `[완료]` 12-29 09:25, 수락 12-29 09:26: fix/vq-01 a6b99b3+c34ca6e, 14파일(배정 범위와 허락한 기존 시험 두 줄), 검사 PASS c34ca6e, 독립 검증 1번째 PASS(a6b99b3, 5항목)·2번째 PASS(c34ca6e, 후퇴 둘 고침. handoff의 판정 기록 VQ-01-c34ca6e08c43-2.md). 검증자가 물은 기존 시험 두 줄은 내가 허락한 것(결정 기록 12-29). 새 설정 칸 없음. 미확인: 진짜 codex exec·claude -p, 진짜 내장 Agent 호출, macOS. CHK-04와 `herdr-verify`가 충돌해 rebase에서 패치가 바뀌면 3번째 검증. 앞 기록: 12-29 05:21 배정(/clear 뒤). 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 --supersede 범위, 검증자의 대기열 밖 시험 실행 건(판정은 워커 확인 뒤). worktree `docs/.worktrees/vq-01` 1번째 판정 PASS(a6b99b3) 뒤 워커가 후퇴 둘을 고쳐 c34ca6e로 2번째 검증 뒤 검사 대기([진행] 07:46). (3)은 고쳐서 받음, 기존 시험 두 준비 줄 허락 |
 | VQ-02 | vq | worker-1·t22 | 진행 | VQ-01(병합됨) | 12-29 10:57 배정(이어서). VQ-01이 들인 후퇴 닫기: 헤드리스 검증(codex exec·claude -p)에서 검증자가 따로 둔 대기열을 돌리면 멈춘 시간을 새로 잰다(검증자 재현: 상한 3초에 12.1초 PASS 채택, 기준 판은 3.5초 ERROR). worktree `docs/.worktrees/vq-02` |
-| CHK-01 | chk | worker-2·t28 | 진행 | CHK-SPEC·CHK-04(병합됨) | 12-29 08:43 배정(/clear 뒤). 스펙 8절 B1~B13, 스펙 4절 옛 DOCS 문장 고침, 대기 시간이 검사 제한에 드는 길 재현, 쌓은 브랜치 판정 무효 검토(보고만). worktree `docs/.worktrees/chk-01` 5cb92cd 커밋(09:09), VQ-01의 대기 시간 함수에 기대 임시 커밋 위에 있음. VQ-01 병합을 알리면 rebase → 독립 검증 → `[완료]` 12-29 10:57 VQ-01 병합(8ef32d9)을 알림 |
-| CHK-02·05·07·06, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
+| CHK-01 | chk | worker-2·t28 | 완료 | CHK-SPEC·CHK-04(병합됨) | 로컬 main a7db9f9(0934e2d+a7db9f9, 14파일. 배정 밖은 허락한 `herdr-timeout` 인자 하나), `[병합완료]` 12-29 15:27, 검사 PASS a7db9f9, 독립 검증 1번째 ISSUES 2건(묶음에서 작업이 사라져도 통과, 기존 시험 둘 실패)을 고쳐 2번째 PASS(handoff의 판정 기록 CHK-01-a7db9f98459a-2.md). 스펙 4절 옛 DOCS 문장 고침. 영향 검사의 대기 시간 문제는 재현만(CHK-06). 전체 검사의 77은 CHK-02로. 미확인: macOS, 켠 프로젝트의 실제 운영. 설치본은 sync 전이라 미적용 |
+| CHK-02 | chk | worker-2·t28 | 진행 | CHK-01(병합됨) | 12-29 15:28 배정(/clear 뒤). 스펙 8절 S1~S10과 7절 안전 조건, 전체 검사의 77. worktree `docs/.worktrees/chk-02` |
+| PUSH-01 | 원격 맞추기 | 미배정 | 대기 | VQ-02 | 사용자 결정 12-29 14:59 (가): CHK-01·VQ-02 병합 뒤 origin/main(다른 곳에서 올린 SMOKE-PY-18 커밋 8개)과 합쳐 push. `decisions.tsv`·`status-board.md`·`work-plan.md`는 양쪽 기록을 보존해 합친다. 합친 커밋이 검사를 통과한 뒤에만 올린다. 강제 push 금지. sync·taffice-neo 전달은 승인 아님. 결과는 Commander에 보고 |
+| CHK-05·07·06, CLEAN-01, DOC-13 | chk·vq·doc | 미배정 | 대기 | work-plan | taffice-neo 반영. 차례와 의존은 작업 계획 |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-ISO | 세션: worker-1(t4g) 구현·두 OS 전체 smoke·독립 검증 | 12-28 10:05 | SMOKE-PY-ISO `[완료]` | 12-28 18:00 (예측 5시간: 고침은 작지만 두 OS 전체 smoke 각 30분, 되풀이, 독립 검증 약 2시간. SMOKE-PY-PWD는 배정부터 [완료]까지 8.5시간, 그 가운데 2시간은 권한 창) | `hc get t4g --json`으로 권한 창인지 보고 `hc read t4g`로 진행 확인 뒤 만료 다시 예측 |
-| CHK-01 | 세션: worker-2(t28) 구현·독립 검증·검사 | 12-29 08:43 | CHK-01 `[완료]` 또는 나누기 제안 `[진행]` | 12-29 18:00 (예측 9시간: CHK-03이 배정부터 첫 [완료]까지 약 5시간이었고 B1~B13으로 더 크다) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
+| CHK-02 | 세션: worker-2(t28) 구현·독립 검증·검사 | 12-29 15:28 | CHK-02 `[완료]` 또는 나누기 제안 `[진행]` | 12-30 00:00 (예측 8시간: CHK-01이 배정부터 [완료]까지 약 6시간 반, 그 가운데 3시간은 대기열) | `hc get t28 --json`으로 권한 창인지 보고 `hc read t28` |
+| PUSH-01 | 병합 차례: VQ-02 `[병합완료]` 뒤 origin/main과 합쳐 검사·push(사용자 승인 12-29 14:59) | 12-29 15:28 | VQ-02 `[병합완료]` | 12-29 20:00 (VQ-02 검사가 대기열에서 3시간 넘게 대기) | VQ-02 줄을 따름 |
 | VQ-02 | 세션: worker-1(t22) 재현·고침·독립 검증·검사 | 12-29 10:57 | VQ-02 `[완료]` | 12-29 15:00 (예측 4시간: 고침은 작고 검증 약 25분, smoke 31분과 대기열 대기) | `hc get t22 --json`으로 권한 창인지 보고 `hc read t22` |
 | ENV-TMP-01 | 사용자 결정: worker-1(t22)에 직접 답(권한 창 거절 뒤 커밋·확인을 이어 가도 되는지, 12-28 23:25 [승인요청]). 한 줄 변경은 `docs/.worktrees/env-tmp`에 미커밋 | 12-28 23:25 | 사용자가 t22에 답하고 ENV-TMP-01 `[완료]` | 결정 없이 할 수 있는 일: CHK-04 | 병합 차례(worker-1 확인, herdr-check:490-492·herdr-report:748-752): ENV-TMP-01을 main에 먼저 병합 → 옛 명령으로 줄 선 0b7c3db·5e98f6e는 `herdr-queue drop <역할> --sha`로 빼고 `herdr-report --bg`로 다시 보내게 함. c6b210b는 아직 줄에 없어 병합 뒤 새 값을 읽음. 관문은 메인 체크아웃의 harness.env를 읽으므로 rebase는 필요 없음 |
 
@@ -102,6 +105,7 @@
 - CHK-03 2번째 검증자(12-29 05:53): `herdr-report`의 code_changed가 한글 이름 문서만 더한 작업을 코드 변경으로 봐 HERDR_VERIFY_CODE=1이면 `[완료]`를 끝 코드 3으로 거절한다(검증자 재현, 이번 변경 밖).
 - CHK-04 병합 때(12-29 08:42): `docs/progress/2026-12-28T22-43-08+0900--run-tmp.md`의 '고치기 전 원본(2f8f723)'은 rebase 전 SHA다(main에서는 1fb75b3). 이 프로젝트 `harness.env`를 `HERDR_RUN_TMP`로 바꾸는 일(사용자 결정 12-28 23:08)은 설치본에 그 코드가 있어야 하므로 `harness sync` 승인 뒤에 한다.
 - VQ-01 워커·검증자 제안(12-29 09:25, 전부터 있던 것): 모양이 다른 JSON 표(`[]` 등)에 `herdr-queue`가 Traceback. `HERDR_VERIFY_WAIT_MAX`가 비었거나 0이면 대기가 없어도 검증이 모두 ERROR. `stopped_by`의 `re.split`이 Python 3.14에서 DeprecationWarning. 내장 Agent가 검증 worktree 밖에서 `herdr-queue`를 부르면 대기가 적히지 않는다. 대기열이 계속 움직이면 검증 대기에 끝이 없다(목표대로).
+- CHK-01 워커·검증자 제안(12-29 15:26): (1) 따로 병합하는 쌓은 작업의 판정 인정: `herdr-verify --status`가 앞 작업의 판정 패치가 기본 브랜치에 있고 앞SHA..뒤SHA 패치가 새 기준..HEAD와 같으면 인정(묶음 검사 안에서는 이미 풀림) (2) `[배정]` 줄 머리의 `검사 묶음:`을 모두 묶음 줄로 읽어, 절차를 설명하는 일반 배정에 쓰면 `[완료]`가 거절될 수 있다 (3) patch_id·받은 배정 읽기가 `herdr-verify`와 겹친다 (4) 검사 줄이 대기열에서 빠진 것(끝 코드 7)도 '검사가 실패해'로 안내(전부터) (5) 묶음 병합 뒤 원래 작업 브랜치·worktree 정리가 스펙에 없다 (6) `--batch` 거절 글만으로는 '앞 작업이 새 SHA로 다시 판정받음'을 알기 어렵다 (7) CHK-06: `run_scoped`의 `--wait-dir`를 NARROW 조건 밖으로 꺼내면 영향 검사도 고쳐진다 (8) `test_verify_agent_client` 17건이 main에서도 실패한다는 워커 보고(smoke가 빼는 시험, 미확인).
 
 ## 알림 요청
 
