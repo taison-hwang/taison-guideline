@@ -306,207 +306,12 @@ echo "== 넓은 패턴 kill 막기"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_guard_kill.py"
 
 echo "== 보기 패널"
-check "--here는 사용자 패널을 기준으로 넘김" "env -u HC_TERMINAL_ID HERDR_PANE_ID=w9:p1 '$S' --dry-run --here commander codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
-check "자식 세션에 기준 패널 전달" "HERDR_VIEW_ANCHOR=w9:p1 HERDR_PANE_ID=w0:p0 '$S' --dry-run worker-1 codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
-check "hc 터미널 안의 --here는 기준을 만들지 않음" "! env -u HERDR_VIEW_ANCHOR HC_TERMINAL_ID=t5 HERDR_PANE_ID=w0:p0 '$S' --dry-run --here commander codex | grep -q HERDR_VIEW_ANCHOR"
-check "띄울 때 부모 Claude 세션 표지와 낡은 패널 ID를 지움" "CLAUDE_CODE_CHILD_SESSION=1 '$S' --dry-run worker-1 claude | grep -q -- '-u CLAUDE_CODE_CHILD_SESSION .*-u HERDR_PANE_ID'"
-check "지운 뒤에도 자기 compact 값은 넘김" "'$S' --dry-run worker-1 claude | grep -q 'CLAUDE_CODE_AUTO_COMPACT_WINDOW='"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_anchor.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_grid.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_rearrange.py"
 V="$P/.agents/bin/herdr-view"
 mkdir -p "$WORK/hstub"
-cat >"$WORK/hstub/herdr" <<'EOF'
-#!/usr/bin/env python3
-"""가짜 herdr: 탭·패널·나누기 트리를 파일(HSTATE)에 두고 pane 명령을 실제 herdr처럼 흉내 낸다.
-나누기 비율은 첫 칸의 몫이고, 새 패널의 셸은 시작 파일에 exec -a가 있으면 hc attach로 바로 바뀐다
-(zsh는 ZDOTDIR의 .zshenv, HSHELL=bash는 HOME의 .bash_profile, bash-rc는 .bashrc, sh는 셸로 남음).
-HFAIL=<정규식> 실패, HLOST 적용 뒤 응답 유실, HKILL 적용 직후 부른 실행기(HVIEW) 강제 종료(HKILLN번째).
-패널마다 앞쪽 프로세스(run)와 PID(pid)를 둔다. 같은 폴더의 가짜 ps·kill이 이 PID로 답하고, kill은 그 패널을 닫는다(프로세스가 끝나 패널이 닫힘).
-pane move, pane close(실행기가 부를 때), tab 명령은 쓰지 말아야 하므로 HBAD에 적고 실패한다. 모든 호출은 HLOG에 남는다."""
-import json, os, re, sys
-a = sys.argv[1:]
-line = " ".join(a)
-open(os.environ["HLOG"], "a").write(line + "\n")
-S = os.environ["HSTATE"]
-AREA = (0, 0, 431, 99)
-try:
-    s = json.load(open(S))
-except (OSError, ValueError):
-    s = {"n": 9, "tabs": {"w1:t1": {"label": "1", "tree": "w1:p1", "focus": "w1:p1"},
-                          "w1:t2": {"label": "2", "tree": "w1:p2", "focus": "w1:p2"}},
-         "label": {"w1:p2": "hc:worker-9"}, "run": {"w1:p2": ["hc", "attach", "t99"]}}
-fail = os.environ.get("HFAIL", "")
-if fail and re.search(fail, line):
-    print('{"error":{"message":"가짜 실패"}}', file=sys.stderr)
-    sys.exit(1)
-def opt(k):
-    return a[a.index(k) + 1] if k in a else None
-def leaves(t):
-    return [t] if isinstance(t, str) else leaves(t[2]) + leaves(t[3])
-def tab_of(p):
-    return next((t for t, v in s["tabs"].items() if p in leaves(v["tree"])), None)
-def rects(t, r):
-    if isinstance(t, str):
-        return {t: r}
-    x, y, w, h = r
-    if t[0] == "right":
-        k = int(w * t[1] + 0.5)
-        return {**rects(t[2], (x, y, k, h)), **rects(t[3], (x + k, y, w - k, h))}
-    k = int(h * t[1] + 0.5)
-    return {**rects(t[2], (x, y, w, k)), **rects(t[3], (x, y + k, w, h - k))}
-def splits(t, r):
-    if isinstance(t, str):
-        return []
-    x, y, w, h = r
-    k = int((w if t[0] == "right" else h) * t[1] + 0.5)
-    one, two = ((x, y, k, h), (x + k, y, w - k, h)) if t[0] == "right" else ((x, y, w, k), (x, y + k, w, h - k))
-    return [r] + splits(t[2], one) + splits(t[3], two)
-def rect(r):
-    return dict(zip(("x", "y", "width", "height"), r))
-def insert(t, at, p, d, ratio):
-    if t == at:
-        return [d, ratio, at, p]
-    if isinstance(t, str):
-        return t
-    return [t[0], t[1], insert(t[2], at, p, d, ratio), insert(t[3], at, p, d, ratio)]
-def remove(t, p):
-    if t == p:
-        return None
-    if isinstance(t, str):
-        return t
-    l, r = remove(t[2], p), remove(t[3], p)
-    return r if l is None else l if r is None else [t[0], t[1], l, r]
-def drop(p):
-    t = tab_of(p)
-    v = s["tabs"][t]
-    v["tree"] = remove(v["tree"], p)
-    if v["tree"] is None:
-        del s["tabs"][t]
-    elif v["focus"] == p:
-        v["focus"] = leaves(v["tree"])[0]
-def new(k):
-    s["n"] += 1
-    return f"w1:{k}{s['n'] - 1}"
-def setrun(p, argv):  # 새 프로세스: 새 PID
-    s["np"] = s.get("np", 5000) + 1
-    s["run"][p] = argv
-    s.setdefault("pid", {})[p] = s["np"]
-def done(r):
-    if c[1] not in ("list", "layout", "process-info"):
-        json.dump(s, open(f"{S}.{os.getpid()}", "w"))
-        os.replace(f"{S}.{os.getpid()}", S)
-    print(json.dumps({"result": r}))
-if os.environ.get("HLOST") and re.search(os.environ["HLOST"], line):
-    def done(r):  # 적용됐지만 응답이 오지 않음
-        json.dump(s, open(S, "w"))
-        sys.exit(1)
-if os.environ.get("HKILL") and re.search(os.environ["HKILL"], line):
-    def done(r):  # 적용된 직후 부른 실행기가 죽음
-        json.dump(s, open(S, "w"))
-        print(json.dumps({"result": r}))
-        seen = sum(bool(re.search(os.environ["HKILL"], x)) for x in open(os.environ["HLOG"]).read().splitlines())
-        if seen == int(os.environ.get("HKILLN", "1")):
-            os.kill(int(os.environ["HVIEW"]), 9)
-c = a[:2]
-if os.environ.get("HUSER") and re.search(os.environ["HUSER"], line) and not os.path.exists(S + ".user") \
-        and sum(bool(re.search(os.environ["HUSER"], x)) for x in open(os.environ["HLOG"])) == int(os.environ.get("HUSERN", "1")):
-    q = os.environ["HPANE"]
-    open(S + ".user", "w")
-    if os.environ.get("HUSERDO") == "detach":  # attach에서 빠져나온다
-        if s["run"].get(q, [""])[0].startswith("herdr-view:"):
-            drop(q)  # 실행기가 연 패널: hc attach가 셸을 대신해 돌았으므로 패널이 스스로 닫힌다
-        else:
-            setrun(q, ["sleep", "180"])  # 사용자 셸에서 직접 붙인 패널: 셸로 돌아가 다른 명령을 돌린다
-        json.dump(s, open(S, "w"))
-    else:  # 답한 뒤 그 패널을 나눠 일반 패널을 열고 ID와 rect를 남긴다
-        import atexit, subprocess
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("HUSER", "HKILL", "HFAIL", "HLOST"))} | {"HLOG": "/dev/null"}
-
-        def later():
-            import time
-            time.sleep(float(os.environ.get("HSTALL", "0")))
-            call = lambda *x: json.loads(subprocess.run([sys.argv[0], "pane", *x], capture_output=True, env=env).stdout)["result"]
-            n = call("split", q, "--direction", "right")["pane"]["pane_id"]
-            rect = next(p["rect"] for p in call("layout", "--pane", n)["layout"]["panes"] if p["pane_id"] == n)
-            open(S + ".user", "w").write(n + " " + json.dumps(rect, separators=(",", ":")))
-        atexit.register(later)
-if c == ["pane", "list"]:
-    done({"panes": [{"pane_id": p, "tab_id": t, "workspace_id": "w1", **({"label": s["label"][p]} if p in s["label"] else {})}
-                    for t, v in s["tabs"].items() for p in leaves(v["tree"])]})
-elif c == ["pane", "process-info"]:
-    p = opt("--pane")
-    done({"process_info": {"foreground_processes": [{"pid": s.get("pid", {}).get(p, 1), "argv": s["run"].get(p, ["-zsh"])}]}})
-elif c == ["pane", "layout"]:
-    v = s["tabs"][tab_of(opt("--pane"))]
-    done({"layout": {"focused_pane_id": v["focus"], "panes": [
-        {"pane_id": p, "focused": p == v["focus"], "rect": rect(r)}
-        for p, r in rects(v["tree"], AREA).items()], "splits": [{"rect": rect(r)} for r in splits(v["tree"], AREA)]}})
-elif c == ["pane", "split"]:
-    t, p = tab_of(a[2]), new("p")
-    s["tabs"][t]["tree"] = insert(s["tabs"][t]["tree"], a[2], p, opt("--direction"), float(opt("--ratio") or 0.5))
-    env = dict(a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--env")
-    shell = os.environ.get("HSHELL") or "zsh"
-    home, start = {"zsh": ("ZDOTDIR", ".zshenv"), "bash": ("HOME", ".bash_profile"), "bash-rc": ("HOME", ".bashrc")}.get(shell, ("", ""))
-    start = os.path.join(env.get(home, "/nonexistent"), start)
-    if "ZDOTDIR" in env and os.path.isfile(start) and "exec -a" in open(start).read():
-        setrun(p, [f"herdr-view:{env['HERDR_VIEW_ROLE']}/hc", "attach", env["HERDR_VIEW_ADDR"]])
-    elif shell != "zsh":
-        setrun(p, ["-" + shell.split("-")[0]])
-    done({"pane": {"pane_id": p}})
-elif c == ["pane", "rename"]:
-    s["label"][a[2]] = a[3]
-    if os.environ.get("HATT") and a[3].startswith("hc:"):
-        setrun(a[2], ["hc", "attach", "t0"])
-    done({})
-elif c == ["pane", "close"]:
-    if os.environ["HLOG"] != "/dev/null":  # 실행기는 닫지 않는다(시험 준비와 가짜 kill만 HLOG=/dev/null로 부른다)
-        open(os.environ["HBAD"], "a").write(line + "\n")
-    drop(a[2])
-    done({})
-elif c == ["pane", "run"]:
-    m = re.search(r"hc attach (\S+); exit$", a[3])
-    setrun(a[2], ["hc", "attach", m[1]] if m else a[3].split())
-    done({})
-elif c == ["pane", "move"] or c[0] == "tab":
-    open(os.environ["HBAD"], "a").write(line + "\n")
-    sys.exit(1)
-else:
-    done({})
-EOF
-chmod +x "$WORK/hstub/herdr"
-cat >"$WORK/hstub/ps" <<'EOF'
-#!/usr/bin/env python3
-"""가짜 ps -o args= -p <PID>: 가짜 herdr의 패널 프로세스(HSTATE)로 답한다. HPSGONE이면 그 프로세스가 이미 끝났다"""
-import json, os, sys
-s = json.load(open(os.environ["HSTATE"]))
-pid = int(sys.argv[sys.argv.index("-p") + 1])
-p = next((p for p, v in s.get("pid", {}).items() if v == pid), None)
-if os.environ.get("HPSGONE") or p is None:
-    sys.exit(1)
-print(" ".join(s["run"][p]))
-EOF
-cat >"$WORK/hstub/kill" <<'EOF'
-#!/usr/bin/env python3
-"""가짜 kill -TERM <PID>: 그 PID의 패널이 닫힌다(프로세스가 끝나 패널이 스스로 닫힘). HLOG에 "kill <PID> <패널>"을 남긴다.
-HFAIL·HLOST·HKILL은 가짜 herdr와 같다. HGONE이면 그사이 프로세스가 끝나 No such process."""
-import json, os, re, subprocess, sys
-pid = int(sys.argv[-1])
-s = json.load(open(os.environ["HSTATE"]))
-p = next((p for p, v in s.get("pid", {}).items() if v == pid), None)
-line = f"kill {pid} {p}"
-open(os.environ["HLOG"], "a").write(line + "\n")
-if os.environ.get("HFAIL") and re.search(os.environ["HFAIL"], line):
-    sys.exit(1)
-if os.environ.get("HGONE") or p is None:
-    print(f"kill: {pid}: No such process", file=sys.stderr)
-    sys.exit(1)
-subprocess.run([os.path.join(os.path.dirname(sys.argv[0]), "herdr"), "pane", "close", p], env=os.environ | {"HLOG": "/dev/null", "HFAIL": "", "HKILL": "", "HLOST": "", "HUSER": ""}, stdout=subprocess.DEVNULL, check=True)
-if os.environ.get("HLOST") and re.search(os.environ["HLOST"], line):
-    sys.exit(1)
-if os.environ.get("HKILL") and re.search(os.environ["HKILL"], line):
-    seen = sum(bool(re.search(os.environ["HKILL"], x)) for x in open(os.environ["HLOG"]).read().splitlines())
-    if seen == int(os.environ.get("HKILLN", "1")):
-        os.kill(int(os.environ["HVIEW"]), 9)
-EOF
-chmod +x "$WORK/hstub/ps" "$WORK/hstub/kill"
+for c in herdr ps kill; do cp "$ROOT/tests/fakes/$c-panes" "$WORK/hstub/$c"; chmod +x "$WORK/hstub/$c"; done # tests/installed_project.py의 Viewing도 이 파일을 쓴다
 export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" HBAD="$WORK/herdr.bad" HOME_OLD="$HOME" HOME="$WORK/view-home"
 # 기준 w1:p1(탭 w1:t1), 다른 탭 w1:t2에 남의 hc:worker-9. 새 패널은 w1:p9부터
 vreset() { : >"$HSTATE"; : >"$HLOG"; }
@@ -539,43 +344,10 @@ ok &= not hs or max(hs) - min(hs) <= 2 and len(spans) == 1
 print(" ".join(str(len(r)) for r in rows.values()) if ok else "bad")
 PY
 }
-outside() { fh pane list | jq -c '[.result.panes[] | select(((.label // "") | startswith("hc:w-")) | not)]'; }
-vreset; view w1:p1 t7 orchestrator 2>/dev/null
-check "첫 보기 패널은 기준 오른쪽" "grep -q '^pane split w1:p1 --direction right --no-focus' '$HLOG'"
-check "보기 패널 이름과 크기를 맞추는 접속" "grep -q '^pane rename w1:p9 hc:orchestrator' '$HLOG' && [ \"\$(jq -r '.run[\"w1:p9\"] | join(\" \")' '$HSTATE')\" = 'herdr-view:orchestrator/hc attach t7' ]"
-vreset; n=0
-for want in "1" "1 1" "2 1" "2 2" "2 2 1" "2 2 2" "3 3 1" "3 3 2" "3 3 3"; do
-  n=$((n + 1)); view w1:p1 "t$n" "w-$n" >/dev/null 2>&1; rc=$?
-  check "보기 패널 ${n}개는 바둑판($want)" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '$want' ]"
-done
-check "다른 탭의 보기 패널과 기준 패널은 옮기지 않음" "! grep -qE '^kill .* (w1:p1|w1:p2)$' '$HLOG' && [ \"\$(fh pane layout --pane w1:p1 | jq '[.result.layout.panes[] | select(.pane_id == \"w1:p1\") | .rect.width][0]')\" = 216 ]"
-check "옮긴 패널의 라벨과 포커스 유지" "[ \"\$(fh pane list | jq '[.result.panes[] | select(.tab_id == \"w1:t1\" and ((.label // \"\") | startswith(\"hc:w-\")))] | length')\" = 9 ] && ! grep -E '^pane split' '$HLOG' | grep -qv -- '--no-focus'"
-vreset; open_views 4; : >"$HLOG"; view w1:p1 t3 w-3 2>/dev/null; rc=$?
-check "같은 역할의 보기 패널이 있으면 만들지 않고, 이미 바둑판이면 닫지 않음" "[ $rc -eq 0 ] && ! grep -qE '^(pane split|kill)' '$HLOG'"
-for k in 1 2 3 4; do
-  vreset; open_views 4; fh pane close "$(vpane w-$k)" >/dev/null; view w1:p1 t5 w-5 2>/dev/null
-  check "2x2에서 ${k}번째를 닫고 새로 열면 다시 2x2" "[ \"\$(grid)\" = '2 2' ]"
-done
+vreset; view w1:p1 t7 orchestrator 2>/dev/null # 뒤 검사는 보기를 연 적이 있는 HOME에서 시작한다
 others() { fh pane layout --pane w1:p1 | jq -c --argjson v "$(fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .pane_id]')" '[.result.layout.panes[] | select(.pane_id as $i | $v | index($i) | not)]'; }
-vreset; open_views 4; fh pane split w1:p1 --direction down >/dev/null; before="$(outside)$(others)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "보기 패널 밖의 라벨 없는 패널은 자리·크기까지 그대로" "[ $rc -eq 0 ] && [ \"\$(outside)\$(others)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
-vreset; open_views 4; fh pane split "$(vpane w-2)" --direction down >/dev/null; before="$(outside)$(others)"; : >"$HLOG"; out="$(view w1:p1 t5 w-5 2>&1)"; rc=$?
-check "보기 패널 사이에 낀 라벨 없는 패널이 있으면 열기만 하고 옮기지 않아 그 패널의 자리·크기가 그대로" "[ $rc -eq 0 ] && [ -n \"\$(vpane w-5)\" ] && [ \"\$(outside)\$(others)\" = '$before' ] && ! grep -q '^kill' '$HLOG' && printf '%s' \"\$out\" | grep -q '다시 놓지 않는다'"
-vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-2 >/dev/null; mark "$x" w-2; fh pane split "$(vpane w-1)" --direction right >/dev/null; fh pane split "$x" --direction right >/dev/null; x="$(fh pane split "$x" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-3 >/dev/null; mark "$x" w-3; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
-check "겉으로 사각형을 이뤄도 나누기가 다른 패널과 섞여 있으면 옮기지 않음" "[ \"\$(others)\" = '$before' ]"
-vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null; view "$x" t8 w-8 2>/dev/null
-check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -qE \"^kill .* $x\$\" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
-: >"$HLOG"; view "$x" t2 w-2 2>/dev/null
-check "기준 패널과 같은 역할이면 또 만들지 않음" "! grep -q '^pane split' '$HLOG'"
 mkdir -p "$WORK/hcall2"
-cat >"$WORK/hcall2/hc" <<'EOF'
-#!/usr/bin/env bash
-# 가짜 hc: demo 프로젝트에 w-1..w-$HCN(주소 t1..)
-case "$1" in
-  ls) jq -nc --argjson n "$HCN" '{terminals: [range(1; $n + 1) | {address: "t\(.)"}]}' ;;
-  get) echo "{\"labels\":{\"role\":\"w-${2#t}\"}}" ;;
-esac
-EOF
+cp "$ROOT/tests/fakes/hc-numbered" "$WORK/hcall2/hc"
 chmod +x "$WORK/hcall2/hc"
 alln() { HCN="$1" HERDR_PROJECT=demo HERDR_VIEW_ANCHOR=w1:p1 PATH="$WORK/hcall2:$WORK/hstub:$PATH" "$V" --all; }
 roles() { fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .label] | sort'; }
@@ -584,8 +356,6 @@ rect() { fh pane layout --pane w1:p1 | jq -c --arg x "$1" '.result.layout.panes[
 # 세로로만 쌓인 4개. 다섯 번째를 열려면 닫고 다시 나눠야 한다
 stack() { local i; vreset; open_views 1; for i in 2 3 4; do addview "$(vpane w-1)" down "w-$i"; done; : >"$HLOG"; }
 kept() { fh pane list | jq -c '[.result.panes[] | select(.pane_id == "w1:p1" or .tab_id != "w1:t1")]'; rect w1:p1; }
-stack; b4="$(kept)"; alln 5 2>/dev/null; rc=$?
-check "닫고 다시 나눠 바둑판, 모든 역할이 원래 세션에 다시 붙음" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2 1' ] && [ \"\$(kept)\" = '$b4' ] && [ \"\$(jq -c '. as \$s | [.tabs[\"w1:t1\"].tree | .. | strings | select((\$s.label[.] // \"\") | startswith(\"hc:w-\")) | select(\$s.run[.][1:] != [\"attach\", \"t\" + \$s.label[.][5:]])] | length' '$HSTATE')\" = 0 ]"
 # 표지 없는 hc: 패널(직접 붙인 hc attach, 표지 없는 옛 보기, 이름만 남은 셸, 껍데기 hc로 표지가 사라진 것)이 하나라도 있으면
 # 닫기가 필요한 재배치(4→5)를 하지 않는다: 어느 패널도 닫거나 열지 않고(ID·rect·프로세스 그대로) 알린다
 whole() { fh pane list | jq -c .result; fh pane layout --pane w1:p1 | jq -c .result; jq -c '[.run, .pid]' "$HSTATE"; }
@@ -771,7 +541,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_watch_restart.py|test_watch_waiting.py|test_watch_ensure.py|test_watch_silence.py|test_herdr_scope.py|test_watch_poll_switch.py|test_commander_input.py|test_watch_poll_sending.py|test_watch_poll_transcript.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_view_anchor.py|test_view_grid.py|test_view_rearrange.py|test_watch_restart.py|test_watch_waiting.py|test_watch_ensure.py|test_watch_silence.py|test_herdr_scope.py|test_watch_poll_switch.py|test_commander_input.py|test_watch_poll_sending.py|test_watch_poll_transcript.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

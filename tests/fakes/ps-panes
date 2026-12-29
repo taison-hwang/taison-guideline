@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""가짜 ps -o args= -p <PID>: 가짜 herdr의 패널 프로세스(HSTATE)로 답한다. HPSGONE이면 그 프로세스가 이미 끝났다"""
+import json, os, sys
+s = json.load(open(os.environ["HSTATE"]))
+pid = int(sys.argv[sys.argv.index("-p") + 1])
+p = next((p for p, v in s.get("pid", {}).items() if v == pid), None)
+if os.environ.get("HPSGONE") or p is None:
+    sys.exit(1)
+print(" ".join(s["run"][p]))
