@@ -571,6 +571,33 @@ class BatchTest(BatchCase):
                         extra = self.commit(self.work, {"x.sh": "x\n"})
                 self.assertEqual(self.batch_check(2, extra[:12]), [])
 
+    def test_reverted_task(self):
+        """옮긴 뒤 되돌린 작업이 있으면, 뒤 작업이 판정과 같아도 돌지 않음(B6)"""
+        self.order(("A-01", self.a), ("B-01", self.b))
+        self.join(self.a)
+        git(self.work, "revert", "--no-edit", "HEAD~2..HEAD")
+        undone = head_of(self.work)
+        git(self.work, "cherry-pick", self.b)
+        self.assertEqual(self.batch_check(2, undone[:12]), [])
+
+    def test_task_lost_in_a_conflict(self):
+        """충돌을 뒤 작업 것으로만 풀어 앞 작업이 사라졌으면 돌지 않음(B6)"""
+        other = self.judged("C-01", {"a.sh": "a3\n", "c.sh": "c3\n"})
+        self.order(("A-01", self.a), ("C-01", other))
+        self.join(self.a)
+        git(self.work, "checkout", other, "--", "a.sh", "c.sh")
+        git(self.work, "commit", "-q", "-m", "c")
+        self.assertEqual(self.batch_check(2, "C-01"), [])
+
+    def test_task_lost_under_a_stacked_one(self):
+        """쌓은 작업의 판정이 품지 않은 작업이 그 앞에서 사라졌으면 돌지 않음(B6)"""
+        top = self.judged("C-01", {"c.sh": "c3\n"}, start="a-01")
+        self.order(("A-01", self.a), ("B-01", self.b), ("C-01", top))
+        self.join(self.a, self.b)
+        git(self.work, "revert", "--no-edit", "HEAD")
+        git(self.work, "cherry-pick", "%s..%s" % (self.a, top))
+        self.assertEqual(self.batch_check(2, "C-01"), [])
+
     def test_other_order(self):
         """적힌 차례와 다르게 옮겼으면 돌지 않음"""
         self.order(("A-01", self.a), ("B-01", self.b))
@@ -687,6 +714,16 @@ class BatchDoneTest(BatchCase):
         self.assertIn(extra[:12], self.done(code=1))
         self.assert_not_sent("[완료] M-01")
 
+    def test_reverted_task(self):
+        """되돌린 작업이 있으면 전체 PASS가 있어도 보내지 않음(B7)"""
+        self.join(self.a, name="undone")
+        git(self.work, "revert", "--no-edit", "HEAD")
+        undone = head_of(self.work)
+        git(self.work, "cherry-pick", self.b)
+        self.assertEqual(self.check(cwd=self.work)[0], 0)
+        self.assertIn(undone[:12], self.done(code=1))
+        self.assert_not_sent("[완료] M-01")
+
     def test_task_without_a_verdict(self):
         """판정 없는 작업이 섞이면 검사도 하지 않고 보내지 않음(B7)"""
         self.order(("A-01", self.a), ("Z-01", self.b))
@@ -761,6 +798,16 @@ class SettingTest(unittest.TestCase):
     def test_empty_by_default(self):
         """harness.env에 빈 새 설정 칸"""
         self.assertIn("HERDR_CHECK_NARROW_CMD=", lines(installed.project / ".agents/harness.env"))
+
+
+class UsageTest(NarrowCase):
+    def test_modes(self):
+        """칸이 켜져 있을 때만 사용법에 --narrow·--batch가 있음(B1)"""
+        for command in "true", "":
+            self.settings(HERDR_CHECK_NARROW_CMD=command)
+            code, out, err = self.check("--bogus")
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(["--narrow <" in err, "--batch <" in err], [bool(command)] * 2)
 
 
 class FlowTest(FlowCase):

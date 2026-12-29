@@ -1615,7 +1615,7 @@ def patch_id(base, sha):
 
 
 def judged_patches(role, project, tasks, main_head):
-    """검사 묶음의 작업들 → ([(작업, 판정받은 패치)], [독립 검증 PASS가 없는 작업과 까닭])"""
+    """검사 묶음의 작업들 → ([(작업, 판정받은 패치, 판정 SHA)], [독립 검증 PASS가 없는 작업과 까닭])"""
     env, patches, trouble = dict(os.environ, HERDR_ROLE=role, HERDR_PROJECT=project), [], []
     for task, given in tasks:
         sha = _SHA.fullmatch(given) and capture_git("rev-parse", "--verify", "--quiet", given + "^{commit}")
@@ -1625,7 +1625,7 @@ def judged_patches(role, project, tasks, main_head):
         state = capture([os.path.join(BIN, "herdr-verify"), "--status", "--sha", sha, task], quiet_err=True, env=env)[1]
         patch = patch_id(capture_git("merge-base", sha, main_head), sha) if state.startswith("PASS ") else ""
         if patch:
-            patches.append((task, patch))
+            patches.append((task, patch, sha))
         else:
             trouble.append("%s: %s 의 독립 검증 PASS가 없다(%s)" % (task, sha[:12], state.split(" ")[0]))
     return patches, trouble
@@ -1633,7 +1633,8 @@ def judged_patches(role, project, tasks, main_head):
 
 def unlike_judged(patches, main_head, sha):
     """통합 브랜치(기본 브랜치와 갈라진 곳..sha)가 판정받은 패치들을 적힌 차례로 이은 것과 다른 점들. 같으면 빈 목록.
-    앞 작업 위에 쌓아 받은 판정은 앞 작업까지 품은 패치이므로, 앞 작업들의 경계 어디에서 시작해도 된다"""
+    앞 작업 위에 쌓아 받은 판정은 앞 작업까지 품은 패치이므로 그 작업들의 앞에서 시작해도 된다. 품지 않은 작업의 앞에서
+    시작하면 그 작업이 사라진 것을 놓친다"""
     base = capture_git("merge-base", sha, main_head)
     if base is None:
         return ["기본 브랜치와 갈라진 곳을 찾지 못했다"]
@@ -1647,18 +1648,23 @@ def unlike_judged(patches, main_head, sha):
 
     def strangers(i, j):
         return "적히지 않은 변경이 있다: %s" % " ".join(c[:12] for c in commits[i + 1:j + 1])
-    ends, trouble = [0], []
-    for task, want in patches:
+
+    def holds(sha, others):
+        return all(capture_git("merge-base", "--is-ancestor", other, sha) is not None for other in others)
+    ends, before, trouble = [0], [], []  # before[n]: ends[n]과 ends[n + 1] 사이에 든 작업의 판정 SHA
+    for task, want, judged in patches:
         after = range(ends[-1] + 1, len(commits))
-        found = next(((i, j) for j in after for i in ends if patch(i, j) == want), None)
+        starts = [i for n, i in enumerate(ends) if holds(judged, before[n:])]
+        found = next(((i, j) for j in after for i in starts if patch(i, j) == want), None)
         if not found:  # 알릴 말을 고르는 데만 쓴다: 앞에 적히지 않은 변경이 끼었는지, 이 작업이 빠졌는지
             found = next(((i, j) for i in after for j in range(i + 1, len(commits)) if patch(i, j) == want), None)
             if not found:
                 trouble.append("%s: 판정받은 패치 그대로 들어 있지 않다(빠졌거나, 고쳤거나, 적힌 차례와 다르다)" % task)
                 continue
             trouble.append(strangers(ends[-1], found[0]))
-            ends = [found[0]]
+            ends, before = [found[0]], []
         ends.append(found[1])
+        before.append(judged)
     if capture_git("rev-parse", commits[ends[-1]] + "^{tree}") != capture_git("rev-parse", sha + "^{tree}"):
         trouble.append(strangers(ends[-1], len(commits) - 1))
     return trouble

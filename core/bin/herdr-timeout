@@ -14,7 +14,7 @@ import time
 sys.dont_write_bytecode = True
 from herdr_exec import complain, exec_or_exit, restore_default_signals  # noqa: E402
 
-USAGE = "사용법: herdr-timeout [--wait-dir <폴더>] <초>[s|m|h|d] <명령> [인자...]\n"
+USAGE = "사용법: herdr-timeout <초>[s|m|h|d] <명령> [인자...]\n"
 # 제한 값은 coreutils timeout과 같이 읽는다: 단위(s·m·h·d)를 붙일 수 있고 0은 제한 없음이다
 UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 EXIT_TIMED_OUT = 124
