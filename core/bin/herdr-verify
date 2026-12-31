@@ -1304,11 +1304,12 @@ while outcome.result == "ERROR" and tool == "claude" and outcome.rc != 124:
     outcome = run_agent()
     wrap_record(after=("\n--- 앞서 %s의 사용 한도로 판정 없이 끝나 %s로 다시 돌렸다. 앞 기록:\n  %s\n"
                        % (limited, model, failed.replace("\n", "\n  "))).encode("utf-8", "surrogateescape"))
-# worktree를 거두는 동안 들어온 취소도 판정을 확정하기 전에 처리한다.
+# 판정을 적기 전까지 온 취소는 판정 없이 끝내고, 그 뒤에 온 취소는 받지 않는다(판정 줄과 143이 함께 남지 않게).
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 clean_files()
 h.ExitTrap.set(release)
-signal.pthread_sigmask(signal.SIG_SETMASK, term_mask)
+if signal.SIGTERM in signal.sigpending():
+    cancelled()
 h.ledger_append(dir_, "verdicts", Row(epoch=str(int(time.time())), time=h.now_iso(), role=ROLE, task=task, base=base, sha=sha, patch=patch,
                                       result=outcome.result, record=record, tool=tool, model=model, effort=effort, seconds=outcome.secs))
 release()

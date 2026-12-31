@@ -79,6 +79,22 @@ class CancelRaceTest(installed.VerifyCase):
         """검증 worktree를 만들자마자 취소해도 등록과 폴더를 거둠"""
         self.cancelled_at("worktree")
 
+    def test_twice(self):
+        """취소로 검증 worktree를 거두는 중에 취소가 또 와도 잠금을 거둠"""
+        self.cancelled_at("twice")
+
+    def test_after_verdict(self):
+        """판정 줄을 적은 뒤에 온 취소는 그 판정과 끝 코드를 그대로 둠"""
+        self.answer("PASS")
+        run = self.start("bin/herdr-verify", "V-27", cwd=self.work, PYTHONPATH=self.tmp, CANCEL_AT="ledger")
+        self.assertEqual(run.finish(), 0, run.out + run.err)
+        self.assertIn("ready", run.err)
+        self.assertNotIn("취소", run.out + run.err)
+        self.assertEqual([row[7] for row in self.verdicts("V-27")], ["PASS"])
+        folder = self.verify_folder("V-27")
+        self.assertFalse(folder.with_suffix(".lockd").exists(), "잠금이 남았다")
+        self.assertFalse(folder.exists(), "worktree가 남았다")
+
 
 if __name__ == "__main__":
     unittest.main()

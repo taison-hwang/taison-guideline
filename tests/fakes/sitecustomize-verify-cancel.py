@@ -45,28 +45,35 @@ def after_signal(pid, sig):
 
 def after_start(self, args, *a, **kw):
     start(self, args, *a, **kw)
-    if point == "cleanup" and args[:3] == ["git", "worktree", "remove"]:
+    if point in ("cleanup", "twice") and args[:3] == ["git", "worktree", "remove"]:
         cancel()
     if point == "tool" and args[0].endswith("/herdr-scope"):
         cancel()
         select.select([reader], [], [], 5)
 
 
-if point == "lock" or point == "worktree":
+if point in ("lock", "worktree", "twice", "ledger"):
     sys.path.insert(0, os.path.dirname(sys.argv[0]))
     import herdr_lib as h
-    write = h.write
+    write, append = h.write, h.ledger_append
 
     def after_write(path, data):
         write(path, data)
         if path.endswith(".lockd/pid" if point == "lock" else "/.herdr-owner"):
             cancel()
 
-    h.write = after_write
+    def after_append(folder, name, row):
+        append(folder, name, row)
+        cancel()
+
+    if point == "ledger":
+        h.ledger_append = after_append
+    else:
+        h.write = after_write
 elif point in ("fork", "pid", "tool"):
     launcher = None
     reader, writer = os.pipe()
     os.fork = after_fork
     os.kill = after_signal
-if point in ("cleanup", "tool"):
+if point in ("cleanup", "tool", "twice"):
     subprocess.Popen.__init__ = after_start
