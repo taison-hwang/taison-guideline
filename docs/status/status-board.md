@@ -132,6 +132,7 @@
 - CHK-02 워커·검증자 제안(12-29 18:59): (1) 검사 명령이 끝 코드 0인데 `notrun` 줄을 남기면 못 돌린 것이 기록에서 사라진다(계약대로지만 프로젝트 스크립트가 77을 빠뜨리면 조용히 통과. taffice-neo 전달 안내에 넣을 것) (2) 범위 명령이 77+notrun인데 scope 줄이 없으면 전체로 넓히고 전체가 0이면 앞의 notrun이 남지 않는다 (3) 범위 검사를 켜도 디스크 부족 알림이 '병합 뒤 전체 검사'라고 적는다 (4) INCOMPLETE 위에 다음 병합이 통과하면 못 돌린 것은 `[진행]`과 상태판에만 남는다 (5) 장부를 처음 만들 때 동시 쓰기로 머리글이 두 번(ledger_append, 전부터).
 - 12-29 19:45 worker-1: 전체 smoke 시간이 상한(HERDR_CHECK_TIMEOUT 3600초)에 가까워진다(2302 → 2512 → 2724 → 2729초, 시험이 는 탓인지 디스크 탓인지 재지 않음). `~/.cache/herdr/tmp/taison-smoke/herdr-scope.acbqck85`가 CHK-02 검사(054830d) 때 남았다(범위 검사가 만드는 이름, 원인 미확인: worker-2에 확인 요청).
 - CHK-02 병합 때(12-29 20:33): `herdr-scope.*` 임시 폴더는 `herdr-check`가 SIGKILL로 끝나면 남는다(finally가 돌지 못함. TERM·HUP·INT는 남지 않음: 워커 실행 확인). 시험 `test_killed`가 전체 smoke마다 1개씩 남긴다(`~/.cache/herdr/tmp/taison-smoke/herdr-scope.acbqck85`, `/mnt/data/app-data/temp-data/taison-smoke/herdr-scope.8hjzj5pl`: 지우지 않음). 시험 고침은 CHK-05에 넣음. `HERDR_RUN_TMP`를 켜지 않은 곳에서 검사가 KILL되면 작은 폴더가 1개씩 남고 하네스가 지우지 않는다.
+- SYNC-02 검증자(01-01): 검증자가 사용자 임시 폴더(/var/folders/…/T)에서 자기 실행 시각의 빈 `tmp.*` 54개를 지웠고 개수가 96 → 95라 남의 빈 파일 하나를 지웠을 수 있다고 적었다(추론, 경로 목록 없음. handoff의 판정 기록 SYNC-02-4982a1a26580-1.md 90행). 01-01 Commander에 답함. 제안: 검증 지시에 '사용자 임시 폴더에서는 자기가 만든 경로를 적어 둔 것만 지운다'를 넣는다(하네스 원본 변경).
 
 ## 알림 요청
 
