@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-27T03:10:00+09:00
+갱신: 2026-12-27T06:00:00+09:00
 
 ## 시작 계약: PR 리뷰 절차 추가 (2026-12-27T02:40:00+09:00)
 
@@ -24,7 +24,8 @@
 | --- | --- | --- | --- | --- | --- |
 | PRREV-01 | pr-review | 스펙과 실측(경량, 문서만): 지금 흐름 위에 PR 리뷰 절차를 얹는 스펙을 쓰고, 실제 codex의 `gpt-6.3-astra`/medium 호출과 `codex review`·`gh pr` 명령의 인자·출력을 실행으로 확인 | 스펙에 완료 조건 1~7의 동작이 선택지별로 적혀 있다. 실측 기록에 명령과 출력이 있다. 원격에 쓰지 않았다 | 없음 | `docs/service-plan/pr-review.md`(새 파일), `docs/service-plan/index.md`, `docs/progress` 새 기록 |
 | PRREV-02 | pr-review | 구현(일반, 독립 검증): 설정·리뷰 실행·판정 장부·PR 승인과 반려·병합 전 최종 검토·자동 병합·관문·가드·지침 문서. 실제 승인·반려를 남기는 주체(결정 1)에 걸린 부분은 갈아 끼울 수 있게 나눠 둔다 | 완료 조건 1~6, 8 | PRREV-01(결정 1은 승인·반려를 실제로 남기는 단계만 막는다) | PRREV-01 스펙이 정한 파일 |
-| PRREV-03 | pr-review | 실제 사용 경로 확인과 이 프로젝트 적용: 구현 PR의 생성·리뷰·(반려가 나오면 수정·재리뷰)·승인·병합 증거, `.agents` sync, `harness.env`에서 PR 방식 켜기 | 완료 조건 7·8 | PRREV-02, 별도 리뷰 주체의 자격 증명(없으면 승인·병합 단계 `[차단]`) | `.agents/harness.env`, `docs/progress` |
+| PRREV-03 | pr-review | 구현 PR의 실제 경로: 026235e 일반 push, PR 생성, `herdr-review`의 실제 codex 리뷰, (반려면 수정·재리뷰), 승인, 병합 전 최종 검토, 병합, 메인 체크아웃 맞추기 | 완료 조건 7. 단계마다 실제 명령과 출력 | PRREV-02, 별도 리뷰 주체의 자격 증명(없으면 PR에 남기는 단계에서 `[차단]`) | 없음(원격의 브랜치와 PR) |
+| PRREV-04 | pr-review | 이 프로젝트 적용(경량): `.agents` 사본 sync, `.agents/harness.env`에 `HERDR_MERGE_MODE=pr`과 PR 에이전트 칸, 상태 문서를 실어 새 절차의 PR로 병합 | 완료 조건 8의 뒷부분. sync 뒤 `.agents/bin`이 `core/bin`과 같다 | PRREV-03 병합 | `.agents/harness.env`, `docs/status` |
 
 ## 시작 계약: smoke 점진적 Python 이식 (2026-12-22T15:30:00+09:00)
 

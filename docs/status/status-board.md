@@ -1,6 +1,6 @@
 # 상태판
 
-갱신: 2026-12-27T03:52:00+09:00
+갱신: 2027-01-01T03:15:00+09:00
 
 | 작업 ID | 묶음 | 담당(role·터미널) | 상태 | 의존 | 근거 |
 | --- | --- | --- | --- | --- | --- |
@@ -53,17 +53,30 @@
 | SMOKE-PY-12 | smoke-py | worker-1·t4g | 완료(원격 main 495e190) | SMOKE-PY-11 | 독립 검증 서브에이전트 절의 내장 Agent 부분 앞쪽(a71cb0b의 264~380행, 두 OS 모두 검사 28개)을 `tests/test_verify_agent_request.py`(9)·`test_verify_agent_calls.py`(6)·`test_verify_agent_verdicts.py`(7)·`test_verify_agent_gate.py`(6)로 옮김(셸에 남긴 검사 없음, 뒤가 받는 상태를 만드는 준비만 남김). `tests/installed_project.py`에 AgentCase 추가, 가짜 추가 없음. `tests/smoke.sh` 1,363 → 1,291줄. 전체 항목 수 Ubuntu 1017 = 1017, macOS 1012 = 1012, 남은 뒷부분(Ubuntu 53, macOS 54)의 이름·결과·순서 같음(macOS는 검증자가 직접 확인). 뮤테이션 36가지(요청 9·hook 11·기록 6·기록 경로 4·관문·경량 6)에서 옛 검사만 잡은 것 0(Ubuntu는 89b7426, macOS는 7d8ce3b 결과). 훑기(7d8ce3b, 씨앗 12): 조건 빼기 Ubuntu 558/559·macOS 375/560, 지연 Ubuntu 63/1,955·macOS 29/1,951, 글자·비교 Ubuntu 538/3,735·macOS 292/3,738. 찾은 구멍 하나(검사 장부가 빈 준비라 `herdr-report:431` 고장을 못 잡음)는 9653b3f에서 고침. 워커 기록. 독립 검증 1번째(2100ff7) ISSUES(셸 준비가 [완료] V-62의 검사용 worktree·검사 기록을 남기지 않아 뒤의 V-78이 옛 판과 다른 길을 지남) → 89b7426에서 고침 → 2번째(495e190) PASS(macOS 직접, Ubuntu는 기록만). 마지막 코드 커밋 89b7426에서 macOS 통과 1012·실패 0, Ubuntu 24.04 컨테이너 통과 1017·실패 0(로그 끝 줄 확인, 묶음 머리 89b7426). 한계: 지연과 글자·비교 변형은 대부분 돌리지 못함(미확인), 끝나지 않아 멈춘 8초 지연 변형 3개, macOS 뮤테이션은 마지막 코드 커밋에서 다시 돌리지 않음, 이 부분의 `herdr-timeout` 호출이 1번에서 5번으로 늚, 기록의 상태 표에 `hc.log` 차이가 빠짐(13단계 기록에서 바로잡음). 배정 12-26 00:41쯤부터 [완료] 10:02까지 약 9시간(예측 26시간). 사고·지침 위반 없음. 12-26 10:03 일반 push `a4355fd..495e190`. [기록](../progress/2026-12-26T06-58-40+0900--smoke-python-port.md) |
 | SMOKE-PY-13 | smoke-py | worker-1·t4g | 완료(원격 main 4c4224f) | SMOKE-PY-12 | 독립 검증 서브에이전트 절의 내장 Agent 부분 가운데(a18fb1a의 309~387행, 두 OS 모두 검사 19개)를 `tests/test_verify_agent_fallback.py`(6)·`test_verify_agent_background.py`(5)·`test_verify_agent_unavailable.py`(4)·`test_verify_agent_age.py`(4)로 옮김(셸에 남긴 검사 없음). `tests/installed_project.py`에 FellBackCase 추가, 가짜 추가 없음. `tests/smoke.sh` 1,291 → 1,241줄. 전체 항목 수 Ubuntu 1017 = 1017, macOS 1012 = 1012, 남은 뒷부분(Ubuntu 34, macOS 35)의 이름·결과·순서 같음. 뮤테이션 29가지(넘어감 9·뒤 8·쓸 수 없음 6·수명 6, 두 OS)에서 옛 검사만 잡은 것 0. 훑기(4d949c5, 씨앗 13): 조건 빼기 Ubuntu 546/548·macOS 278/549, 3초 지연 Ubuntu 31/1,991·macOS 114/1,987, 글자·비교 Ubuntu 467/3,636·macOS 149/3,639. 찾은 구멍 둘(준비에 앞 작업의 요청이 빠짐, V-60 요청이 하나인지 안 봄)은 4d949c5·07fd243에서 고침. 워커 기록. 독립 검증 1번째(4c4224f) PASS(macOS에서 뮤테이션 7개 직접, Ubuntu·전체 smoke·되풀이는 기록만). 마지막 코드 커밋 07fd243에서 macOS 통과 1012·실패 0, Ubuntu 24.04 컨테이너 통과 1017·실패 0(로그 끝 줄 확인, 묶음 머리 41ff29c). 한계: 지연과 글자·비교 변형은 대부분 돌리지 못함(미확인), 준비에 다른 작업의 배정·요청 일부(V-78 배정, V-67·72·81·83 요청)가 없는 것의 영향 없음은 추론, `installed_project.py`의 이미 있던 `needs_proc` 줄에서 공백 하나가 빠짐(동작 같음, 받아들임), 훑기 중 잠깐 6개가 겹쳐 돎(상한 5), 이 부분의 시간 Ubuntu 14 → 58초·macOS 25 → 154초, `herdr-timeout` 호출 2 → 3번. 배정 12-26 10:20쯤부터 [완료] 17:17까지 약 7시간(예측 12시간). 12-26 17:18 일반 push `495e190..4c4224f`. [기록](../progress/2026-12-26T15-50-34+0900--smoke-python-port.md) |
 | SMOKE-PY-14 | smoke-py | worker-1·t4g | 진행 | SMOKE-PY-13 | 독립 검증 서브에이전트 절의 내장 Agent 부분 뒤쪽 앞(4c4224f의 338~427행, 워커가 센 수 21개: 요청 상태 표·SubagentHandback) 이식 |
-| PRREV-01 | pr-review | worker-3·t1nv | 리뷰 | 없음 | [완료] 받아들임(2fa8790, 문서 3개, 검사 PASS, 문서만이라 독립 검증 없음). 12-27 03:52 [병합] 지시. [실측](../progress/2026-12-27T02-47-08+0900--pr-review.md) |
-| PRREV-02 | pr-review | 미정 | 대기 | PRREV-01 | 구현(일반, 독립 검증) |
-| PRREV-03 | pr-review | 미정 | 대기 | PRREV-02 | 구현 PR로 실제 경로 확인, 이 프로젝트 적용 |
+| PRREV-01 | pr-review | worker-3·t1nv | 완료(로컬 main 5e5d4f4) | 없음 | 스펙 `docs/service-plan/pr-review.md`와 [실측](../progress/2026-12-27T02-47-08+0900--pr-review.md). 문서 3개, 검사 PASS 5e5d4f4(rebase 전 2fa8790과 패치 같음), 문서만이라 독립 검증 없음. 원격 push 안 함 |
+| PRREV-02 | pr-review | worker-3·t1nv | 진행(리뷰 반려 반영) | PRREV-01 | 026235e는 독립 검증 PASS·검사 PASS였으나 실제 PR 리뷰가 REJECT(지적 5건, `handoff/myharness/review/PRREV-02-026235eff678-1.md`). 12-27 06:10 같은 작업 ID로 재배정(`handoff/myharness/assign-PRREV-02-fix.txt`). [완료] 뒤 [병합] = 같은 PR에 일반 push하고 다시 리뷰 12-27 08:42 다시 재배정(`handoff/myharness/assign-PRREV-02-fix2.txt`): 5d39a30(지적 5건 고침, 독립 검증 3회차 PASS)에 승인 쪽으로 새는 틈이 재현돼 있어(3회차 기록의 d01·d04·d08·d12가 rc=0·MERGED) 그 `[완료]`를 병합·push 근거로 쓰지 않는다 12-27 12:39 세 번째 재배정(`handoff/myharness/assign-PRREV-02-fix3.txt`): a54cc17(독립 검증 PASS)에도 첫 줄 승인 + "판정: 조건부 APPROVE" 등 네 꼴이 병합되는 틈이 남아, 승인 기록의 판정 읽기를 허용 목록으로 바꾼다. a54cc17의 `[완료]`도 병합 근거로 쓰지 않는다 12-27 14:28 ba64ddc(허용 목록) `[완료]`: 검사 PASS·독립 검증 PASS지만 낱말 접근이 또 새(붙지 않은 두 낱말 구, 목록 밖 낱말) 다시 배정하지 않고 사용자 결정을 기다린다 |
+| PRREV-03 | pr-review | worker-3·t1nv | 차단(리뷰 주체 토큰) | PRREV-02 | PR #1 https://github.com/taison-hwang/taison-guideline/pull/1 (head 026235e, 열림). 실제 codex gpt-6.3-astra/medium 리뷰 374초, REJECT(`reviews.tsv` 06:04). PR에 남기기는 `HERDR_REVIEW_TOKEN_CMD`가 비어 끝 코드 4. 원격 쓰기는 push 1번·pr create 1번뿐. 미확인: 실제 승인·변경 요청·병합·메인 맞추기 |
+| PRREV-04 | pr-review | 미정 | 대기 | PRREV-03 병합 | 이 프로젝트 적용: `.agents` 사본 sync, `.agents/harness.env`에 `HERDR_MERGE_MODE=pr`, 상태 문서를 그 PR에 실음(경량) |
+| SYNC-01 | 원격 맞추기 | worker-3·t1nv | 진행 | 없음 | 사용자 요청 01-01 03:07(풀받아 현행화). `git fetch` 결과 origin/main a94a1ae → a883c9b(109커밋, 104파일), 로컬 main은 문서 커밋 7개가 앞서 갈라짐. 병합 커밋으로 합친다(rebase·push 없음). 예상 충돌은 문서 4개(`docs/service-plan/index.md`, `docs/status` 3개). 배정 원문 `handoff/myharness/assign-SYNC-01.txt` |
 
 ## 대기
 
 | 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |
 | --- | --- | --- | --- | --- | --- |
 | SMOKE-PY-14 | 확인: 독립 검증 PASS 근거(작업한 기계의 판정 기록). t4g는 12-27 이 기계에 없다 | 12-27 02:30 | 사용자·Commander가 판정 PASS를 확인해 줌 | 없음(결정 없이 할 수 있는 일: 없음) | 확인되면 완료(원격 main a94a1ae)로 고친다 |
-| PRREV-01 | 병합: worker-3(t1nv) 2fa8790 | 12-27 03:52 | `[병합완료]` | 12-27 04:30 (예측 10분: 문서 3개의 rebase와 ff 병합, 병합 뒤 검사는 뒤에서) | `hc read t1nv` |
-| PRREV-03 | 별도 리뷰 주체의 자격 증명(이 기계 gh는 계정 하나, GH_·GITHUB_ 환경 변수 없음. 이미 연결된 App이 있는지는 PRREV-02에서 읽기 API로 확인) | 12-27 03:01 | 쓸 수 있는 리뷰 주체가 확인됨 | 결정 없이 할 수 있는 일: PRREV-02 전부, 구현 PR 생성과 codex 리뷰 판정까지 | 없으면 부족한 권한과 연결 방법을 `[차단]`으로 보고 |
+| PRREV-02 | 사용자 결정: 승인 기록 판정 읽기의 경계. B(추천, Commander도 추천) 승인은 정해진 틀과 글자까지 같은 기록만 / A ba64ddc에 낱말을 더하고 멈춤 / C ba64ddc 그대로 | 12-27 12:42(13:38 추천을 B로 바꿔 다시 올림) | Commander가 답을 전달 | 결정 없이 할 수 있는 일: 없음(ba64ddc는 14:28 검사 PASS·독립 검증 PASS로 `[완료]`를 받아 둠, worker-3 쉼). 낱말 접근이 네 번 새 다시 배정하지 않는다(멈춤 조건) | 답이 B면 새 `[배정]`(스펙의 기록 형식·리뷰 지시·`herdr-review`·시험, 독립 검증 포함), A면 낱말 추가 배정, C면 `[병합]` |
+| SYNC-01 | 세션: worker-3(t1nv) 메인 체크아웃에서 origin/main 병합·문서 충돌 정리·관문 | 01-01 03:15 | SYNC-01 `[완료]`(또는 `[병합완료]`) | 01-01 06:00 (예측 1.5시간: 병합·충돌 정리 30분, 관문이 전체 검사를 돌리면 60분) | `hc read t1nv`, `herdr-queue` |
+| PRREV-03 | 사용자: 리뷰 주체 연결(별도 GitHub 계정의 쓰기 협업자 + `gh auth login`, 또는 GitHub App 설치 토큰)과 `HERDR_REVIEW_TOKEN_CMD` | 12-27 06:05 | Commander가 연결됐다고 전달 | 결정 없이 할 수 있는 일: PRREV-02 수정, 같은 PR에 push, 실제 codex 재리뷰 판정까지 | 그 일이 끝나면 최종 `[차단]`으로 정확한 부족 권한과 연결 방법을 보고 |
+
+### 다음 행동(12-27 06:15, 정리 뒤 재개용)
+
+1. 5d39a30·a54cc17·ba64ddc의 `[완료]`는 받아 두기만 하고 `[병합]`을 보내지 않는다. ba64ddc `[완료]`가 오면 독립 검증 기록(12:39 배정의 1회차)의 후속 제안 원문을 워커 13:36 보고와 대조하고 결정 기록에 적는다. 사용자 결정(대기 표)이 오면 그에 따라 배정한다. B면: 스펙 `docs/service-plan/pr-review.md`의 리뷰 기록 형식을 "승인은 정해진 줄만"으로 바꾸는 것부터(방향 문서 수정이므로 워커가 쓰고 사용자 결정 인용), 닫는 쪽 시험(94꼴+13:36의 꼴)은 그대로 쓰게 한다. 그 뒤 `[완료]` → `[병합]`: 원격 기준 독립 검증(`herdr-verify --base a94a1ae`) PASS → 같은 PR #1에 일반 push → 임시 사본 방법으로 고친 판의 `herdr-review PRREV-02`.
+   - 12-27 06:33 워커 [진행]: 고친 커밋 fbad850(마지막 코드 커밋 e98fb3e), 독립 검증과 Ubuntu 전체 smoke가 뒤에서 도는 중. 로컬 main(5e5d4f4)과 원격 main(a94a1ae)이 달라 이 PR이 지적 1의 상황이므로, `[병합]`에 원격 기준 독립 검증(`herdr-verify --base a94a1ae`) PASS를 받은 뒤 push·재리뷰하라고 적는다.
+   - 12-27 07:53 워커 [진행]: HEAD 5d39a30, 독립 검증 3/3회차(018f72b는 ISSUES). 원격 기준 판정에 쓸 횟수가 없으므로 `[완료]`를 받아들인 뒤 원격 기준 판정을 받는 새 `[배정]`을 보낸다(판정을 어느 작업 ID로 받아야 `herdr-review`가 읽는지 먼저 워커에 확인).
+2. 재리뷰가 REJECT면 작성 세션이 고친다(REJECT 2/3회째). APPROVE인데 토큰이 없으면 끝 코드 4로 멈춘다 → Commander에 최종 `[차단]`: 판정·기록 경로·없는 것(`HERDR_REVIEW_TOKEN_CMD`)·연결 방법 두 가지·남은 미확인.
+3. 토큰이 연결되면: `herdr-review`를 다시 부르게 한다(남기기부터 이어 감) → 승인 → 최종 검토 → 병합 → 워커가 `herdr-state-docs sync`로 메인 체크아웃을 맞춤 → `[병합완료]`. 그 뒤 PRREV-04(경량): `.agents` sync, `.agents/harness.env`의 `HERDR_MERGE_MODE=pr`, 메인 체크아웃의 상태 문서를 `herdr-state-docs carry`로 실어 새 절차의 PR로 병합.
+4. 메인 체크아웃의 `docs/status` 3개 파일은 커밋하지 않는다(로컬 main 5e5d4f4를 유지해야 PR 병합 뒤 빨리 감기가 된다). Orchestrator의 `git reset`은 role-guard가 막으므로 이력 변경은 워커에 배정한다.
+5. 최종 `[완료]` 보고에는 설치 사본 적용 여부, 실제 리뷰·반려·수정·재리뷰·병합 증거, 남은 미확인을 구분한다(Commander 12-27 03:01).
 
 ## 후속 제안(배정하지 않음)
 
@@ -84,6 +97,7 @@
 
 ## 미확정 사항
 
+- 12-27 06:00: 이 상태 문서의 12-27 04:37·06:00 변경은 커밋하지 않고 메인 체크아웃에만 둔다(워커가 상태 커밋 3ca0550을 `git reset --mixed 5e5d4f4`로 되돌려 작업 트리에 남긴다). 로컬 main을 구현 브랜치의 갈라진 곳 5e5d4f4에 맞춰, 구현 PR이 병합된 뒤 main을 빨리 감기로 맞추려는 것이다. 이 변경은 PRREV-04의 PR에 싣는다.
 - SMOKE-PY-14(12-27 조사): 커밋 4ca8b57~a94a1ae가 원격 main에 있으나 독립 검증 PASS와 `[완료]` 근거가 이 기계에 없다(인계 폴더에 12-15~26 기록 없음). 미병합 브랜치 `fix/guard-writes`(1540605)·`fix/detach-scope`(b7adf02)는 다른 세션의 것으로 보고 건드리지 않는다.
 - 하네스 수정판 안내(`harness-update.md`, 12-03의 f567694)는 지났다: 사본 2552e8e가 그것을 품고 그 뒤 `core`·`bin`·`templates` 변경이 없다. sync하지 않았다.
 - PY-01~05: Linux 실행과, 새 설치에서 실제 Orchestrator가 보고를 처리하는 단계는 미확인이다. 원격 push는 사용자 승인 뒤에 한다.
