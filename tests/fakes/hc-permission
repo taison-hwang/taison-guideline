@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""terminals.json에 적힌 터미널로 답하는 hc. 실제 hc 0.1.23처럼 ls의 status는 글자뿐이고 kind·status_ms·라벨은 get만 주며,
+막힌(blocked) 터미널에 --force 없이 보내면 거부한다(끝 코드 9). 받은 인자는 hc.jsonl에 적는다"""
+import json
+import os
+from pathlib import Path
+import sys
+
+world, args = Path(os.environ["PERM_WORLD"]), sys.argv[1:]
+with (world / "hc.jsonl").open("a", encoding="utf-8") as log:
+    log.write(json.dumps(args, ensure_ascii=False) + "\n")
+broken = world / ("broken." + args[0])
+if broken.exists():
+    sys.stdout.write(broken.read_text(encoding="utf-8"))
+    sys.exit()
+terminals = json.loads((world / "terminals.json").read_text(encoding="utf-8"))
+
+
+def word(terminal):
+    status = terminal.get("status")
+    return status.get("state") if isinstance(status, dict) else status
+
+
+if args[0] == "ls":
+    wanted = [args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--label"]
+    print(json.dumps({"hidden_finished": 0, "terminals": [
+        {"address": t["address"], "state": t["state"], "status": word(t)} for t in terminals
+        if ("--all" in args or t["state"] != "finished") and all((t.get("labels") or {}).get(k) == v for k, v in wanted)]}))
+elif args[0] == "get":
+    print(json.dumps(next(t for t in terminals if t["address"] == args[1])))
+elif args[0] == "send":
+    if "--force" not in args and word(next(t for t in terminals if t["address"] == args[1])) == "blocked":
+        sys.exit(9)

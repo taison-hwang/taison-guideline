@@ -9,7 +9,7 @@ import time
 import unittest
 
 import installed_project as installed
-from installed_project import read, set_setting
+from installed_project import isolated_env, read, set_setting
 
 setUpModule = installed.setUpModule
 ASTRA, SOL = ("codex", "gpt-6.2-astra", "medium"), ("codex", "gpt-6.2-sol", "high")
@@ -102,6 +102,9 @@ class CodexLimitTest(installed.LauncherCase):
 class SyncNoticeTest(installed.HarnessCase):
     """harness sync: 한도 대체를 막는 설정"""
     NOTICE = "HERDR_ORCHESTRATOR_MODEL을 적어 두어"
+
+    def harness(self, *args, **options):
+        return super().harness(*args, env=isolated_env(self.tmp / "home"), **options)
 
     def test_empty_model(self):
         """모델을 비운 설치는 sync가 한도 대체 알림을 내지 않음"""

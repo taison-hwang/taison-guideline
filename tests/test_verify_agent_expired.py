@@ -15,7 +15,7 @@ setUpModule, tearDownModule = installed.setUpModule, installed.tearDownModule
 
 
 class ExpiredCase(installed.RequestTableCase):
-    def refused(self, rid, tool_use_id, reason):
+    def call_denied(self, rid, tool_use_id, reason):
         """그 요청을 부르면 그 까닭으로 거부한다. 까닭은 hook이 낸 JSON 글 그대로에서도 읽힌다(\\u로 바꿔 적지 않는다)"""
         spawn, runs = self.spawn, []
         with mock.patch.object(self, "spawn", lambda *command, **options: runs.append(spawn(*command, **options)) or runs[-1]):
@@ -43,7 +43,7 @@ class CalledTest(ExpiredCase):
         rid = self.opened("S-01")
         self.assertTrue(self.verify_worktrees("S-01"))
         self.age(rid, -5)
-        self.refused(rid, "toolu_s1", "만료된 검증 요청이다")
+        self.call_denied(rid, "toolu_s1", "만료된 검증 요청이다")
         self.assertEqual(self.request(rid)["status"], "expired")
         self.assertFalse(Path(self.request(rid)["wt"]).exists())
         self.assertEqual(self.verify_worktrees("S-01"), [])
@@ -58,7 +58,7 @@ class DoneTest(ExpiredCase):
         (rid,) = self.request_ids("V-60")
         req = self.request(rid)
         self.assertEqual((req["task"], req["status"], req["result"]), ("V-60", "done", "PASS"))
-        self.refused(rid, "toolu_x", "끝난 검증 요청이다(상태 done)")
+        self.call_denied(rid, "toolu_x", "끝난 검증 요청이다(상태 done)")
         self.assertEqual(self.request(rid), req)
 
 

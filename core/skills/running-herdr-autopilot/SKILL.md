@@ -14,7 +14,7 @@ description: herdr 자율주행 운영 규칙(Codex·Claude 공통). Commander·
 | role | 맡는 일 | 하지 않는 일 | 읽을 파일 |
 | --- | --- | --- | --- |
 | `commander` | 사용자와 대화, 요청 전달, 결과·결정 요청 전달, Orchestrator 띄우기·정리 | 작업 분해, 배정, 개발, 조사 | [references/commander.md](references/commander.md) |
-| `orchestrator` | 계획, 의존성 분석, 배정(독립 검증 항목 포함), 결과 근거 확인, 병합 지시, 작업 계획·상태판·결정 기록·세션 장부 관리, 워커 정리 | 코드·방향 문서 수정, 검사 실행 | [references/orchestrator.md](references/orchestrator.md) |
+| `orchestrator` | 계획, 의존성 분석, 배정(독립 검증 항목 포함), 결과 근거 확인, 병합 지시, 작업 계획·상태판·결정 기록·세션 장부 관리, 워커 정리 | 코드·방향 문서 수정, 검사 실행 | [references/orchestrator.md](references/orchestrator.md). 그 파일의 표에 적힌 상황에서만: [완료 선언](references/orchestrator-finish.md) · [대기](references/orchestrator-waiting.md) · [드문 메시지·복구](references/orchestrator-events.md) · [모델](references/orchestrator-models.md) |
 | 그 밖의 값(워커) | 단위 작업의 구현·검증·독립 검증 맡기기·리뷰 반영·커밋·병합 | 범위 밖 변경, 다른 세션 산출물 중복 구현 | [references/worker.md](references/worker.md) |
 
 흐름: 사용자 → Commander → Orchestrator → 워커 → Orchestrator → Commander → 사용자.
@@ -33,7 +33,7 @@ description: herdr 자율주행 운영 규칙(Codex·Claude 공통). Commander·
 
 실행해 보면 답이 나오는 갈림길(동작, 성능, 호환성)은 묻지 않고 작은 프로토타입으로 정한다.
 
-사용자 승인을 기다릴 때는 `[승인요청]`으로 필요한 결정, 선택지, 추천안, 영향과 대기 중인 단계만 보낸다. `[차단]`은 도구 오류·검사 실패·복구 불가처럼 실제로 진행할 수 없는 상태에 쓴다. 사용자 결정은 그 결정이 필요한 단계만 막는다. 기다리는 동안 그 결정과 무관한 작업과, 걸린 작업 중 어느 선택지에서나 쓸 수 있는 부분은 계속한다(`references/orchestrator.md`의 "대기 관리").
+사용자 승인을 기다릴 때는 `[승인요청]`으로 필요한 결정, 선택지, 추천안, 영향과 대기 중인 단계만 보낸다. `[차단]`은 도구 오류·검사 실패·복구 불가처럼 실제로 진행할 수 없는 상태에 쓴다. 사용자 결정은 그 결정이 필요한 단계만 막는다. 기다리는 동안 그 결정과 무관한 작업과, 걸린 작업 중 어느 선택지에서나 쓸 수 있는 부분은 계속한다(`references/orchestrator-waiting.md`의 "사용자 결정 대기").
 
 ## 서브에이전트
 
@@ -62,7 +62,7 @@ description: herdr 자율주행 운영 규칙(Codex·Claude 공통). Commander·
 
 도구(codex|claude)는 적지 않는다. 실행기가 `.agents/harness.env`의 `HERDR_<역할>_TOOL`(역할: COMMANDER, ORCHESTRATOR, WORKER)과 그 모델·effort를 쓴다. harness.env에 모델·effort가 있으면 사용자가 정한 값이므로 `--model`과 effort 인자도 적지 않는다(실행기가 거부한다). 자기 도구와 같은 도구를 고르지 않는다. 도구를 적는 경우는 둘뿐이다: 설정이 비어 실행기가 거부할 때, 도구 오류로 바꿀 때. 검증 세션(`verifier-*`)은 띄우지 않는다(실행기가 거부한다).
 
-Orchestrator는 같은 `project`의 Commander가 있어야 띄울 수 있다(실행기가 거부한다). 없으면 보고와 결정 요청이 사용자에게 닿지 않는다. 세션은 각자 systemd 사용자 scope에서 돌고, Commander·Orchestrator를 띄우면 hc 밖의 감시자(`herdr-watch`)가 함께 뜬다(`references/orchestrator.md`의 "감시자와 자동 복구").
+Orchestrator는 같은 `project`의 Commander가 있어야 띄울 수 있다(실행기가 거부한다). 없으면 보고와 결정 요청이 사용자에게 닿지 않는다. 세션은 각자 systemd 사용자 scope에서 돌고, Commander·Orchestrator를 띄우면 hc 밖의 감시자(`herdr-watch`)가 함께 뜬다(`references/orchestrator-events.md`의 "감시자와 자동 복구").
 
 `--here`로 띄운 Commander의 herdr 패널이 있으면, 실행기가 Orchestrator·워커를 띄울 때 그 옆에 보기 패널을 자동으로 나눈다(`HERDR_VIEW_PANES`). 보기 패널을 `herdr pane` 명령으로 직접 만들거나 닫지 않는다. 패널이 없거나 닫혔으면 `herdr-view --all`로 다시 연다.
 
@@ -96,6 +96,7 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | 상태 주기 조회 켜기·끝내기(Commander) | `herdr-watch --poll on [--idle 초] [--every 초] "<목표>"`, `herdr-watch --poll done "<근거>"`, `herdr-watch --poll status` | `상태 조회: 켰다`·`끝냈다(done)` 줄 |
 | 세션 정리·끝내기 | `herdr-clear [--send "<메시지>"] <role>`, `hc kill <t>` | 끝 코드 0(`herdr-clear`는 `정리함:` 줄도 나온다. 끝 코드 3이면 정리되지 않았으니 대상이 쉰 뒤 다시 실행한다) |
 | 검사·독립 검증 | `herdr-check`, `herdr-verify [--bg] <작업 ID>` | 기록(`herdr-check --status`, `herdr-verify --status <작업 ID>`) |
+| 검사 묶음의 전체 검사(통합 담당, `HERDR_CHECK_NARROW_CMD`가 있을 때) | `herdr-check --batch <묶음 작업 ID>` | 끝 코드 0과 `검사 PASS` 줄(범위 검사를 쓰면 `범위 검사 PASS` 줄. 끝 코드 77이면 일부 미실행이다). 끝 코드 2면 빠졌거나 판정과 다른 작업을 알리고 검사하지 않은 것이다 |
 | 자동으로 뜬 독립 검증 끄기(사용자가 검증을 빼기로 정했을 때) | `herdr-verify --cancel [--role <워커 role>] <작업 ID>` | `독립 검증을 취소했다` 줄. 판정 표에 줄이 남지 않고 작성 세션에 `[검증 취소]`가 간다. 같은 보고를 다시 보내면 검증이 다시 뜬다: 검증을 빼려면 경량 기준 안이면 사용자 승인을 받아 `등급: 경량`으로 다시 배정하고, 기준 밖이면 `[승인요청]`·`[차단]`으로 사용자 결정을 받는다. 작업 하나 때문에 `HERDR_VERIFY_CODE`(프로젝트 전체 설정)를 끄지 않는다 |
 | 사용자 알림·캐시 정리 | `herdr-notify "<제목>" "<본문>"`, `herdr-clean` | |
 | 하네스 고장 보고 | `herdr-harness-report <출처> "<요약>"`(자세한 내용은 표준 입력) | 출력된 보고함 파일 경로 |
@@ -109,10 +110,10 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 
 | 말머리 | 보내는 쪽 → 받는 쪽 | 내용 |
 | --- | --- | --- |
-| `[배정]` | Orchestrator → 워커 | 작업 ID, 등급(`등급: 경량`, 적지 않으면 일반), 목표, 범위·담당 파일, 의존성, 수용 기준(행동과 확인 방법), 검증 명령, worktree 경로. 코드·테스트를 바꾸면 `독립 검증: <확인 항목, 위험이 큰 것부터>` |
+| `[배정]` | Orchestrator → 워커 | 작업 ID, 등급(`등급: 경량`, 적지 않으면 일반), 목표, 범위·담당 파일, 의존성, 수용 기준(행동과 확인 방법), 검증 명령, worktree 경로. 코드·테스트를 바꾸면 `독립 검증: <확인 항목, 위험이 큰 것부터>`. 묶음 검사를 쓰는 프로젝트에서 급한 작업이면 `검사 묶음: 제외`, 묶음의 통합 담당이면 작업마다 `검사 묶음: <작업 ID> <판정 SHA>` |
 | `[병합]` | Orchestrator → 워커 | 대상 작업 ID와 병합 순서. 독립 검증을 받았으면 판정 SHA. 병합 방식 approve면 `승인: <근거>` |
 | `[판정]` | 하네스 → 그 워커 자신 | 독립 검증 서브에이전트의 `PASS`·`ISSUES`·`BLOCKED`, SHA, 기록 경로. `[완료]`가 가지 않았을 때와 `herdr-verify --bg`가 끝났을 때 온다. 워커 Claude Code + 검증 claude면 검증 요청은 오지 않는다(전경 `herdr-verify`가 부를 방법을 안내한다) |
-| `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업(경량 기준 안의 경량은 `독립 검증:` 줄이 있을 때만)이면 `독립 검증 PASS <SHA> <기록>`을 붙인다 |
+| `[완료]` | 워커 → Orchestrator, Orchestrator → Commander | 작업 ID, 변경 파일, 커밋, 검증(실행 확인·추론·미확인 구분, 실제 사용 경로의 확인), 위험. `herdr-report`가 `검사 PASS <SHA>`(경량은 `가벼운 검사 PASS <SHA>(경량)`)와, 코드·테스트를 바꾼 작업(경량 기준 안의 경량은 `독립 검증:` 줄이 있을 때만)이면 `독립 검증 PASS <SHA> <기록>`을 붙인다. 묶음 검사를 쓰면 일반 작업은 `좁은 검사 PASS <SHA> · 묶음 검사 전`, 묶음은 `묶음 확인(<작업 ID>…) · 검사 PASS <SHA>`다. 범위 검사를 쓰는 묶음은 `범위 검사 PASS <SHA> · 범위: …`나 `일부 미실행(통과 아님) <SHA> · 범위: … · 못 돌림: …`이다. 이 기계에서 못 돌린 것이 있으면 `못 돌림: …`이 붙는다 |
 | `[병합완료]` | 워커 → Orchestrator | 작업 ID, 기본 브랜치에 들어간 SHA. `herdr-report`가 그 SHA가 들어갔는지와 검사 PASS 기록을 확인해 붙인다 |
 | `[병합대기]` | 워커 → Orchestrator, Orchestrator → Commander | 병합 방식 user에서만. 작업 ID, PR 주소 또는 브랜치. `herdr-report`가 원격에 올린 HEAD인지 보고 검사·판정 PASS를 붙인다. 병합은 사용자가 한다 |
 | `[진행]` | 워커 → Orchestrator | 기다릴 대상이 있어 턴을 끝내는 이유, 다시 움직일 조건. 커밋이 없는 조사·확인 작업은 확인 결과와 다음 조치 |
@@ -123,6 +124,8 @@ hc ls --label "project=$HERDR_PROJECT" --label role=worker-1 | jq -r '.terminals
 | `[미보고]` | hook → Orchestrator | 워커가 보고 없이 턴을 끝냈다 |
 | `[정리]` | 하네스 → Orchestrator | 무관한 배정이라 워커를 `/clear`하고 같은 배정을 다시 넣었다. 다시 보내지 않는다 |
 | `[반려]` | 하네스 → Orchestrator | 무관한 배정인데 정리할 수 없어 시작하지 않았다. 이유와 다시 보내는 방법이 붙는다 |
+| `[권한 창]` | 하네스 → Orchestrator | 세션의 권한 창이 오래 떠 있다. role, 터미널, 떠 있던 시간. 그대로면 다시 온다. 할 일은 `references/orchestrator-events.md`의 "감시자와 자동 복구" |
+| `[워커 종료]` | 하네스 → Orchestrator | 워커가 비정상으로 끝났고(SIGKILL·OOM, `holder_lost`) `hc`가 지금 Orchestrator에 알리지 않았다. role, 터미널, 까닭. 한 번만 온다. 할 일은 `references/orchestrator-events.md`의 "감시자와 자동 복구" |
 | `[모델 전환]` | 하네스 → 그 세션 | 쓰던 모델의 사용 한도가 차서 바로 아래 모델로 바꿨다. 끊긴 일을 이어서 한다 |
 | `[CLEAR 요청]` | 워커 → Orchestrator, Orchestrator → Commander | 워커: 작업 중 복구가 안 되는 예외 상황. Orchestrator: 소프트 신호에 따른 자기 정리 요청 |
 | `재개` | 정리한 쪽 → 정리된 세션 | 작업 상태 파일을 읽고 이어 간다 |

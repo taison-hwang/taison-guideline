@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+printf "[배정] V-83 x\n수용 기준: NEW-83\n" >"@ORDER@"
+echo "codex: not logged in" >&2
+exit 1

@@ -26,7 +26,8 @@ herdr-verify가 요청 파일(<handoff>/agent-verify/<요청 ID>.json)을 만들
 요청의 시작·종료를 기다리며 뒤에 남지 않는다(그래서 보내기·재알림·뒤에서 기다리기에 딸린 사건이 없다).
 상태: pending(만들고 부르기 전) · running(PreToolUse에서 Agent 호출을 접수함) · done · expired · superseded. 뒤의 셋은 끝 상태로 다시 바뀌지 않는다.
 running은 SubagentStart나 모델 응답을 보장하지 않는다. 호출 접수와 종료·실패는 별개 사건이다.
-수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX). 수명은 사용 기한이다: 지나도 저절로 바뀌지 않고,
+수명 = created + max_age(HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX) + 대기열이 움직이는 동안 기다린 시간(herdr-queue가 검증
+worktree의 .herdr-queue-wait에 적는다. 움직이지 않은 채 기다린 시간은 더하지 않는다). 수명은 사용 기한이다: 지나도 저절로 바뀌지 않고,
 그 요청을 다음에 다루는 사건(S-B·S-D·S-L·S-E·S-J)이 닫는다. "닫기"는 pending이면 줄 없이 expired, running이면 ERROR 기록·
 verdicts.tsv 줄을 남기고 expired. 끝 상태가 되면 검증 worktree를 지운다(.herdr-owner가 그 요청일 때만).
 모든 사건은 요청 폴더의 잠금(agent-verify/.lock, flock) 안에서 상태를 다시 읽고 판단해 바꾼다. 잠금을 풀고 나서 앞서 본 상태로
@@ -97,6 +98,10 @@ import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True  # 설치된 프로젝트의 .agents에 __pycache__를 남기지 않는다
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import herdr_lib  # noqa: E402 — UTF-8이 아닌 로캘에서 프로그램을 다시 띄우므로 표준 입력을 읽기 전에 불러야 한다
+
 AGENT_TYPE = "herdr-verifier"
 TOOL = "claude-agent"
 ID_RE = re.compile(r"herdr-verify ([A-Za-z0-9._-]+)")
@@ -152,10 +157,6 @@ def locked(folder):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def alive(r):
-    return time.time() <= r.get("created", 0) + r.get("max_age", 0)
-
-
 def request_files():
     proj = os.environ.get("HERDR_PROJECT")
     pattern = os.path.join(HANDOFF, proj if proj else "*", "agent-verify", "*.json")
@@ -195,7 +196,6 @@ def _role_guard():
     import importlib.util
     spec = importlib.util.spec_from_file_location("herdr_role_guard", os.path.join(os.path.dirname(os.path.abspath(__file__)), "role-guard.py"))
     mod = importlib.util.module_from_spec(spec)
-    sys.dont_write_bytecode = True  # 설치된 프로젝트의 .agents/hooks에 __pycache__를 남기지 않는다
     spec.loader.exec_module(mod)
     return mod
 
@@ -240,7 +240,7 @@ def start_request(path, d):
         return req, "이미 시작한 검증 요청이다(같은 요청 안내를 두 번 받았을 수 있다). 다시 부르지 않고 판정을 기다린다: herdr-verify --status."
     if req.get("status") != "pending":
         return req, f"끝난 검증 요청이다(상태 {req.get('status')}). herdr-verify --status로 판정을 보거나 herdr-verify를 다시 실행한다."
-    if not alive(req):
+    if not herdr_lib.request_alive(req):
         close(path, req, "부르기 전에 요청 수명이 지났다")
         return req, "만료된 검증 요청이다. herdr-verify를 다시 실행한다."
     if sha256(req["prompt"]) != req.get("prompt_sha256"):
@@ -390,14 +390,11 @@ def record_error(req, text):
 
 def note_limit(text):
     """모델의 사용 한도로 끝났으면 적어 둔다: 다음 herdr-verify가 바로 아래 모델로 요청을 만든다. 적지 못해도 ERROR 기록은 남는다"""
-    sys.dont_write_bytecode = True  # 설치된 프로젝트의 .agents/bin에 __pycache__를 남기지 않는다
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
     try:
-        import herdr_lib
         limited = herdr_lib.limited_model(text)
         if limited:
             herdr_lib.note_model_limit(limited)
-    except (ImportError, OSError):
+    except OSError:
         pass
 
 
@@ -542,11 +539,11 @@ def judge(req, t, last, agent_type):
         return None, f"서브에이전트 종류가 {AGENT_TYPE}가 아니다."
     if not result:
         # 최종 보고를 넘긴 실행은 끝났다: 돌려보내도 이어 가지 않는다(Claude Code 2.1.339에서 관찰)
-        if not t.reported and alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
+        if not t.reported and herdr_lib.request_alive(req) and req.get("interim_stops", 0) < INTERIM_STOPS_MAX:
             return None, ""
         return None, "검증 에이전트가 마지막 메시지의 마지막 줄에 판정 줄을 남기지 않았다."
-    if not alive(req):
-        return None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX)을 "
+    if not herdr_lib.request_alive(req):
+        return None, (f"요청 수명(만든 때부터 {int(req.get('max_age', 0))}초, HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX. 대기열이 움직이는 동안의 대기는 뺌)을 "
                       "넘겨 끝나 판정을 채택하지 않았다.")
     return result, ""
 
@@ -647,8 +644,8 @@ def pending(folder, role, task, patch, spec="", model="", effort=""):
                 continue
             running = r.get("status") == "running"
             same = r.get("patch") == patch and (not spec or r.get("spec_sha256") == spec)
-            err = call_error(r) if running and alive(r) else ""
-            if not alive(r):
+            err = call_error(r) if running and herdr_lib.request_alive(r) else ""
+            if not herdr_lib.request_alive(r):
                 close(p, r, "검증 요청 수명(실행·대기 상한)이 지났다")
             elif err:  # 표 S-M
                 close_failed(p, r, f"주 세션 기록에 남은 Agent 호출 결과가 오류다(실패 이벤트는 오지 않았다): {err}")
@@ -673,7 +670,7 @@ def reclaim(path, dry=""):
     with locked(os.path.dirname(path)):
         r = load(path)
         if r and r.get("status") in OPEN:
-            if alive(r):
+            if herdr_lib.request_alive(r):
                 print("KEEP")
                 return
             if not dry:

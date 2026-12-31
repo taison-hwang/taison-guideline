@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # 명령을 시간 제한 안에서 돌린다. 제한을 넘으면 그 명령의 프로세스 묶음 전체에 TERM, 5초 뒤에도 남으면 KILL을 보내고 끝 코드 124로 끝난다.
-#   herdr-timeout <초>[s|m|h|d] <명령> [인자...]   0이면 제한 없이 돈다
+#   herdr-timeout [--wait-dir <폴더>] <초>[s|m|h|d] <명령> [인자...]   0이면 제한 없이 돈다
+#   --wait-dir: herdr-queue가 그 폴더(HERDR_QUEUE_WAIT_DIR)에 적은, 대기열에서 기다린 시간을 제한에서 뺀다
 # 제한 안에 끝나면 명령의 끝 코드(신호로 죽었으면 128+신호)를 낸다. 이 프로세스가 TERM·INT·HUP을 받으면 묶음에 넘긴다.
 # macOS 기본 환경에는 timeout(coreutils) 명령이 없다. 있는 기계와 없는 기계가 같은 동작을 하도록 늘 이것을 쓴다.
-# 검사마다 불리므로 herdr_lib를 가져오지 않는다(가져오면 시작이 세 배 느리다).
+# 검사마다 불리므로 --wait-dir가 없으면 herdr_lib를 가져오지 않는다(가져오면 시작이 세 배 느리다).
 import os
 import re
 import signal
@@ -61,7 +62,17 @@ def exit_code_of(status):
     return 128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
 
 
+def waiting_clock(folder):
+    """그 폴더에 적힌, 대기열에서 기다린 초를 내는 함수"""
+    # 로캘에 따라 이 프로그램을 처음부터 다시 띄우므로 명령을 띄우기 전에 가져온다
+    import herdr_lib
+    return lambda: herdr_lib.queue_wait(folder, time.time())[0]
+
+
 def main(argv):
+    waited = None
+    if argv[:1] == ["--wait-dir"] and len(argv) > 1:
+        waited, argv = waiting_clock(argv[1]), argv[2:]
     limit = parse_limit(argv[0]) if len(argv) >= 2 else None
     if limit is None:
         complain(USAGE)
@@ -83,7 +94,7 @@ def main(argv):
         status = poll_status(pid)
         if status is not None:
             return exit_code_of(status)
-        if limit and time.monotonic() >= deadline:
+        if limit and time.monotonic() >= deadline and not (waited and time.monotonic() < deadline + waited()):
             stop_group(pid)
             return EXIT_TIMED_OUT
         time.sleep(POLL_SECONDS)

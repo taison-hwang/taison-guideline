@@ -78,8 +78,9 @@ check "결정 기록 머리글" "[ \"\$(head -n 1 '$P/docs/status/decisions.tsv'
 check "작업 계획에 시작 계약" "grep -q '완료 조건' '$P/docs/status/work-plan.md'"
 W_REF="$P/.agents/skills/running-herdr-autopilot/references/worker.md"
 O_REF="$P/.agents/skills/running-herdr-autopilot/references/orchestrator.md"
+O_EVENTS="${O_REF%.md}-events.md" O_WAITING="${O_REF%.md}-waiting.md" O_ALL="${O_REF%.md}*.md"
 C_REF="$P/.agents/skills/managing-session-context/SKILL.md"
-check "검증 세션 대신 워커가 서브에이전트에 맡김" "grep -q '검증 세션은 띄우지 않는다' '$O_REF' && grep -q '^## 독립 검증' '$W_REF' && ! grep -q '\[검증\]을 받았을 때' '$W_REF'"
+check "검증 세션 대신 워커가 서브에이전트에 맡김" "grep -q '검증 세션은 띄우지 않는다' '$O_EVENTS' && grep -q '^## 독립 검증' '$W_REF' && ! grep -q '\[검증\]을 받았을 때' '$W_REF'"
 check "검증 서브에이전트는 설정한 도구·모델로(워커 Claude Code + 검증 claude만 내장 Agent, 그 밖에는 도구 내 서브에이전트로 대신하지 않음)" "grep -q 'HERDR_VERIFIER_' '$W_REF' && grep -q '이 조합을 뺀 경우에는 도구 안의 서브에이전트 기능(Claude의 Agent 등)으로 대신하지 않는다' '$P/.agents/skills/running-herdr-autopilot/SKILL.md' && grep -q '내장 Agent 조합(워커가 Claude Code이고 검증 도구가 claude' '$W_REF' && grep -q 'subagent_type \"herdr-verifier\"' '$W_REF'"
 check "오탐은 근거를 넘겨 다시 판정받음" "grep -qF 'herdr-verify --bg --focus' '$W_REF'"
 check "rebase로 패치가 바뀌면 병합 중단" "grep -q '패치가 바뀐 것이므로(충돌 해결, 코드 수정, 바로 옆 줄이 바뀐 경우) 병합하지 않는다' '$W_REF'"
@@ -87,16 +88,16 @@ check "PASS 없이 병합 금지" "grep -qF '판정 \`PASS\` 없이 독립 검�
 check "판정을 직접 뒤집지 않음" "grep -q '판정을 직접 뒤집지 않는다' '$O_REF'"
 check "첫 묶음은 첫 [완료] 수용까지만 먼저" "grep -qF '첫 \`[완료]\`를 수용 기준과 대조해 받아들인 뒤 나머지 일반 코드 묶음을 배정한다' '$O_REF'"
 check "코드 안 바꾸는 작업은 처음부터 병행" "grep -q '코드를 바꾸지 않는 작업(조사, 스펙, 문서)과 경량 작업은 처음부터' '$O_REF'"
-check "첫 묶음 병합까지 기다리는 규칙 없음" "! grep -qE '병합까지 통과시킨다|첫 묶음이 병합까지 통과한 뒤' '$O_REF'"
+check "첫 묶음 병합까지 기다리는 규칙 없음" "! grep -qE '병합까지 통과시킨다|첫 묶음이 병합까지 통과한 뒤' $O_ALL"
 check "검사와 독립 검증은 함께 뒤에서" "grep -q '검사와 독립 검증은 \`herdr-report\`가 함께 뒤에서 돌린다' '$O_REF'"
-check "코드 변경 검증은 연속 PASS로 면제하지 않음" "! grep -q '5번 연속' '$O_REF' && grep -q '연속 PASS로 면제하지 않는다' '$O_REF'"
+check "코드 변경 검증은 연속 PASS로 면제하지 않음" "! grep -q '5번 연속' $O_ALL && grep -q '연속 PASS로 면제하지 않는다' '$O_REF'"
 check "ISSUES는 작성 세션이 직접 받음(보완 배정 없음)" "grep -q '작성 세션이 직접 받아 고친다' '$O_REF'"
 check "워커는 긴 검사 전에 커밋 SHA와 예상 시간을 알림" "grep -qF '[진행] <작업 ID> 커밋 <SHA> 검사 중 예상 <소요 시간>' '$W_REF'"
-check "사용자 결정은 그 단계만 막음" "grep -q '그 결정이 필요한 단계만 막는다' '$O_REF' && grep -q '그 결정이 필요한 단계만 막는다' '$P/.agents/skills/running-herdr-autopilot/SKILL.md'"
-check "결정을 대신 내리지 않음" "grep -q '결정을 가정해 병합하지 않는다' '$O_REF'"
+check "사용자 결정은 그 단계만 막음" "grep -q '그 결정이 필요한 단계만 막는다' '$O_WAITING' && grep -q '그 결정이 필요한 단계만 막는다' '$P/.agents/skills/running-herdr-autopilot/SKILL.md'"
+check "결정을 대신 내리지 않음" "grep -q '결정을 가정해 병합하지 않는다' '$O_WAITING'"
 check "대기 표에 만료" "grep -qF '| 작업 ID | 기다리는 것 | 시작 | 풀릴 조건 | 만료 | 만료 시 |' '$P/docs/status/status-board.md'"
 check "만료된 대기 처리 순서" "grep -q '만료가 지난 대기' '$O_REF' && grep -q '병행 착수' '$O_REF'"
-check "만료는 소요 시간을 예측한 뒤 정함" "grep -q '소요 시간을 예측한 뒤' '$O_REF' && ! grep -q '기본 30분' '$O_REF'"
+check "만료는 소요 시간을 예측한 뒤 정함" "grep -q '소요 시간을 예측한 뒤' '$O_REF' && ! grep -q '기본 30분' $O_ALL"
 check "만료되면 진행부터 확인하고 진행 중이면 늘림" "grep -q '정상으로 진행 중이면 남은 시간을 다시 예측해' '$O_REF'"
 check "진행을 확인한 연장은 세지 않음" "grep -q '진행을 확인하지 못한 채 두 번 늘렸으면' '$O_REF'"
 check "의존 대기는 만료돼도 다른 세션에 넘기지 않음" "grep -q '1행(의존) 대기는 다른 세션에 넘기지 않는다' '$O_REF'"
@@ -104,8 +105,8 @@ check "연관 없는 작업은 정리 후 배정" "grep -qF '| 연관 없음 | �
 check "연관 작업은 맥락 크기와 무관하게 이어 감" "grep -q '맥락 크기와 compact 횟수는 보지 않는다' '$C_REF'"
 check "처리 중인 작업은 끝까지" "grep -q '처리 중인 작업은 끝까지 하고' '$C_REF'"
 check "옛 CLEAR 조건이 규칙에 없음" "! grep -rq 'CLEAR 조건' '$P/.agents/skills' '$P/.agents/hooks'"
-check "크기로 정리를 정하는 규칙 없음" "! grep -qE '작은 일|큰 일|작은 후속|큰 작업은 정리' '$C_REF' '$O_REF'"
-check "compact 이력으로 연관도를 낮추지 않음" "! grep -q '연관도를 한 단계 낮게' '$O_REF'"
+check "크기로 정리를 정하는 규칙 없음" "! grep -qE '작은 일|큰 일|작은 후속|큰 작업은 정리' '$C_REF' $O_ALL"
+check "compact 이력으로 연관도를 낮추지 않음" "! grep -q '연관도를 한 단계 낮게' $O_ALL"
 check "연관도는 현재 작업과 맥락을 함께 봄" "grep -qF '\"현재 작업\" 칸과 \"맥락\" 칸에 비교' '$O_REF'"
 check "바쁜 연관 세션은 예약" "grep -q '그 세션. 바쁘면 다음 예약에 적는다' '$O_REF'"
 check "빈 세션은 연관 세션이 없을 때만" "grep -qF '| 3 | 연관 높은 세션이 없고,' '$O_REF'"
@@ -250,236 +251,14 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_new_patch.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_reclaim.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_sent_back.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_handback.py"
-# 아래 검사들이 쓰는 저장소(v1: main에서 갈라진 worktree)와 가짜 검증 도구(tests/fakes/codex). verdict.next의 판정을 쓴다
-export HERDR_ROLE=worker-13 HERDR_PROJECT=demo HC_TERMINAL_ID=t13 XDG_CACHE_HOME="$WORK/cache" HERDR_TOOL=codex; oldpath="$PATH" # 워커 세션 도구(내장 Agent 시험만 claude)
-V="$WORK/ver"; mkdir -p "$V/bin"
-sed "s|@DIR@|$V|g; s|@PROJECT@|$P|g" "$ROOT/tests/fakes/codex" >"$V/bin/codex"
-chmod +x "$V/bin/codex"; ln -s codex "$V/bin/claude"
-export PATH="$V/bin:$WORK/stub2:$PATH"
-export CODEX_HOME="$WORK/codex-none" # 검증 도구 한도는 실제 codex 기록이 아니라 시험이 만든 기록으로 본다
-R="$P/.agents/bin/herdr-report"; C="$P/.agents/bin/herdr-check"; TURN="$P/.agents/hooks/worker-turn.sh"; VF="$P/.agents/bin/herdr-verify"
-set_env "s|^HERDR_CHECK_CMD=.*|HERDR_CHECK_CMD=\"echo full >>$V/full.log; test ! -e broken.txt\"|; s/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=codex/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=gpt-x/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=high/" "$P/.agents/harness.env"
-VG="$V/repo"; git init -q -b main "$VG"
-vcommit() { git add -A && git -c user.email=t@t -c user.name=t commit -q -m "$1"; }
-assign() { printf '{"prompt":"<hc from=\\"t1\\">[배정] %s — 저장 로직\\n수용 기준: 저장 뒤 다시 읽힌다\\nworktree: %s\\n독립 검증: 저장 뒤 다시 읽기"}' "$1" "$2" | "$TURN" start; }
-cd "$VG"; echo a >a.txt; vcommit init; echo m >m.txt; vcommit m
-git worktree add -q "$V/v1" -b v1; git worktree add -q "$V/v32" -b v32; cd "$V/v1"; echo b >b.txt; vcommit b
-# 이 역할이 앞서 배정받아 판정을 받은 다른 작업들. 뒤 검사는 이 줄들이 있어도 자기 작업의 줄만 봐야 한다
-cd "$V/v32"; for t in V-32 V-33 V-34 V-35 V-40 V-41 V-43 V-44 V-45 V-47; do assign "$t" "$V/v32"; done
-for t in V-32:PASS V-32:PASS V-33:PASS V-34:PASS V-35:SILENT V-35:PASS V-40:PASS V-41:PASS V-43:PASS V-44:PASS V-45:ISSUES V-47:PASS; do
-  echo "${t#*:}" >"$V/verdict.next"; echo "$t" >>g.txt; vcommit "$t"; "$VF" "${t%:*}" >/dev/null 2>&1
-done
-echo PASS >"$V/verdict.next"
-# 뒤가 다시 검증하는 V-61·V-62의 앞 PASS, 뒤가 쓰는 수용 기준 파일과 설정(검증 도구는 비우고 워커는 claude sonnet)
-cd "$V/v1"; printf '목표: x\n' >"$V/crit.txt"
-for t in V-61 V-62; do echo "$t" >"$t.txt"; vcommit "$t"; "$VF" --criteria "$V/crit.txt" "$t" >/dev/null 2>&1; done
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=claude/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=sonnet/' "$P/.agents/harness.env"
-# 워커가 Claude Code이고 검증 도구가 claude면 claude -p를 띄우지 않고 내장 Agent(herdr-verifier)로 검증한다(사용자 결정 2026-11-27).
-# 워커 세션의 도구는 HERDR_TOOL(herdr-session이 넣음)로 본다. 위 시험은 워커 codex(검증 claude면 -p)다
-AH="$P/.agents/hooks/verify-agent.py"; export HERDR_TOOL=claude
-set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/' "$P/.agents/harness.env"
-req_id() { grep -oE 'herdr-verify hv\.[A-Za-z0-9._-]+' | head -n 1 | cut -d' ' -f2; }
-pre_json() { # prompt [subagent_type] [tool_use_id] [주 세션 기록] → PreToolUse hook 출력
-  jq -nc --arg p "$1" --arg st "${2:-herdr-verifier}" --arg tu "${3:-toolu_1}" --arg tp "${4:-/x}" \
-    '{tool_name:"Agent",tool_use_id:$tu,session_id:"s1",transcript_path:$tp,tool_input:{description:"d",prompt:$p,subagent_type:$st}}' | python3 "$AH" pre
-}
-dec() { local o; o="$(cat)"; if [ -n "$o" ]; then printf '%s' "$o" | jq -r '.hookSpecificOutput.permissionDecision // "none"'; else echo none; fi; } # 출력 없음 = 막지 않음
-fake_agent() { # 요청 ID, tool_use_id, 마지막 메시지[, 받은 프롬프트] → 가짜 서브에이전트 기록을 두고 SubagentStop hook을 부른다
-  local f="$D/agent-verify/$1.json" sd="$HOME/.claude/projects/demo proj/s-$1/subagents" pr
-  pr="${4:-$(jq -r .prompt "$f")}"; mkdir -p "$sd"
-  jq -nc --arg p "$pr" '{type:"user",message:{role:"user",content:$p}}' >"$sd/agent-a1.jsonl"
-  jq -nc --arg t "$3" '{type:"assistant",message:{model:"claude-fable-5-2",content:[{type:"text",text:$t}]}}' >>"$sd/agent-a1.jsonl"
-  jq -nc --arg tu "$2" --arg e "$(jq -r .effort "$f")" '{agentType:"herdr-verifier",toolUseId:$tu,model:"fable",effort:$e}' >"$sd/agent-a1.meta.json"
-  jq -nc --arg a "$sd/agent-a1.jsonl" --arg l "$3" \
-    '{hook_event_name:"SubagentStop",session_id:"s1",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,last_assistant_message:$l}' >"$sd/stop.json"
-  if [ -n "${FAKE_AGENT_SAVE:-}" ]; then cp "$sd/stop.json" "$FAKE_AGENT_SAVE"; else python3 "$AH" stop <"$sd/stop.json"; fi
-}
-# 뒤가 다시 보는 V-60의 판정($id·$rq·$ag1)과, 이 역할의 다른 작업들이 앞서 내장 Agent로 받은 판정·ERROR·보고. 뒤 검사는 그 요청과 줄이 있어도 자기 작업의 것만 봐야 하고,
-# 뒤의 [완료]는 앞 [완료]가 남긴 검사용 worktree와 검사 기록을 이어 쓴다. 그래서 작업마다 자기 worktree·배정에서 판정을 받는다
-agent_done() { # 작업, tool_use_id, 마지막 메시지[, 받은 프롬프트] → 지금 커밋의 요청을 부르고 세 번 멈춘다(판정 줄이 있으면 첫 멈춤에 끝나고, 없으면 세 번째에 ERROR로 닫힌다)
-  local i; i="$("$VF" ${crit:+--criteria "$crit"} "$1" 2>&1 | req_id)"; pre_json "herdr-verify $i" herdr-verifier "$2" >/dev/null
-  for _ in 1 2 3; do fake_agent "$i" "$2" "$3" ${4:+"$4"} >/dev/null; done
-}
-"$P/.agents/bin/herdr-queue" run --role hold -- true 2>/dev/null # 뒤의 요청 안내가 대기 건수를 묻는 대기열 폴더를 만든다
-crit="$V/crit.txt"; cd "$V/v1"; echo ag1 >ag1.txt; vcommit ag1; ag1="$(git rev-parse HEAD)"
-id="$("$VF" --criteria "$crit" V-60 2>&1 | req_id)"; rq="$D/agent-verify/$id.json"; printf '판정: PASS\n' >"$D/verify/V-60-forged.md"
-printf '%s\tnow\tworker-13\tV-60\t%s\t%s\t%s\tPASS\t%s\tclaude-agent\tfable\thigh\t1\n' "$(date +%s)" "$(jq -r .base "$rq")" "$ag1" "$(jq -r .patch "$rq")" "$D/verify/V-60-forged.md" >>"$D/verdicts.tsv"
-printf '판정: PASS\n\n- 저장 뒤 다시 읽힘: 확인\n' >"$(jq -r .out_file "$rq")"; agent_done V-60 toolu_60 $'항목을 확인했다.\n판정: PASS'
-echo ag2 >ag2.txt; vcommit ag2; agent_done V-61 toolu_61b '검증을 끝내지 못했다.'
-echo ag2c >ag2c.txt; vcommit ag2c; agent_done V-59 toolu_59 "기존 기록의 '판정: ISSUES'를 읽었다. 이번 판정은 보류한다."; agent_done V-61 toolu_61c '판정: PASS' '작성자가 바꾼 프롬프트'
-crit=""; git -C "$VG" worktree add -q "$V/v62" -b v62 main; assign V-62 "$V/v62"; cd "$V/v62"; echo ag3 >ag3.txt; vcommit ag3; agent_done V-62 toolu_62 '판정: PASS'
-: >"$WORK/hc.log"; "$R" --bg "[완료] V-62 x" >/dev/null 2>&1; wait_for '\[완료\] V-62 x' "$WORK/hc.log"
-git -C "$VG" worktree add -q "$V/v63" -b v63 main; assign V-63 "$V/v63"; cd "$V/v63"; echo ag4 >ag4.txt; vcommit ag4; agent_done V-63 toolu_63 $'지적: 저장 뒤 다시 읽히지 않는다\n판정: ISSUES'
-mkdir -p "$WORK/rec dir"; : >"$WORK/rec dir/V-63 기록.md"; r63="$(tail -n 1 "$D/verdicts.tsv")"
-awk -F'\t' -v OFS='\t' -v p="$WORK/rec dir/V-63 기록.md" '{ $9 = p; $10 = "codex" } 1' <<<"$r63" >>"$D/verdicts.tsv"
-git -C "$VG" worktree add -q "$V/v80" -b v80 main; cd "$V/v80"
-printf '{"prompt":"<hc from=\\"t1\\">[배정] V-80 등급: 경량 — 문구\\n수용 기준: x\\nworktree: %s\\n독립 검증: x"}' "$V/v80" | "$TURN" start; echo l80 >l80.txt; vcommit l80
-unset -f agent_done; unset crit r63
-# 이 역할의 다른 작업들이 앞서 codex 실패로 내장 Agent에 넘어가 남긴 요청·보류·ERROR. 뒤 검사는 그것이 있어도 자기 작업의 것만 봐야 한다.
-# 뒤의 새 요청은 이 요청들과 검증 worktree가 있는 채로, 여기서 끝난 v78에서 만든다
-verifier() { set_env "s/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=$1/" "$P/.agents/harness.env"; }
-opened() { echo "$2" >"$2.txt"; vcommit "$2"; "$VF" --criteria "${3:-$V/crit.txt}" "$1" 2>&1 | req_id; } # 작업, 커밋할 이름[, 수용 기준] → 지금 PATH·설정으로 부른 요청의 ID(보류면 빈 값)
-called() { pre_json "herdr-verify $2" herdr-verifier "toolu_${1#V-}" >/dev/null; }
-aged() { jq '.created = 1' "$D/agent-verify/$1.json" >"$D/agent-verify/$1.json.t" && mv "$D/agent-verify/$1.json.t" "$D/agent-verify/$1.json"; }
-background_gone() { local _; for _ in $(seq 150); do pgrep -f "$P/.agents/bin/herdr-(report|verify|check|detach)" >/dev/null || return 0; sleep 0.2; done; }
-verifier codex; set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=claude/; s/^HERDR_VERIFIER_FALLBACK_MODEL=.*/HERDR_VERIFIER_FALLBACK_MODEL=/; s/^HERDR_VERIFIER_FALLBACK_EFFORT=.*/HERDR_VERIFIER_FALLBACK_EFFORT=/' "$P/.agents/harness.env"
-mkdir -p "$V/failbin" "$V/swapbin"
-printf '#!/usr/bin/env bash\necho x >>"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/failbin.log" >"$V/failbin/codex"
-printf '#!/usr/bin/env bash\nprintf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\necho "codex: not logged in" >&2\nexit 1\n' "$V/crit83.txt" >"$V/swapbin/codex"
-chmod +x "$V/failbin/codex" "$V/swapbin/codex"; codexpath="$PATH"
-cd "$V/v1"; PATH="$(mask_path "$WORK/mask-codex-agent" codex)"; opened V-64 ag5 >/dev/null
-PATH="$V/failbin:$codexpath"; called V-65 "$(opened V-65 ag6)"; opened V-77 ag17 >/dev/null
-git -C "$VG" worktree add -q "$V/v78" -b v78 main; assign V-78 "$V/v78"; cd "$V/v78"; echo ag18 >ag18.txt; vcommit ag18; : >"$WORK/hc.log"
-"$R" --bg "[완료] V-78 x" >/dev/null 2>&1; wait_for '\[판정\] V-78' "$WORK/hc.log"; background_gone
-echo ag19 >ag19.txt; vcommit ag19; "$VF" --bg --criteria "$V/crit.txt" V-79 >/dev/null 2>&1; wait_for '\[판정\] V-79 검증 보류' "$WORK/hc.log"; background_gone
-opened V-81 ag21 >/dev/null; : >"$WORK/hc.log"; HERDR_VERIFY_DETACHED=1 HERDR_VERIFY_NOTIFY=1 "$VF" --sha "$(git rev-parse HEAD)" --criteria "$V/crit.txt" V-81 >/dev/null 2>&1
-chmod -x "$AH"; opened V-82 ag22 >/dev/null; chmod +x "$AH"
-printf '[배정] V-83 x\n수용 기준: OLD-83\n' >"$V/crit83.txt"; PATH="$V/swapbin:$codexpath"; opened V-83 ag23 "$V/crit83.txt" >/dev/null
-verifier claude; PATH="$codexpath"; echo ag7 >ag7.txt; vcommit ag7; opened V-67 ag8 >/dev/null; echo ag9 >ag9.txt; vcommit ag9
-aged "$(opened V-74 ag11b)"; "$P/.agents/bin/herdr-clean" >/dev/null 2>&1
-verifier codex; PATH="$V/failbin:$codexpath"; opened V-72 ag12 >/dev/null; verifier claude; PATH="$codexpath"
-i="$(opened V-73 ag13)"; called V-73 "$i"; aged "$i"; fake_agent "$i" toolu_73 '판정: PASS'; called V-76 "$(opened V-76 ag16)"
-unset -f verifier opened called aged background_gone; unset i codexpath
-# 이 역할의 다른 작업들이 앞서 요청 상태 표(core/hooks/verify-agent.py 머리 주석)의 다른 칸을 지나가며 남긴 요청·줄·검증 worktree. 뒤 검사는 그것이 있어도
-# 자기 작업의 것만 봐야 한다
-rows() { awk -F'\t' -v t="$1" '$4 == t { print $8 }' "$D/verdicts.tsv" | tr '\n' ' '; }
-again() { "$VF" "${@:2}" --criteria "$V/crit.txt" "$1" 2>&1 | req_id; } # 작업[, 옵션] → 지금 커밋으로 부른 요청의 ID(보류면 빈 값)
-opened() { echo "$2" >"${3:-$2}.txt"; vcommit "$2"; again "$1"; } # 작업, 커밋할 이름[, 고칠 파일]
-called() { pre_json "herdr-verify $1" herdr-verifier "toolu_$2" >/dev/null; }
-aged() { local q="$D/agent-verify/$1.json"; jq '.created = ((now | floor) - .max_age - 5)' "$q" >"$q.t" && mv "$q.t" "$q"; } # 수명이 5초 전에 지났다
-# Claude Code 2.1.339: 서브에이전트는 최종 보고를 글이 아니라 SubagentHandback 호출로 넘기고, 그렇게 끝난 SubagentStop 입력에는 last_assistant_message가 없다
-fake_handback() { # 요청 ID, tool_use_id, Handback message[, 그 앞에 일반 글로 끝낸 응답] → 그 꼴의 서브에이전트 기록(블록마다 한 줄)을 두고 SubagentStop hook을 부른다
-  local f="$D/agent-verify/$1.json" sd="$HOME/.claude/projects/demo proj/s-$1/subagents" t; mkdir -p "$sd"; t="$sd/agent-a1.jsonl"
-  asst() { jq -nc --argjson c "$1" '{type:"assistant",message:{role:"assistant",model:"claude-fable-5-2",content:[$c]}}' >>"$t"; }
-  jq -nc --arg p "$(jq -r .prompt "$f")" '{type:"user",message:{role:"user",content:$p}}' >"$t"
-  if [ -n "${4:-}" ]; then
-    asst "$(jq -nc --arg x "$4" '{type:"text",text:$x}')"; jq -nc '{type:"user",message:{role:"user",content:"Stop hook feedback:\nherdr: …"}}' >>"$t"
-    asst '{"type":"thinking","thinking":""}'; asst '{"type":"tool_use","id":"toolu_r","name":"Read","input":{"file_path":"/x"}}'
-    jq -nc '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"toolu_r",content:"ok"}]}}' >>"$t"
-  fi
-  asst '{"type":"thinking","thinking":""}'; asst "$(jq -nc --arg m "$3" '{type:"tool_use",id:"toolu_hb",name:"SubagentHandback",input:{message:$m}}')"
-  jq -nc '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"toolu_hb",content:[{type:"text",text:"{\"success\":true,\"message\":\"Report delivered to your caller.\"}"}]}]}}' >>"$t"
-  jq -nc --arg tu "$2" --arg e "$(jq -r .effort "$f")" '{agentType:"herdr-verifier",toolUseId:$tu,model:"fable",effort:$e}' >"$sd/agent-a1.meta.json"
-  jq -nc --arg a "$t" '{hook_event_name:"SubagentStop",session_id:"s1",agent_id:"a1",agent_type:"herdr-verifier",agent_transcript_path:$a,stop_hook_active:false}' | python3 "$AH" stop
-}
-i="$(opened S-01 s1)"; aged "$i"; called "$i" s1
-i="$(opened S-02 s2)"; called "$i" s2; aged "$i"; again S-02 >/dev/null; fake_agent "$i" toolu_s2 '판정: PASS'
-i="$(opened S-03 s3)"; aged "$i"; again S-03 >/dev/null
-i="$(opened S-17 s17)"; aged "$i"; : >"$WORK/hc.log"; again S-17 --bg >/dev/null
-opened S-04 s4 >/dev/null; i="$(opened S-04 s4b s4)"; called "$i" s4b; opened S-04 s4c s4 >/dev/null; fake_agent "$i" toolu_s4b $'지적\n판정: ISSUES'
-i="$(opened S-08 s8)"; called "$i" s8; aged "$i"; "$P/.agents/bin/herdr-clean" >/dev/null 2>&1
-i="$(opened S-20 s20)"; called "$i" s20; for t in "I'll wait for the queued job notification." $'대기열 실행이 끝나 확인했다.\n판정: PASS'; do fake_agent "$i" toolu_s20 "$t" >/dev/null; done
-i="$(opened S-21 s21)"; called "$i" s21; for t in '대기열을 기다린다.' '아직 기다린다.' '아직도 기다린다.'; do fake_agent "$i" toolu_s21 "$t" >/dev/null; done
-i="$(opened S-22 s22)"; called "$i" s22; fake_agent "$i" toolu_s22 '대기열을 기다린다.' '작성자가 바꾼 프롬프트'
-i="$(opened S-23 s23)"; called "$i" s23; aged "$i"; fake_agent "$i" toolu_s23 '대기열을 기다린다.'
-i="$(opened S-30 s30)"; called "$i" s30; fake_handback "$i" toolu_s30 $'항목을 확인했다.\n판정: PASS'
-i="$(opened S-31 s31)"; called "$i" s31; fake_handback "$i" toolu_s31 'WAITING'
-i="$(opened S-32 s32)"; called "$i" s32; fake_handback "$i" toolu_s32 '보고를 마친다.' '판정: PASS'
-i="$(opened S-33 s33)"; called "$i" s33; fake_agent "$i" toolu_s33 'WAITING' >/dev/null; fake_handback "$i" toolu_s33 $'DONE-AFTER-WAIT\n판정: PASS' 'WAITING'
-t="$(for i in 01 02 03 17 04 08 20 21 22 23 30 31 32 33; do echo "$i $(rows "S-$i")$(jq -r .status "$D"/agent-verify/hv.worker-13.S-$i.*.json | LC_ALL=C sort | tr '\n' ' ')"; done | sed 's/ $//' | tr '\n' ',')"
-[ "$t" = '01 expired,02 ERROR expired pending,03 expired pending,17 expired pending,04 ISSUES done superseded,08 ERROR expired,20 PASS done,21 ERROR done,22 ERROR done,23 ERROR done,30 PASS done,31 ERROR done,32 ERROR done,33 PASS done,' ] || no "뒤 검사의 준비: 앞 작업들의 요청·줄이 다르다: $t"
-unset -f again opened called aged fake_handback asst; unset i t
-# S-M: Agent 호출이 오류로 끝났는데(API 사용 한도 등) 실패 이벤트가 오지 않아 running으로 남은 요청은, 다시 부를 때 주 세션 기록의 그 호출 결과를 보고 닫는다(root-auth 2026-12-05: 수명 3시간 동안 새 검증을 막음)
-tres() { # 기록 파일, tool_use_id, 내용(JSON), is_error(JSON) → 주 세션 기록에 그 호출의 tool_result 한 줄을 더한다
-  jq -nc --arg tu "$2" --argjson c "$3" --argjson e "$4" '{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:$tu,content:$c} + (if $e == null then {} else {is_error:$e} end)]}}' >>"$1"
-}
-echo s24 >s24.txt; vcommit s24; i24="$("$VF" --criteria "$V/crit.txt" S-24 2>&1 | req_id)"; q24="$D/agent-verify/$i24.json"; mt24="$V/main24.jsonl"
-pre_json "herdr-verify $i24" herdr-verifier toolu_s24 "$mt24" >/dev/null
-o24a="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"
-jq -nc '{type:"assistant",message:{content:[{type:"tool_use",id:"toolu_s24",name:"Agent",input:{}}]}}' >"$mt24"; echo '{"깨진 줄 toolu_s24' >>"$mt24"
-tres "$mt24" toolu_other '"요청의 tool_use_id toolu_s24 를 조회했다"' true
-tres "$mt24" toolu_s24 '"Async agent is waiting on its own background work; the result below may be interim"' false
-o24b="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"; rc24b=$?
-check "[S-M] 주 세션 기록이 없거나 그 호출의 결과가 오류가 아니면(중간 멈춤 안내, 그 ID가 글자로만 든 다른 호출의 오류) 닫지 않고 같은 요청을 알림" "printf '%s' \"\$o24a\" | grep -qF '요청 $i24 은 이미 돌고 있다' && [ $rc24b -eq 8 ] && printf '%s' \"\$o24b\" | grep -qF '요청 $i24 은 이미 돌고 있다' && [ \"\$(jq -r .status '$q24')\" = running ] && [ -z \"\$(rows S-24)\" ]"
-tres "$mt24" toolu_s24 "\"You've hit your Fable limit · resets Dec 6, 4pm (error type rate_limit, HTTP 429)\"" true
-out="$("$VF" --criteria "$V/crit.txt" S-24 2>&1)"; rc=$?; i24b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 그 호출의 결과가 오류면 다시 부를 때 ERROR 한 줄로 닫고(닫았다고 알림) 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i24b' ] && [ '$i24b' != '$i24' ] && printf '%s' \"\$out\" | grep -qF '$i24' && printf '%s' \"\$out\" | grep -q 'ERROR로 닫았다' && [ \"\$(jq -r '.status + \" \" + .result' '$q24')\" = 'done ERROR' ] && [ \"\$(rows S-24)\" = 'ERROR ' ] && grep -q 'Fable limit' \"\$(jq -r .record '$q24')\" && [ \"\$(cat \"\$(jq -r .wt '$q24')/.herdr-owner\")\" = 'agent:$i24b' ] && [ \"\$('$VF' --status S-24)\" = NONE ]"
-check "[S-M] 그 오류가 모델의 사용 한도면 적어 두어 다음 검증이 아래 모델로 간다" "[ \"\$(cat '$HOME/.claude/herdr/model-limits/fable')\" -gt \"\$(date +%s)\" ]"
-rm -rf "${HOME:?}/.claude/herdr/model-limits"
-echo s25 >s25.txt; vcommit s25; i25="$("$VF" --criteria "$V/crit.txt" S-25 2>&1 | req_id)"; q25="$D/agent-verify/$i25.json"; mt25="$V/main25.jsonl"
-pre_json "herdr-verify $i25" herdr-verifier toolu_s25 "$mt25" >/dev/null
-tres "$mt25" toolu_s25 '[{"type":"text","text":"Agent terminated early due to an API error: 429"}]' null
-echo s25b >s25.txt; vcommit s25b; out="$("$VF" --criteria "$V/crit.txt" S-25 2>&1)"; rc=$?; i25b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 다른 패치로 부를 때도 오류로 끝난 실행 중 요청은 닫고 보류 없이 새 요청(결과 내용이 목록이고 is_error가 없어도 API 오류 문구로 알아봄)" "[ $rc -eq 8 ] && [ -n '$i25b' ] && [ '$i25b' != '$i25' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q25')\" = 'done ERROR' ] && [ \"\$(rows S-25)\" = 'ERROR ' ]"
-# 열린 요청을 확인하는 hook이 실패하면(여기서는 깨진 요청 파일) 열린 요청이 없다고 읽지 않는다: 실행 중인 검증의 worktree를 지우고 새 요청을 만들게 된다
-echo s26 >s26.txt; vcommit s26; i26="$("$VF" --criteria "$V/crit.txt" S-26 2>&1 | req_id)"; q26="$D/agent-verify/$i26.json"; mt26="$V/main26.jsonl"; w26="$(jq -r .wt "$q26")"
-pre_json "herdr-verify $i26" herdr-verifier toolu_s26 "$mt26" >/dev/null
-echo '[1]' >"$D/agent-verify/broken.json"; out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?; rm -f "$D/agent-verify/broken.json"
-n26() { ls "$D"/agent-verify/hv.worker-13.S-26.*.json | wc -l | tr -d ' '; }
-check "[S-E] 열린 요청을 확인하는 hook이 실패하면 멈춤(끝 코드 2, 실행 중인 검증의 worktree·요청 그대로, 새 요청 없음)" "[ $rc -eq 2 ] && [ \"\$(cat '$w26/.herdr-owner')\" = 'agent:$i26' ] && [ \"\$(jq -r .status '$q26')\" = running ] && [ \"\$(n26)\" = 1 ] && [ -z \"\$(rows S-26)\" ]"
-tres "$mt26" toolu_s26 '[{"type":"text","text":null}]' true
-out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?; i26b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 오류 결과의 글이 문자열이 아니어도(text null) ERROR 한 줄로 닫고 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i26b' ] && [ '$i26b' != '$i26' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q26')\" = 'done ERROR' ] && [ \"\$(rows S-26)\" = 'ERROR ' ]"
-pre_json "herdr-verify $i26b" herdr-verifier toolu_s26b "$mt26" >/dev/null; tres "$mt26" toolu_s26b '"HTTP 429"' true
-out="$("$VF" --criteria "$V/crit.txt" S-26 2>&1)"; rc=$?
-check "[S-M] 다시 부를 때 닫은 ERROR로 HERDR_VERIFY_MAX_ERRORS에 닿으면 새 요청을 만들지 않고 끝 코드 7" "[ $rc -eq 7 ] && printf '%s' \"\$out\" | grep -q '검증 도구 오류 반복' && [ \"\$(rows S-26)\" = 'ERROR ERROR ' ] && [ \"\$(n26)\" = 2 ] && [ ! -e '$w26' ]"
-# 열린 요청을 알리는 hook의 출력을 읽는 자리: bash 3.2의 here-string은 임시 파일(sh-thd-…)을 써서, 그것을 만들 수 없는 환경(쓰기를 막은
-# 샌드박스)에서는 "OPEN <ID>"가 빈 값으로 읽혔다. 그 임시 파일만 막는 샌드박스는 macOS(sandbox-exec)에서만 만들 수 있어 거기서만 본다
-# (bash 5.1부터는 작은 here-string에 임시 파일을 쓰지 않는다)
-echo s27 >s27.txt; vcommit s27; i27="$("$VF" --criteria "$V/crit.txt" S-27 2>&1 | req_id)"; q27="$D/agent-verify/$i27.json"; w27="$(jq -r .wt "$q27")"
-mt27="$V/main27.jsonl"; pre_json "herdr-verify $i27" herdr-verifier toolu_s27 "$mt27" >/dev/null
-kept27() { [ "$(cat "$w27/.herdr-owner")" = "agent:$i27" ] && [ "$(jq -r .status "$q27")" = running ] && [ "$(ls "$D"/agent-verify/hv.worker-13.S-27.*.json | wc -l | tr -d ' ')" = 1 ]; }
-SBX='(version 1)(allow default)(deny file-write* (regex #"/sh-thd-[^/]*$"))'
-if sandbox-exec -p "$SBX" /usr/bin/true 2>/dev/null; then
-  out="$(sandbox-exec -p "$SBX" "$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?
-  check "[S-G] here-string의 임시 파일을 만들 수 없는 환경에서도 열린 요청을 읽어 같은 요청을 알림(실행 중인 검증의 worktree·요청 그대로)" "[ $rc -eq 8 ] && printf '%s' \"\$out\" | grep -qF '요청 $i27 은 이미 돌고 있다' && kept27"
-fi
-mv "$AH" "$AH.real"; printf 'import os, sys\nif sys.argv[1:2] == ["pending"]:\n    print("WHAT x")\nelse:\n    os.execv(sys.executable, [sys.executable, sys.argv[0] + ".real"] + sys.argv[1:])\n' >"$AH"; chmod +x "$AH"; out="$("$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?; mv "$AH.real" "$AH"
-check "[S-E] 열린 요청을 확인하는 hook이 예상하지 못한 출력을 내면 멈춤(끝 코드 2, 실행 중인 검증의 worktree·요청 그대로)" "[ $rc -eq 2 ] && kept27"
-# jq는 단독 대리 문자를 다른 글자로 바꿔 쓰므로 JSON 이스케이프 그대로 한 줄을 쓴다
-printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s27","is_error":true,"content":"\ud800 quota"}]}}' >"$mt27"
-out="$("$VF" --criteria "$V/crit.txt" S-27 2>&1)"; rc=$?; i27b="$(printf '%s' "$out" | req_id)"
-check "[S-M] 오류 결과의 글에 UTF-8로 쓸 수 없는 문자(단독 대리 문자)가 있어도 ERROR 한 줄로 닫고 새 요청을 만듦" "[ $rc -eq 8 ] && [ -n '$i27b' ] && [ '$i27b' != '$i27' ] && [ \"\$(jq -r '.status + \" \" + .result' '$q27')\" = 'done ERROR' ] && [ \"\$(rows S-27)\" = 'ERROR ' ] && grep -q quota \"\$(jq -r .record '$q27')\""
-# 잠금: 상태를 바꾸는 호출(여기서는 시작)은 다른 호출이 요청 폴더 잠금을 쥔 동안 기다렸다가, 놓은 뒤의 상태로 판단한다
-echo s9 >s9.txt; vcommit s9; i9="$("$VF" --criteria "$V/crit.txt" S-09 2>&1 | req_id)"; q9="$D/agent-verify/$i9.json"
-python3 -c 'import fcntl, sys, time, json
-f = open(sys.argv[1] + "/.lock", "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[3], "w").close(); time.sleep(2)
-d = json.load(open(sys.argv[2])); d["status"] = "superseded"; json.dump(d, open(sys.argv[2], "w"))' "$D/agent-verify" "$q9" "$V/held" &
-wait_for . "$V/held"; o9="$(pre_json "herdr-verify $i9" herdr-verifier toolu_s9)"; wait
-check "[잠금] 잠금을 쥔 쪽이 바꾼 상태(superseded)를 보고 시작을 거부(잠금 전에 본 pending으로 시작하지 않음)" "printf '%s' '$o9' | grep -q '끝난 검증 요청' && [ \"\$(jq -r .status '$q9')\" = superseded ]"
-# 겹치는 순서: 요청 파일의 지정한 값(.model 등)을 읽은 직후(그 값을 돌려주기 전) 한 번 다른 호출을 끼워 넣는다.
-# herdr-verify는 jq_r(파일, 칸)으로 요청 값을 읽는다. PYTHONPATH의 sitecustomize가 그 읽기를 가로채고, 읽은 내용을 그대로 돌려준다
-mkdir -p "$V/racejq"
-cat >"$V/racejq/sitecustomize.py" <<'RJ'
-import builtins, io, os, re, subprocess, sys
-_open = builtins.open
-def _race(path, mode="r", *a, **k):
-    on, mark = os.environ.get("RACE_ON", ""), os.environ.get("RACE_MARK", "")
-    if on and mark and "b" in mode and "r" in mode and re.search(r"agent-verify/[^/]*\.json$", str(path)) and not os.path.exists(mark):
-        f = sys._getframe(1)
-        while f is not None and not (f.f_code.co_name == "jq_r" and f.f_locals.get("key") == on.lstrip(".")):
-            f = f.f_back
-        if f is not None:
-            data = _open(path, mode, *a, **k).read()
-            _open(mark, "w").close()
-            subprocess.run(["bash", os.environ["RACE_DO"], str(path)])
-            return io.BytesIO(data)
-    return _open(path, mode, *a, **k)
-builtins.open = _race
-RJ
-# S-G 앞에서 다시 부르는 사이 판정이 기록되면, 끝난 Agent를 부르라고 하지 않고 그 판정을 알린다
-echo s11 >s11.txt; vcommit s11; i11="$("$VF" --criteria "$V/crit.txt" S-11 2>&1 | req_id)"; pre_json "herdr-verify $i11" herdr-verifier toolu_s11 >/dev/null
-FAKE_AGENT_SAVE="$V/stop11.json" fake_agent "$i11" toolu_s11 $'지적\n판정: ISSUES'
-printf 'python3 "%s" stop <"%s"\n' "$AH" "$V/stop11.json" >"$V/race-stop.sh"; rm -f "$V/r11.mark"
-out="$(PYTHONPATH="$V/racejq" RACE_ON=.model RACE_DO="$V/race-stop.sh" RACE_MARK="$V/r11.mark" "$VF" --criteria "$V/crit.txt" S-11 2>&1)"; rc=$?
-check "[S-G] 다시 부르는 사이 끝났으면 부르라고 하지 않고 그 판정(ISSUES)을 알림" "[ -e '$V/r11.mark' ] && [ $rc -eq 1 ] && printf '%s' \"\$out\" | grep -q '\[판정\] S-11 ISSUES' && ! printf '%s' \"\$out\" | grep -q 'subagent_type' && [ \"\$(rows S-11)\" = 'ISSUES ' ]"
-# ⑤ 겹침: 작업 잠금을 기다리는 사이 [배정] 원문이 바뀌면, 잠금을 쥔 뒤 읽은 새 원문으로 요청을 만든다(옛 원문을 넘기지 않는다)
-echo s18 >s18.txt; vcommit s18; printf '[배정] S-18 x\n수용 기준: OLD-18\n' >"$V/crit18.txt"
-lk18="${XDG_CACHE_HOME:-$HOME/.cache}/herdr/verify/demo/$HERDR_ROLE-S-18.lockd"; mkdir -p "$lk18"; sleep 30 & sp=$!; echo "$sp" >"$lk18/pid"; rm -f "$V/s18.rc"
-( "$VF" --criteria "$V/crit18.txt" S-18 >"$V/s18.out" 2>&1; echo $? >"$V/s18.rc" ) &
-sleep 1; printf '[배정] S-18 x\n수용 기준: NEW-18\n' >"$V/crit18.txt"; kill "$sp"; wait "$sp" 2>/dev/null; wait_for . "$V/s18.rc"; i18="$(req_id <"$V/s18.out")"
-check "[S-A] 작업 잠금을 기다리는 사이 원문이 바뀌면 잠금을 쥔 뒤 읽은 새 원문으로 요청(프롬프트에 옛 원문 없음)" "[ \"\$(cat '$V/s18.rc')\" = 8 ] && jq -r .prompt '$D/agent-verify/$i18.json' | grep -q NEW-18 && ! jq -r .prompt '$D/agent-verify/$i18.json' | grep -q OLD-18"
-# S-F 남은 시작 전 요청은, 재배정으로 [배정] 원문이 바뀐 뒤 다시 부르면 다시 쓰지 않는다(새 원문으로 새 요청)
-echo s16 >s16.txt; vcommit s16; printf '[배정] S-16\n수용 기준: 옛 기준 OLD-16\n' >"$V/crit16.txt"
-"$VF" --criteria "$V/crit16.txt" S-16 >/dev/null 2>&1; q16="$(grep -l '"task": "S-16"' "$D"/agent-verify/*.json)"
-printf '[배정] S-16\n수용 기준: 새 기준 NEW-16\n' >"$V/crit16.txt"; out="$("$VF" --criteria "$V/crit16.txt" S-16 2>&1)"; rc=$?; i16="$(printf '%s' "$out" | req_id)"
-up16="$(pre_json "herdr-verify $i16" herdr-verifier toolu_s16 | jq -r .hookSpecificOutput.updatedInput.prompt)"
-check "[S-F] 원문이 바뀐 뒤 다시 부르면 앞 요청은 줄 없이 superseded, 새 요청의 프롬프트는 새 원문만" "[ $rc -eq 8 ] && [ \"\$(jq -r .status '$q16')\" = superseded ] && [ '$i16' != \"\$(jq -r .id '$q16')\" ] && printf '%s' \"\$up16\" | grep -q 'NEW-16' && ! printf '%s' \"\$up16\" | grep -q 'OLD-16' && [ -z \"\$(rows S-16)\" ]"
-set_env 's/^HERDR_VERIFIER_FALLBACK_TOOL=.*/HERDR_VERIFIER_FALLBACK_TOOL=/' "$P/.agents/harness.env"; export HERDR_TOOL=codex
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_errored.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_open_check.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_agent_overlap.py"
+# 뒤 절들은 검증 도구가 claude인 설정을 받고, 이 시험을 돌린 세션의 도구와 codex 폴더는 받지 않는다
+set_env 's/^HERDR_VERIFIER_TOOL=.*/HERDR_VERIFIER_TOOL=claude/' "$P/.agents/harness.env"
+unset CODEX_HOME HERDR_TOOL
 echo "== 독립 검증 판정 보호(작업 ID, 수용 기준 출처, 패치 값)"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_verify_integrity.py"
-set_env 's/^HERDR_CHECK_CMD=.*/HERDR_CHECK_CMD=/; s/^HERDR_WORKER_TOOL=.*/HERDR_WORKER_TOOL=/; s/^HERDR_WORKER_MODEL=.*/HERDR_WORKER_MODEL=/; s/^HERDR_VERIFIER_MODEL=.*/HERDR_VERIFIER_MODEL=/; s/^HERDR_VERIFIER_EFFORT=.*/HERDR_VERIFIER_EFFORT=/' "$P/.agents/harness.env"
-cd "$ROOT"; export PATH="$oldpath"; unset HERDR_ROLE HERDR_PROJECT HC_TERMINAL_ID XDG_CACHE_HOME CODEX_HOME HERDR_TOOL
 
 echo "== 받은 지시와 판정 기록"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_received_orders.py"
@@ -505,422 +284,35 @@ set_env 's/^\(HERDR_[A-Z]*_TOOL\)=.*/\1=/; s/^\(HERDR_[A-Z]*_MODEL\)=.*/\1=/; s/
 
 echo "== Codex Orchestrator 기본 Astra, 한도가 차면 Sol/high"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_codex_limit.py"
-# 감시자 절이 쓰는 codex 한도 기록: 쓴 비율(%), 재설정 시각
-CX="$WORK/cxhome"; mkdir -p "$CX/sessions/2026/12/03"
-cx_used() { printf '{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":%s,"window_minutes":10080,"resets_at":%s},"secondary":null,"credits":{"has_credits":false,"balance":"0"}}}}\n' "$1" "$2" >"$CX/sessions/2026/12/03/rollout-o.jsonl"; }
 
 echo "== Claude Orchestrator 기본 Fable/medium, 한도가 차면 Opus/high"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_claude_limit.py"
 
 echo "== 감시자"
-WD="$WORK/wstub.d"; mkdir -p "$WORK/wstub" "$WD"; WLOG="$WORK/hcw.log"; export WD WLOG
-WNL="$WORK/watch-notifications.log"; export WNL
-cat >"$WORK/wstub/herdr" <<'EOF'
-#!/usr/bin/env bash
-echo "herdr $*" >>"$WNL"
-EOF
-cat >"$WORK/wstub/notify-send" <<'EOF'
-#!/usr/bin/env bash
-echo "notify-send $*" >>"$WNL"
-EOF
-chmod +x "$WORK/wstub/herdr" "$WORK/wstub/notify-send"
-HERDR_NOTIFY=1 PATH="$WORK/wstub:$PATH" "$P/.agents/bin/herdr-notify" "격리 시험" "실제 알림 없음" >/dev/null
-check "시험 표지는 알림 설정이 1이어도 실제 전송을 차단" "[ ! -s '$WNL' ]"
-cat >"$WORK/wstub/hc" <<'EOF'
-#!/usr/bin/env bash
-echo "$*" >>"$WLOG"
-all=0; case "$*" in *--all*) all=1 ;; esac
-case "$1" in
-  run) echo '{"address":"t60"}' ;;
-  keys) printf '%s\tt\torchestrator\tclaude\tm\ts9\tclear\t\t%s\n' "$(date +%s)" "$2" >>"$HOME/.claude/herdr/handoff/demo/sessions.tsv" ;; # /clear가 적용되면 SessionStart hook이 남기는 줄
-  # 실제 hc처럼 ls는 시각·라벨을 주지 않고 get이 준다. get은 시험 파일의 그 터미널 줄에 get.json을 더한다
-  get) cat "$WD/orch.all" "$WD/orch.live" "$WD/cmd.all" "$WD/cmd.live" "$WD/all" 2>/dev/null |
-         jq -c --arg a "$2" '.terminals[] | select(.address == $a)' | jq -s -c --slurpfile x "$WD/get.json" 'add + $x[0]' ;;
-  ls) case "$*" in
-        *role=orchestrator*) [ $all = 1 ] && cat "$WD/orch.all" || cat "$WD/orch.live" ;;
-        *role=commander*) [ $all = 1 ] && cat "$WD/cmd.all" || cat "$WD/cmd.live" ;;
-        *) [ $all = 1 ] && cat "$WD/all" || echo '{"terminals":[]}' ;;
-      esac ;;
-esac
-EOF
-chmod +x "$WORK/wstub/hc"
-ms=$(($(date +%s) * 1000)); old=$((ms - 7200000))
-empty='{"terminals":[]}'
-echo "$empty" >"$WD/orch.live"; echo "$empty" >"$WD/cmd.live"; echo "$empty" >"$WD/cmd.all"
-printf '{"terminals":[{"address":"t49","state":"finished","reason":"holder_lost","created_ms":1,"finished_ms":%s},{"address":"t50","state":"finished","reason":"holder_lost","created_ms":2,"finished_ms":%s}]}\n' "$old" "$ms" >"$WD/orch.all"
-printf '{"terminals":[{"address":"t50","state":"finished","reason":"holder_lost","finished_ms":%s,"labels":{"role":"orchestrator"}},{"address":"t51","state":"finished","reason":"holder_lost","finished_ms":%s,"labels":{"role":"worker-1"}}]}\n' "$ms" "$ms" >"$WD/all"
-echo '{"argv":["env","HERDR_TOOL=claude","claude"]}' >"$WD/get.json"
-WT="$P/.agents/bin/herdr-watch"; rm -rf "$D/watch" "$D/watch.log" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; : >"$WLOG"; rm -f "$D/notify.log"
-: >"$WNL"
-wo() { env -u HERDR_VIEW_ANCHOR -u HERDR_PANE_ID PATH="$WORK/wstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --once; }
-date +%s >"$D/.orchestrator.clear-request" # 죽은 Orchestrator가 남긴 정리 요청
-wo
-check "재기동하면 이전 Orchestrator의 [CLEAR 요청]을 지움(재기동 메시지를 정리하지 않게)" "[ ! -f '$D/.orchestrator.clear-request' ]"
-check "holder_lost로 끝난 Orchestrator를 이전 도구로 재개와 함께 다시 띄움" "grep -q '^run --bg --json --outlive-parent --label role=orchestrator .*claude.*재개 — 이전 Orchestrator(t50)가 holder_lost로 끝나' '$WLOG' && grep -q 'worker-1(t51)' '$WLOG' && grep -q 'Orchestrator 자동 재기동' '$D/notify.log'"
-check "감시자 시험은 사용자 알림 명령을 실행하지 않음" "[ ! -s '$WNL' ] && awk -F'\t' '\$3 ~ /Orchestrator 자동 재기동/ { exit (\$2 != \"없음\") }' '$D/notify.log'"
-check "감시자가 다시 띄운 세션은 감시자를 또 띄우지 않음(환경 HERDR_WATCH=0이 harness.env보다 앞섬)" "[ ! -e '$D/watch/pid' ]"
-printf '{"terminals":[{"address":"t55","state":"finished","reason":"holder_lost","created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.2-astra","-c","model_reasoning_effort=\"xhigh\""]}' >"$WD/get.json"
-: >"$WLOG"; wo
-check "감시자 Codex 재기동은 이전 모델·effort를 보존" "grep -q '^run .* -m gpt-6.2-astra .*model_reasoning_effort=\"xhigh\"' '$WLOG'"
-cp "$D/watch/restarts" "$WORK/restarts.keep" 2>/dev/null || : >"$WORK/restarts.keep"; : >"$D/watch/restarts" # 아래 두 재기동이 시간당 상한에 걸리지 않게
-printf '{"terminals":[{"address":"t58","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","HERDR_REQUESTED_MODEL=","HERDR_REQUESTED_EFFORT=","codex","-m","gpt-6.2-sol","-c","model_reasoning_effort=\"high\""]}' >"$WD/get.json"
-: >"$WLOG"; CODEX_HOME="$WORK/none" wo
-check "감시자: 한도 때문에 Sol로 뜬 기본값 세션은 한도가 풀리면 Astra/medium으로 다시 띄움" "grep -q '^run .* -m gpt-6.2-astra .*model_reasoning_effort=\"medium\"' '$WLOG'"
-printf '{"terminals":[{"address":"t59","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","HERDR_REQUESTED_MODEL=","HERDR_REQUESTED_EFFORT=","codex","-m","gpt-6.2-astra","-c","model_reasoning_effort=\"medium\""]}' >"$WD/get.json"
-cx_used 97 "$(($(date +%s) + 3600))"
-: >"$WLOG"; CODEX_HOME="$CX" wo
-check "감시자: Astra 기본값 세션이 한도로 끝나면 Sol/high로 다시 띄움" "grep -q '^run .* -m gpt-6.2-sol .*model_reasoning_effort=\"high\"' '$WLOG'"
-cp "$WORK/restarts.keep" "$D/watch/restarts"
-printf '{"terminals":[{"address":"t56","state":"finished","reason":"holder_lost","created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-echo '{"argv":["env","HERDR_TOOL=codex","codex","-m","gpt-6.1-terra","-c","model_reasoning_effort=\"medium\""]}' >"$WD/get.json"
-: >"$WLOG"; wo
-check "감시자 하한 미달 모델은 재시도 없이 Commander 보고로 차단" "! grep -q '^run' '$WLOG' && [ -e '$D/watch/handled.t56' ] && grep -q '\[차단\].*Terra\|\[차단\].*terra' '$D/pending-decisions.md'"
-rm -f "$D/pending-decisions.md" "$D/watch/notified"
-printf '{"terminals":[{"address":"t57","state":"finished","reason":"exited","exit_code":7,"created_ms":5,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"
-: >"$WLOG"; wo
-check "Orchestrator 시작 실패는 하향 재기동 없이 Commander에 차단 보고" "! grep -q '^run' '$WLOG' && [ -e '$D/watch/handled.t57' ] && grep -q '\[차단\].*끝 코드 7' '$D/pending-decisions.md'"
-rm -f "$D/pending-decisions.md" "$D/watch/notified"
-: >"$WLOG"; wo
-check "같은 종료는 한 번만 처리" "! grep -q '^run' '$WLOG'"
-printf '{"terminals":[{"address":"t52","state":"finished","reason":"killed","signal":9,"created_ms":3,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
-check "hc kill은 SIGKILL로 올라가도(reason killed) 다시 띄우지 않음" "! grep -q '^run' '$WLOG'"
-printf '{"terminals":[{"address":"t54","state":"live","created_ms":5}]}\n' >"$WD/orch.all"; : >"$WLOG"; wo
-check "살아 있는 세션은 처리 끝으로 표시하지 않음" "[ ! -e '$D/watch/handled.t54' ]"
-now=$(date +%s); printf '%s\n%s\n%s\n' "$now" "$now" "$now" >>"$D/watch/restarts"
-printf '{"terminals":[{"address":"t53","state":"finished","reason":"exited","signal":9,"created_ms":4,"finished_ms":%s}]}\n' "$ms" >"$WD/orch.all"; : >"$WLOG"; wo
-check "한 시간 재기동 상한을 넘으면 띄우지 않고 알림" "! grep -q '^run' '$WLOG' && grep -q '자동 재기동 중단' '$D/notify.log'"
-rm -f "$D/watch/notified"
-printf -- '- 11-13 10:00 [승인요청] D-09 배포 승인 필요 (orchestrator)\n' >"$D/pending-decisions.md"; wo
-check "Commander가 없으면 승인 대기를 [승인요청]으로 알림" "grep -q '\[승인요청\] 1건 대기(Commander 없음)' '$D/notify.log'"
-n="$(grep -c '승인요청' "$D/notify.log")"; wo
-check "다시 알리기는 HERDR_WATCH_RENOTIFY 간격" "[ \"\$(grep -c '승인요청' '$D/notify.log')\" = $n ]"
-echo '{"terminals":[{"address":"t61","state":"live","status":"done","created_ms":9}]}' >"$WD/orch.live"; echo '{"status":{"app":"claude-code","state":"done"}}' >"$WD/get.json"
-req=$(($(date +%s) - 4000)); echo "$req" >"$D/.orchestrator.clear-request"; : >"$WLOG"
-# 요청 앞의 clear, 요청 뒤의 compact, 다른 역할의 clear는 처리로 세지 않는다
-rm -f "$D/sessions.tsv"; printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n' >"$D/sessions.tsv"
-printf '%s\tt\torchestrator\tclaude\tm\ts1\tclear\t\n%s\tt\torchestrator\tclaude\tm\ts1\tcompact\t\n%s\tt\tworker-1\tclaude\tm\ts2\tclear\t\n' "$((req - 60))" "$((req + 60))" "$((req + 60))" >>"$D/sessions.tsv"
-wo
-check "처리되지 않은 [CLEAR 요청]은 감시자가 쉬는 Orchestrator를 대신 정리" "grep -qx 'keys t61 / c l e a r enter' '$WLOG' && grep -qx 'send t61 재개' '$WLOG' && [ ! -f '$D/.orchestrator.clear-request' ]"
-# Commander가 herdr-clear 없이 직접 /clear를 쳐 표시가 남은 경우: 요청 뒤 Orchestrator의 clear 기록이 있으면 다시 정리하지 않음
-echo "$req" >"$D/.orchestrator.clear-request"; : >"$WLOG"
-printf '%s\tt\torchestrator\tclaude\tm\ts3\tclear\t\n' "$((req + 30))" >>"$D/sessions.tsv"
-wo
-check "이미 정리된 [CLEAR 요청]으로 Orchestrator를 두 번 정리하지 않고 표시를 지움" "! grep -q '^keys' '$WLOG' && ! grep -q '^send' '$WLOG' && [ ! -f '$D/.orchestrator.clear-request' ] && grep -q '이미 정리돼 지움' '$D/watch.log'"
-rm -f "$D/sessions.tsv"
-echo "$(date +%s)" >"$D/.orchestrator.clear-request"; echo '{"terminals":[{"address":"t7","state":"live"}]}' >"$WD/cmd.live"; : >"$WLOG"; wo
-check "Commander가 있고 시한 전이면 감시자는 정리하지 않음" "! grep -q '^keys' '$WLOG' && [ -f '$D/.orchestrator.clear-request' ]"
-check "HERDR_WATCH=0이면 감시자를 띄우지 않음" "[ -z \"\$(HERDR_WATCH=0 '$WT' --ensure 2>&1)\" ]"
-res="$(echo '{"source":"startup"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-check "Commander가 시작하면 전하지 못한 보고를 먼저 전하게 함" "printf '%s' \"\$res\" | grep -q '전하지 못한 보고' && printf '%s' \"\$res\" | grep -q 'pending-decisions.md'"
-# --ensure가 띄운 감시자 쪽이 부른 쪽의 $() 파이프를 쥐면 부른 쪽(herdr-session·herdr-report)이 끝나지 않는다
-PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1 | cat >/dev/null & ep=$!
-for _ in $(seq 50); do kill -0 $ep 2>/dev/null || break; sleep 0.1; done
-check "--ensure는 부른 쪽의 출력 파이프를 붙잡지 않고, pid 파일은 감시 루프를 가리킴" "! kill -0 $ep 2>/dev/null && ps -o command= -p \"\$(cat '$D/watch/pid')\" | grep -q -- '--loop'"
-wait_for . "$D/watch/loop.version"; p1="$(cat "$D/watch/pid")"
-ens() { PATH="$WORK/wstub:$PATH" XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --ensure 2>&1; }
-check "--ensure: 같은 코드로 돌면 그대로 둠" "ens | grep -q '이미 돈다' && [ \"\$(cat '$D/watch/pid')\" = $p1 ]"
-echo 0 >"$D/watch/loop.version"; ens >/dev/null
-check "--ensure: sync로 코드가 바뀌었으면 감시자를 새로 띄움" "! kill -0 $p1 2>/dev/null && [ \"\$(cat '$D/watch/pid')\" != $p1 ] && grep -q '코드가 바뀌어 감시자를 다시 띄운다' '$D/watch.log'"
-XDG_RUNTIME_DIR=/nonexistent HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" --stop >/dev/null; kill $ep 2>/dev/null
-check "감시자 전체 시험에서 사용자 알림 명령 없음" "! grep -qE 'notification show|^notify-send ' '$WNL'"
-rm -rf "$D/watch" "$D/pending-decisions.md" "$D/.orchestrator.clear-request"; unset WD WLOG
-if command -v systemd-run >/dev/null && [ -S "${XDG_RUNTIME_DIR:-/x}/bus" ] && systemctl --user show-environment >/dev/null 2>&1; then
-  check "herdr-scope: 자기 scope에서 메모리 상한을 걸고 끝 코드를 넘김" "out=\$(HERDR_SCOPE=1 '$P/.agents/bin/herdr-scope' smoke 64M -- bash -c 'cat /proc/self/cgroup; exit 7'); [ \$? -eq 7 ] && printf '%s' \"\$out\" | grep -q 'herdr-smoke-.*\\.scope'"
-fi
-check "herdr-scope: HERDR_SCOPE=0이면 그대로 실행" "[ \"\$(HERDR_SCOPE=0 '$P/.agents/bin/herdr-scope' x 1G -- echo ok)\" = ok ]"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_restart.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_waiting.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_ensure.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_silence.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_herdr_scope.py"
+rm -f "$D/sessions.tsv" # 앞 절이 만든 세션 장부를 뒤 절에 넘기지 않는다
 
 echo "== 상태 주기 조회(herdr-watch --poll)"
-PD="$WORK/pstub.d"; mkdir -p "$WORK/pstub" "$PD"; PLOG="$WORK/hcp.log"; export PD PLOG
-# Commander t7, 워커 t9. get은 status 파일의 상태를 준다
-cat >"$WORK/pstub/hc" <<'EOF'
-#!/usr/bin/env bash
-case "$1" in
-  ls) case "$*" in
-        *role=commander*) echo '{"terminals":[{"address":"t7","state":"live"}]}' ;;
-        *role=*) echo '{"terminals":[]}' ;;
-        *) echo '{"terminals":[{"address":"t7","state":"live"},{"address":"t9","state":"live"}]}' ;;
-      esac ;;
-  get) case "$2" in
-         t7) jq -nc --arg s "$(cat "$PD/t7")" '{address:"t7",state:"live",created_ms:1,labels:{role:"commander"},status:{app:"codex",state:$s}}' ;;
-         t9) jq -nc --arg s "$(cat "$PD/t9")" '{address:"t9",state:"live",created_ms:2,labels:{role:"worker-1"},status:{app:"claude-code",state:$s}}' ;;
-       esac ;;
-  send) printf '%s\t%s\n' "$2" "$3" >>"$PLOG" ;;
-esac
-EOF
-chmod +x "$WORK/pstub/hc"; echo done >"$PD/t7"; echo working >"$PD/t9"
-WT="$P/.agents/bin/herdr-watch"; PS="$D/watch/poll"; rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; : >"$PLOG"
-pw() { PATH="$WORK/pstub:$PATH" HERDR_WATCH=1 HERDR_PROJECT=demo "$WT" "$@"; }
-sent() { wc -l <"$PLOG" | tr -d ' '; }
-ci() { jq -nc --arg p "$2" '{prompt:$p}' | HERDR_ROLE="$1" HERDR_PROJECT=demo "$P/.agents/hooks/commander-input.sh"; }
-check "상태 조회: 처음엔 꺼짐" "pw --poll status | grep -q '꺼짐'"
-pon() { PATH="$WORK/pstub:$PATH" HERDR_WATCH=0 HERDR_PROJECT=demo "$WT" --poll on "$@"; } # 시험은 감시 루프를 띄우지 않는다
-out1="$(pon --idle 600 --every 0 '목표 A 전체')"; out2="$(pon --idle 600 --every 0 '목표 A 전체')"
-check "상태 조회: 켜기, 다시 켜면 설정만 바꿈(한 프로젝트에 하나)" "printf '%s' \"\$out1\" | grep -q '켰다' && printf '%s' \"\$out2\" | grep -q '이미 켜져' && [ \"\$(ls '$D/watch' | grep -c '^poll\$')\" = 1 ] && pw --poll status | grep '목표 A 전체' >/dev/null"
-check "상태 조회: 잘못된 간격은 거부" "! pon --every 5m >/dev/null 2>&1"
-set_env "s/^p_started=.*/p_started=$(($(date +%s) - 4000))/" "$PS"
-ci commander '이제 B도 해 주세요'
-check "사용자 입력 hook: 사용자가 친 글은 입력 시각을 남김" "[ -s '$D/.commander.input' ]"
-echo 1 >"$D/.commander.input"
-ci commander '<hc from="t101">[완료] A-1 끝 (orchestrator t101 · 11-22 10:00)'; ci commander '[상태 조회] 사용자 입력 없이 5분'; ci worker-1 '아무 글'
-ci commander '[차단] B-1 결정 필요 (orchestrator  · compact 0 · 11-22 10:00)'; ci commander '이전 결정은 A (commander 2026-11-22 10:00 보냄)'
-check "사용자 입력 hook: hc send로 온 보고(감쌈·herdr-report 꼬리)·herdr-tell 전달·감시자 조회·다른 역할은 세지 않음" "[ \"\$(cat '$D/.commander.input')\" = 1 ]"
-date +%s >"$D/.commander.input"; pw --once
-check "상태 조회: 사용자 입력 뒤 무입력 시간이 안 찼으면 보내지 않음" "[ \"\$(sent)\" = 0 ]"
-echo $(($(date +%s) - 700)) >"$D/.commander.input"; pw --once
-check "상태 조회: 무입력 시간이 차면 Commander에 [상태 조회]를 보냄(Orchestrator 아님)" "[ \"\$(sent)\" = 1 ] && grep -q \$'^t7\t\\[상태 조회\\] 사용자 입력 없이 11분' '$PLOG' && grep -q '첫 조회' '$PLOG' && grep -q 'Orchestrator를 깨워 상태를 묻지 않는다' '$PLOG' && grep -q 'poll done' '$PLOG'"
-pw --once 2>"$WORK/poll.err"
-check "상태 조회: 지난 조회 뒤 변동이 없으면 보내지 않음(빈 변화 목록에서 bash 3.2 셸 오류 없음)" "[ \"\$(sent)\" = 1 ] && grep -q '변동 없음 — 보내지 않음' '$D/watch.log' && ! grep -q 'unbound variable' '$WORK/poll.err'"
-printf 'epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n1\tt\tworker-1\ts\t완료\tA-1\tabc\t\n' >"$D/reports.tsv"; echo done >"$PD/t9"; pw --once
-check "상태 조회: 바뀐 것(보고, 세션 상태)을 적어 보냄" "[ \"\$(sent)\" = 2 ] && tail -n 1 '$PLOG' | grep -q 'worker-1 \\[완료\\] A-1' && tail -n 1 '$PLOG' | grep -q 'worker-1(t9) working→done'"
-echo working >"$PD/t7"; printf '2\tt\torchestrator\ts\t차단\tB-1\t\t\n' >>"$D/reports.tsv"; pw --once; pw --once
-check "상태 조회: Commander가 일하는 중이면 보내지 않고 쌓지 않음(기록도 한 번)" "[ \"\$(sent)\" = 2 ] && [ \"\$(grep -c '일하는 중이라 미룸' '$D/watch.log')\" = 1 ]"
-echo done >"$PD/t7"; pw --once
-check "상태 조회: 쉬면 미룬 변화를 보냄" "[ \"\$(sent)\" = 3 ] && tail -n 1 '$PLOG' | grep -q 'orchestrator \\[차단\\] B-1'"
-date +%s >"$D/.commander.input"; printf '3\tt\tworker-1\ts\t완료\tA-2\tabd\t\n' >>"$D/reports.tsv"; pw --once
-check "상태 조회: 새 사용자 입력은 간격을 처음부터 잼" "[ \"\$(sent)\" = 3 ]"
-echo $(($(date +%s) - 4000)) >"$D/.commander.input"; pw --once; echo $(($(date +%s) - 2000)) >"$PS.last"; pw --once
-check "상태 조회: 오래 변동이 없으면 HERDR_POLL_STALL 뒤 한 번 알림" "[ \"\$(sent)\" = 5 ] && tail -n 1 '$PLOG' | grep -q '33분째 변동 없음'"
-echo working >"$PD/t9"; : >"$D/pending-decisions.md"
-check "상태 조회: 결정 대기·쉼은 완료가 아니어서 감시자가 끄지 않음" "pw --once; [ -f '$PS' ]"
-rm -f "$D/pending-decisions.md"
-res="$(echo '{"source":"clear"}' | HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext')"
-check "상태 조회: /clear 뒤 Commander에 켜져 있음과 끝내는 법을 다시 알림" "printf '%s' \"\$res\" | grep -q '상태 주기 조회 켜짐' && printf '%s' \"\$res\" | grep -q '목표 A 전체' && printf '%s' \"\$res\" | grep -q 'poll done'"
-check "상태 조회: 목표는 알림 줄 가운데에 줄바꿈 없이 들어감" "printf '%s' \"\$res\" | grep -q '(목표: 목표 A 전체)[.] 받으면'"
-res_iso="$(echo '{"source":"clear"}' | LC_ALL=en_US.ISO8859-1 HERDR_ROLE=commander HERDR_PROJECT=demo "$P/.agents/hooks/session-start.sh" 2>&1 | jq -r '.hookSpecificOutput.additionalContext')"
-check "UTF-8이 아닌 로캘(ISO8859-1)에서도 hook의 한글 출력이 같음" "[ \"\$res_iso\" = \"\$res\" ]"
-# hook을 읽기 전에 뜬 Commander: 감시자가 대화 기록(Claude·Codex)에서 마지막 사용자 입력을 같은 규칙으로 읽는다
-iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S.000Z; }
-TR="$WORK/cmd-transcript.jsonl"; printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\tclaude\tm\ts\tstartup\t%s\n' "$TR" >"$D/sessions.tsv"
-now=$(date +%s); echo $((now - 9000)) >"$D/.commander.input"; printf '9\tt\tworker-1\ts\t완료\tA-3\tabe\t\n' >>"$D/reports.tsv"; n="$(sent)"
-{ jq -nc --arg ts "$(iso $((now - 10)))" '{type:"user",timestamp:$ts,message:{content:"그거 말고 C부터"}}'
-  jq -nc --arg ts "$(iso $((now - 5)))" '{type:"user",timestamp:$ts,message:{content:"<hc from=\"t101\">[완료] A-3"}}'
-  jq -nc --arg ts "$(iso $((now - 3)))" '{type:"user",timestamp:$ts,message:{content:[{type:"tool_result",content:"x"}]}}'; } >"$TR"
-pw --once
-check "상태 조회: hook 기록이 없어도 Claude 대화 기록의 사용자 입력으로 간격을 다시 잼(보고·도구 결과는 빼고)" "[ \"\$(sent)\" = $n ]"
-{ jq -nc --arg ts "$(iso $((now - 700)))" '{type:"user",timestamp:$ts,message:{content:"그거 말고 C부터"}}'
-  jq -nc --arg ts "$(iso $((now - 5)))" '{type:"user",timestamp:$ts,message:{content:"[상태 조회] 사용자 입력 없이 5분"}}'; } >"$TR"
-pw --once
-check "상태 조회: 기록의 마지막 사용자 입력이 무입력 시간보다 오래면 보냄" "[ \"\$(sent)\" = $((n + 1)) ]"
-printf 'epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\tcodex\tm\ts\tstartup\t%s\n' "$TR" >"$D/sessions.tsv"
-cx_user() { jq -nc --arg ts "$(iso "$1")" --arg t "$2" '{type:"response_item",timestamp:$ts,payload:{type:"message",role:"user",content:[{type:"input_text",text:$t}]}}'; }
-{ cx_user $((now - 20)) '진행상황은?'; cx_user $((now - 5)) '[차단] B-2 결정 (orchestrator t101 · compact 0 · 11-22 10:00)'; } >"$TR"
-printf '10\tt\tworker-1\ts\t완료\tA-4\tabf\t\n' >>"$D/reports.tsv"; pw --once
-check "상태 조회: Codex 대화 기록도 같은 규칙(herdr-report 꼬리는 사용자 입력 아님)" "[ \"\$(sent)\" = $((n + 1)) ]"
-rm -f "$D/sessions.tsv"
-check "상태 조회: 끝낼 때 근거가 없으면 거부" "! pw --poll done >/dev/null 2>&1 && [ -f '$PS' ]"
-n="$(sent)"; pw --poll done '최종 [완료] 확인: 조건 3/3, main 1a2b3c PASS' >/dev/null; echo $(($(date +%s) - 9000)) >"$D/.commander.input"; echo working >"$PD/t9"; pw --once
-check "상태 조회: --poll done이면 끝나고 근거를 남기며 더 보내지 않음" "[ ! -f '$PS' ] && [ \"\$(sent)\" = $n ] && grep -q \$'\tdone\t목표 A 전체\t최종 \\[완료\\] 확인' '$D/watch/poll.history' && pw --poll status | grep -q '꺼짐'"
-check "상태 조회: 사용자 입력 hook을 Claude·Codex에 등록" "jq -e '.hooks.UserPromptSubmit[].hooks[] | select(.command | endswith(\"commander-input.sh\"))' '$P/.claude/settings.json' >/dev/null && jq -e '.hooks.UserPromptSubmit[].hooks[] | select(.command | endswith(\"commander-input.sh\"))' '$P/.codex/hooks.json' >/dev/null"
-rm -rf "$D/watch" "$D/.commander.input" "$D/reports.tsv"; unset PD PLOG
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_poll_switch.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_commander_input.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_poll_sending.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_watch_poll_transcript.py"
+rm -f "$D/reports.tsv" # 앞 절이 만든 보고 장부를 뒤 절에 넘기지 않는다
 
 echo "== 넓은 패턴 kill 막기"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_guard_kill.py"
 
 echo "== 보기 패널"
-check "--here는 사용자 패널을 기준으로 넘김" "env -u HC_TERMINAL_ID HERDR_PANE_ID=w9:p1 '$S' --dry-run --here commander codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
-check "자식 세션에 기준 패널 전달" "HERDR_VIEW_ANCHOR=w9:p1 HERDR_PANE_ID=w0:p0 '$S' --dry-run worker-1 codex | grep -q 'HERDR_VIEW_ANCHOR=w9:p1'"
-check "hc 터미널 안의 --here는 기준을 만들지 않음" "! env -u HERDR_VIEW_ANCHOR HC_TERMINAL_ID=t5 HERDR_PANE_ID=w0:p0 '$S' --dry-run --here commander codex | grep -q HERDR_VIEW_ANCHOR"
-check "띄울 때 부모 Claude 세션 표지와 낡은 패널 ID를 지움" "CLAUDE_CODE_CHILD_SESSION=1 '$S' --dry-run worker-1 claude | grep -q -- '-u CLAUDE_CODE_CHILD_SESSION .*-u HERDR_PANE_ID'"
-check "지운 뒤에도 자기 compact 값은 넘김" "'$S' --dry-run worker-1 claude | grep -q 'CLAUDE_CODE_AUTO_COMPACT_WINDOW='"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_anchor.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_grid.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_view_rearrange.py"
 V="$P/.agents/bin/herdr-view"
 mkdir -p "$WORK/hstub"
-cat >"$WORK/hstub/herdr" <<'EOF'
-#!/usr/bin/env python3
-"""가짜 herdr: 탭·패널·나누기 트리를 파일(HSTATE)에 두고 pane 명령을 실제 herdr처럼 흉내 낸다.
-나누기 비율은 첫 칸의 몫이고, 새 패널의 셸은 시작 파일에 exec -a가 있으면 hc attach로 바로 바뀐다
-(zsh는 ZDOTDIR의 .zshenv, HSHELL=bash는 HOME의 .bash_profile, bash-rc는 .bashrc, sh는 셸로 남음).
-HFAIL=<정규식> 실패, HLOST 적용 뒤 응답 유실, HKILL 적용 직후 부른 실행기(HVIEW) 강제 종료(HKILLN번째).
-패널마다 앞쪽 프로세스(run)와 PID(pid)를 둔다. 같은 폴더의 가짜 ps·kill이 이 PID로 답하고, kill은 그 패널을 닫는다(프로세스가 끝나 패널이 닫힘).
-pane move, pane close(실행기가 부를 때), tab 명령은 쓰지 말아야 하므로 HBAD에 적고 실패한다. 모든 호출은 HLOG에 남는다."""
-import json, os, re, sys
-a = sys.argv[1:]
-line = " ".join(a)
-open(os.environ["HLOG"], "a").write(line + "\n")
-S = os.environ["HSTATE"]
-AREA = (0, 0, 431, 99)
-try:
-    s = json.load(open(S))
-except (OSError, ValueError):
-    s = {"n": 9, "tabs": {"w1:t1": {"label": "1", "tree": "w1:p1", "focus": "w1:p1"},
-                          "w1:t2": {"label": "2", "tree": "w1:p2", "focus": "w1:p2"}},
-         "label": {"w1:p2": "hc:worker-9"}, "run": {"w1:p2": ["hc", "attach", "t99"]}}
-fail = os.environ.get("HFAIL", "")
-if fail and re.search(fail, line):
-    print('{"error":{"message":"가짜 실패"}}', file=sys.stderr)
-    sys.exit(1)
-def opt(k):
-    return a[a.index(k) + 1] if k in a else None
-def leaves(t):
-    return [t] if isinstance(t, str) else leaves(t[2]) + leaves(t[3])
-def tab_of(p):
-    return next((t for t, v in s["tabs"].items() if p in leaves(v["tree"])), None)
-def rects(t, r):
-    if isinstance(t, str):
-        return {t: r}
-    x, y, w, h = r
-    if t[0] == "right":
-        k = int(w * t[1] + 0.5)
-        return {**rects(t[2], (x, y, k, h)), **rects(t[3], (x + k, y, w - k, h))}
-    k = int(h * t[1] + 0.5)
-    return {**rects(t[2], (x, y, w, k)), **rects(t[3], (x, y + k, w, h - k))}
-def splits(t, r):
-    if isinstance(t, str):
-        return []
-    x, y, w, h = r
-    k = int((w if t[0] == "right" else h) * t[1] + 0.5)
-    one, two = ((x, y, k, h), (x + k, y, w - k, h)) if t[0] == "right" else ((x, y, w, k), (x, y + k, w, h - k))
-    return [r] + splits(t[2], one) + splits(t[3], two)
-def rect(r):
-    return dict(zip(("x", "y", "width", "height"), r))
-def insert(t, at, p, d, ratio):
-    if t == at:
-        return [d, ratio, at, p]
-    if isinstance(t, str):
-        return t
-    return [t[0], t[1], insert(t[2], at, p, d, ratio), insert(t[3], at, p, d, ratio)]
-def remove(t, p):
-    if t == p:
-        return None
-    if isinstance(t, str):
-        return t
-    l, r = remove(t[2], p), remove(t[3], p)
-    return r if l is None else l if r is None else [t[0], t[1], l, r]
-def drop(p):
-    t = tab_of(p)
-    v = s["tabs"][t]
-    v["tree"] = remove(v["tree"], p)
-    if v["tree"] is None:
-        del s["tabs"][t]
-    elif v["focus"] == p:
-        v["focus"] = leaves(v["tree"])[0]
-def new(k):
-    s["n"] += 1
-    return f"w1:{k}{s['n'] - 1}"
-def setrun(p, argv):  # 새 프로세스: 새 PID
-    s["np"] = s.get("np", 5000) + 1
-    s["run"][p] = argv
-    s.setdefault("pid", {})[p] = s["np"]
-def done(r):
-    if c[1] not in ("list", "layout", "process-info"):
-        json.dump(s, open(f"{S}.{os.getpid()}", "w"))
-        os.replace(f"{S}.{os.getpid()}", S)
-    print(json.dumps({"result": r}))
-if os.environ.get("HLOST") and re.search(os.environ["HLOST"], line):
-    def done(r):  # 적용됐지만 응답이 오지 않음
-        json.dump(s, open(S, "w"))
-        sys.exit(1)
-if os.environ.get("HKILL") and re.search(os.environ["HKILL"], line):
-    def done(r):  # 적용된 직후 부른 실행기가 죽음
-        json.dump(s, open(S, "w"))
-        print(json.dumps({"result": r}))
-        seen = sum(bool(re.search(os.environ["HKILL"], x)) for x in open(os.environ["HLOG"]).read().splitlines())
-        if seen == int(os.environ.get("HKILLN", "1")):
-            os.kill(int(os.environ["HVIEW"]), 9)
-c = a[:2]
-if os.environ.get("HUSER") and re.search(os.environ["HUSER"], line) and not os.path.exists(S + ".user") \
-        and sum(bool(re.search(os.environ["HUSER"], x)) for x in open(os.environ["HLOG"])) == int(os.environ.get("HUSERN", "1")):
-    q = os.environ["HPANE"]
-    open(S + ".user", "w")
-    if os.environ.get("HUSERDO") == "detach":  # attach에서 빠져나온다
-        if s["run"].get(q, [""])[0].startswith("herdr-view:"):
-            drop(q)  # 실행기가 연 패널: hc attach가 셸을 대신해 돌았으므로 패널이 스스로 닫힌다
-        else:
-            setrun(q, ["sleep", "180"])  # 사용자 셸에서 직접 붙인 패널: 셸로 돌아가 다른 명령을 돌린다
-        json.dump(s, open(S, "w"))
-    else:  # 답한 뒤 그 패널을 나눠 일반 패널을 열고 ID와 rect를 남긴다
-        import atexit, subprocess
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("HUSER", "HKILL", "HFAIL", "HLOST"))} | {"HLOG": "/dev/null"}
-
-        def later():
-            import time
-            time.sleep(float(os.environ.get("HSTALL", "0")))
-            call = lambda *x: json.loads(subprocess.run([sys.argv[0], "pane", *x], capture_output=True, env=env).stdout)["result"]
-            n = call("split", q, "--direction", "right")["pane"]["pane_id"]
-            rect = next(p["rect"] for p in call("layout", "--pane", n)["layout"]["panes"] if p["pane_id"] == n)
-            open(S + ".user", "w").write(n + " " + json.dumps(rect, separators=(",", ":")))
-        atexit.register(later)
-if c == ["pane", "list"]:
-    done({"panes": [{"pane_id": p, "tab_id": t, "workspace_id": "w1", **({"label": s["label"][p]} if p in s["label"] else {})}
-                    for t, v in s["tabs"].items() for p in leaves(v["tree"])]})
-elif c == ["pane", "process-info"]:
-    p = opt("--pane")
-    done({"process_info": {"foreground_processes": [{"pid": s.get("pid", {}).get(p, 1), "argv": s["run"].get(p, ["-zsh"])}]}})
-elif c == ["pane", "layout"]:
-    v = s["tabs"][tab_of(opt("--pane"))]
-    done({"layout": {"focused_pane_id": v["focus"], "panes": [
-        {"pane_id": p, "focused": p == v["focus"], "rect": rect(r)}
-        for p, r in rects(v["tree"], AREA).items()], "splits": [{"rect": rect(r)} for r in splits(v["tree"], AREA)]}})
-elif c == ["pane", "split"]:
-    t, p = tab_of(a[2]), new("p")
-    s["tabs"][t]["tree"] = insert(s["tabs"][t]["tree"], a[2], p, opt("--direction"), float(opt("--ratio") or 0.5))
-    env = dict(a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--env")
-    shell = os.environ.get("HSHELL") or "zsh"
-    home, start = {"zsh": ("ZDOTDIR", ".zshenv"), "bash": ("HOME", ".bash_profile"), "bash-rc": ("HOME", ".bashrc")}.get(shell, ("", ""))
-    start = os.path.join(env.get(home, "/nonexistent"), start)
-    if "ZDOTDIR" in env and os.path.isfile(start) and "exec -a" in open(start).read():
-        setrun(p, [f"herdr-view:{env['HERDR_VIEW_ROLE']}/hc", "attach", env["HERDR_VIEW_ADDR"]])
-    elif shell != "zsh":
-        setrun(p, ["-" + shell.split("-")[0]])
-    done({"pane": {"pane_id": p}})
-elif c == ["pane", "rename"]:
-    s["label"][a[2]] = a[3]
-    if os.environ.get("HATT") and a[3].startswith("hc:"):
-        setrun(a[2], ["hc", "attach", "t0"])
-    done({})
-elif c == ["pane", "close"]:
-    if os.environ["HLOG"] != "/dev/null":  # 실행기는 닫지 않는다(시험 준비와 가짜 kill만 HLOG=/dev/null로 부른다)
-        open(os.environ["HBAD"], "a").write(line + "\n")
-    drop(a[2])
-    done({})
-elif c == ["pane", "run"]:
-    m = re.search(r"hc attach (\S+); exit$", a[3])
-    setrun(a[2], ["hc", "attach", m[1]] if m else a[3].split())
-    done({})
-elif c == ["pane", "move"] or c[0] == "tab":
-    open(os.environ["HBAD"], "a").write(line + "\n")
-    sys.exit(1)
-else:
-    done({})
-EOF
-chmod +x "$WORK/hstub/herdr"
-cat >"$WORK/hstub/ps" <<'EOF'
-#!/usr/bin/env python3
-"""가짜 ps -o args= -p <PID>: 가짜 herdr의 패널 프로세스(HSTATE)로 답한다. HPSGONE이면 그 프로세스가 이미 끝났다"""
-import json, os, sys
-s = json.load(open(os.environ["HSTATE"]))
-pid = int(sys.argv[sys.argv.index("-p") + 1])
-p = next((p for p, v in s.get("pid", {}).items() if v == pid), None)
-if os.environ.get("HPSGONE") or p is None:
-    sys.exit(1)
-print(" ".join(s["run"][p]))
-EOF
-cat >"$WORK/hstub/kill" <<'EOF'
-#!/usr/bin/env python3
-"""가짜 kill -TERM <PID>: 그 PID의 패널이 닫힌다(프로세스가 끝나 패널이 스스로 닫힘). HLOG에 "kill <PID> <패널>"을 남긴다.
-HFAIL·HLOST·HKILL은 가짜 herdr와 같다. HGONE이면 그사이 프로세스가 끝나 No such process."""
-import json, os, re, subprocess, sys
-pid = int(sys.argv[-1])
-s = json.load(open(os.environ["HSTATE"]))
-p = next((p for p, v in s.get("pid", {}).items() if v == pid), None)
-line = f"kill {pid} {p}"
-open(os.environ["HLOG"], "a").write(line + "\n")
-if os.environ.get("HFAIL") and re.search(os.environ["HFAIL"], line):
-    sys.exit(1)
-if os.environ.get("HGONE") or p is None:
-    print(f"kill: {pid}: No such process", file=sys.stderr)
-    sys.exit(1)
-subprocess.run([os.path.join(os.path.dirname(sys.argv[0]), "herdr"), "pane", "close", p], env=os.environ | {"HLOG": "/dev/null", "HFAIL": "", "HKILL": "", "HLOST": "", "HUSER": ""}, stdout=subprocess.DEVNULL, check=True)
-if os.environ.get("HLOST") and re.search(os.environ["HLOST"], line):
-    sys.exit(1)
-if os.environ.get("HKILL") and re.search(os.environ["HKILL"], line):
-    seen = sum(bool(re.search(os.environ["HKILL"], x)) for x in open(os.environ["HLOG"]).read().splitlines())
-    if seen == int(os.environ.get("HKILLN", "1")):
-        os.kill(int(os.environ["HVIEW"]), 9)
-EOF
-chmod +x "$WORK/hstub/ps" "$WORK/hstub/kill"
+for c in herdr ps kill; do cp "$ROOT/tests/fakes/$c-panes" "$WORK/hstub/$c"; chmod +x "$WORK/hstub/$c"; done # tests/installed_project.py의 Viewing도 이 파일을 쓴다
 export HLOG="$WORK/herdr.log" HSTATE="$WORK/herdr.json" HBAD="$WORK/herdr.bad" HOME_OLD="$HOME" HOME="$WORK/view-home"
 # 기준 w1:p1(탭 w1:t1), 다른 탭 w1:t2에 남의 hc:worker-9. 새 패널은 w1:p9부터
 vreset() { : >"$HSTATE"; : >"$HLOG"; }
@@ -953,43 +345,10 @@ ok &= not hs or max(hs) - min(hs) <= 2 and len(spans) == 1
 print(" ".join(str(len(r)) for r in rows.values()) if ok else "bad")
 PY
 }
-outside() { fh pane list | jq -c '[.result.panes[] | select(((.label // "") | startswith("hc:w-")) | not)]'; }
-vreset; view w1:p1 t7 orchestrator 2>/dev/null
-check "첫 보기 패널은 기준 오른쪽" "grep -q '^pane split w1:p1 --direction right --no-focus' '$HLOG'"
-check "보기 패널 이름과 크기를 맞추는 접속" "grep -q '^pane rename w1:p9 hc:orchestrator' '$HLOG' && [ \"\$(jq -r '.run[\"w1:p9\"] | join(\" \")' '$HSTATE')\" = 'herdr-view:orchestrator/hc attach t7' ]"
-vreset; n=0
-for want in "1" "1 1" "2 1" "2 2" "2 2 1" "2 2 2" "3 3 1" "3 3 2" "3 3 3"; do
-  n=$((n + 1)); view w1:p1 "t$n" "w-$n" >/dev/null 2>&1; rc=$?
-  check "보기 패널 ${n}개는 바둑판($want)" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '$want' ]"
-done
-check "다른 탭의 보기 패널과 기준 패널은 옮기지 않음" "! grep -qE '^kill .* (w1:p1|w1:p2)$' '$HLOG' && [ \"\$(fh pane layout --pane w1:p1 | jq '[.result.layout.panes[] | select(.pane_id == \"w1:p1\") | .rect.width][0]')\" = 216 ]"
-check "옮긴 패널의 라벨과 포커스 유지" "[ \"\$(fh pane list | jq '[.result.panes[] | select(.tab_id == \"w1:t1\" and ((.label // \"\") | startswith(\"hc:w-\")))] | length')\" = 9 ] && ! grep -E '^pane split' '$HLOG' | grep -qv -- '--no-focus'"
-vreset; open_views 4; : >"$HLOG"; view w1:p1 t3 w-3 2>/dev/null; rc=$?
-check "같은 역할의 보기 패널이 있으면 만들지 않고, 이미 바둑판이면 닫지 않음" "[ $rc -eq 0 ] && ! grep -qE '^(pane split|kill)' '$HLOG'"
-for k in 1 2 3 4; do
-  vreset; open_views 4; fh pane close "$(vpane w-$k)" >/dev/null; view w1:p1 t5 w-5 2>/dev/null
-  check "2x2에서 ${k}번째를 닫고 새로 열면 다시 2x2" "[ \"\$(grid)\" = '2 2' ]"
-done
+vreset; view w1:p1 t7 orchestrator 2>/dev/null # 뒤 검사는 보기를 연 적이 있는 HOME에서 시작한다
 others() { fh pane layout --pane w1:p1 | jq -c --argjson v "$(fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .pane_id]')" '[.result.layout.panes[] | select(.pane_id as $i | $v | index($i) | not)]'; }
-vreset; open_views 4; fh pane split w1:p1 --direction down >/dev/null; before="$(outside)$(others)"; view w1:p1 t5 w-5 2>/dev/null; rc=$?
-check "보기 패널 밖의 라벨 없는 패널은 자리·크기까지 그대로" "[ $rc -eq 0 ] && [ \"\$(outside)\$(others)\" = '$before' ] && [ \"\$(grid)\" = '2 2 1' ]"
-vreset; open_views 4; fh pane split "$(vpane w-2)" --direction down >/dev/null; before="$(outside)$(others)"; : >"$HLOG"; out="$(view w1:p1 t5 w-5 2>&1)"; rc=$?
-check "보기 패널 사이에 낀 라벨 없는 패널이 있으면 열기만 하고 옮기지 않아 그 패널의 자리·크기가 그대로" "[ $rc -eq 0 ] && [ -n \"\$(vpane w-5)\" ] && [ \"\$(outside)\$(others)\" = '$before' ] && ! grep -q '^kill' '$HLOG' && printf '%s' \"\$out\" | grep -q '다시 놓지 않는다'"
-vreset; open_views 1; x="$(fh pane split "$(vpane w-1)" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-2 >/dev/null; mark "$x" w-2; fh pane split "$(vpane w-1)" --direction right >/dev/null; fh pane split "$x" --direction right >/dev/null; x="$(fh pane split "$x" --direction down | jq -r .result.pane.pane_id)"; fh pane rename "$x" hc:w-3 >/dev/null; mark "$x" w-3; before="$(others)"; view w1:p1 t4 w-4 2>/dev/null
-check "겉으로 사각형을 이뤄도 나누기가 다른 패널과 섞여 있으면 옮기지 않음" "[ \"\$(others)\" = '$before' ]"
-vreset; open_views 4; x="$(vpane w-2)"; : >"$HLOG"; view "$x" t9 w-9 2>/dev/null; view "$x" t8 w-8 2>/dev/null
-check "기준 패널이 hc: 라벨이어도 옮기지 않음" "! grep -qE \"^kill .* $x\$\" '$HLOG' && [ -n \"\$(vpane w-8)\" ]"
-: >"$HLOG"; view "$x" t2 w-2 2>/dev/null
-check "기준 패널과 같은 역할이면 또 만들지 않음" "! grep -q '^pane split' '$HLOG'"
 mkdir -p "$WORK/hcall2"
-cat >"$WORK/hcall2/hc" <<'EOF'
-#!/usr/bin/env bash
-# 가짜 hc: demo 프로젝트에 w-1..w-$HCN(주소 t1..)
-case "$1" in
-  ls) jq -nc --argjson n "$HCN" '{terminals: [range(1; $n + 1) | {address: "t\(.)"}]}' ;;
-  get) echo "{\"labels\":{\"role\":\"w-${2#t}\"}}" ;;
-esac
-EOF
+cp "$ROOT/tests/fakes/hc-numbered" "$WORK/hcall2/hc"
 chmod +x "$WORK/hcall2/hc"
 alln() { HCN="$1" HERDR_PROJECT=demo HERDR_VIEW_ANCHOR=w1:p1 PATH="$WORK/hcall2:$WORK/hstub:$PATH" "$V" --all; }
 roles() { fh pane list | jq -c '[.result.panes[] | select((.label // "") | startswith("hc:w-")) | .label] | sort'; }
@@ -998,8 +357,6 @@ rect() { fh pane layout --pane w1:p1 | jq -c --arg x "$1" '.result.layout.panes[
 # 세로로만 쌓인 4개. 다섯 번째를 열려면 닫고 다시 나눠야 한다
 stack() { local i; vreset; open_views 1; for i in 2 3 4; do addview "$(vpane w-1)" down "w-$i"; done; : >"$HLOG"; }
 kept() { fh pane list | jq -c '[.result.panes[] | select(.pane_id == "w1:p1" or .tab_id != "w1:t1")]'; rect w1:p1; }
-stack; b4="$(kept)"; alln 5 2>/dev/null; rc=$?
-check "닫고 다시 나눠 바둑판, 모든 역할이 원래 세션에 다시 붙음" "[ $rc -eq 0 ] && [ \"\$(grid)\" = '2 2 1' ] && [ \"\$(kept)\" = '$b4' ] && [ \"\$(jq -c '. as \$s | [.tabs[\"w1:t1\"].tree | .. | strings | select((\$s.label[.] // \"\") | startswith(\"hc:w-\")) | select(\$s.run[.][1:] != [\"attach\", \"t\" + \$s.label[.][5:]])] | length' '$HSTATE')\" = 0 ]"
 # 표지 없는 hc: 패널(직접 붙인 hc attach, 표지 없는 옛 보기, 이름만 남은 셸, 껍데기 hc로 표지가 사라진 것)이 하나라도 있으면
 # 닫기가 필요한 재배치(4→5)를 하지 않는다: 어느 패널도 닫거나 열지 않고(ID·rect·프로세스 그대로) 알린다
 whole() { fh pane list | jq -c .result; fh pane layout --pane w1:p1 | jq -c .result; jq -c '[.run, .pid]' "$HSTATE"; }
@@ -1185,7 +542,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_view_anchor.py|test_view_grid.py|test_view_rearrange.py|test_watch_restart.py|test_watch_waiting.py|test_watch_ensure.py|test_watch_silence.py|test_herdr_scope.py|test_watch_poll_switch.py|test_commander_input.py|test_watch_poll_sending.py|test_watch_poll_transcript.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

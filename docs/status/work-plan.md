@@ -1,6 +1,6 @@
 # 작업 계획
 
-갱신: 2026-12-27T06:00:00+09:00
+갱신: 2027-01-01T03:11:01+09:00
 
 ## 시작 계약: PR 리뷰 절차 추가 (2026-12-27T02:40:00+09:00)
 
@@ -27,6 +27,39 @@
 | PRREV-03 | pr-review | 구현 PR의 실제 경로: 026235e 일반 push, PR 생성, `herdr-review`의 실제 codex 리뷰, (반려면 수정·재리뷰), 승인, 병합 전 최종 검토, 병합, 메인 체크아웃 맞추기 | 완료 조건 7. 단계마다 실제 명령과 출력 | PRREV-02, 별도 리뷰 주체의 자격 증명(없으면 PR에 남기는 단계에서 `[차단]`) | 없음(원격의 브랜치와 PR) |
 | PRREV-04 | pr-review | 이 프로젝트 적용(경량): `.agents` 사본 sync, `.agents/harness.env`에 `HERDR_MERGE_MODE=pr`과 PR 에이전트 칸, 상태 문서를 실어 새 절차의 PR로 병합 | 완료 조건 8의 뒷부분. sync 뒤 `.agents/bin`이 `core/bin`과 같다 | PRREV-03 병합 | `.agents/harness.env`, `docs/status` |
 
+## 시작 계약: taffice-neo 하네스 반영 (2026-12-28T21:32:00+09:00)
+
+- 목표(사용자 2026-12-28, Commander 전달 21:26): taffice-neo가 자기 사본에 더한 15항목과 새 제안 6개를 항목마다 검토해 받음·고쳐서 받음·받지 않음을 정하고, 받는 것을 원본에 넣는다. 급한 것은 가의 1~4. 판정: [항목별 판정](../progress/2026-12-28T21-31-00+0900--taffice-neo-upstream.md).
+- 완료 조건: 판정에서 받기로 한 항목마다 (1) 새 설정이 비었거나 0일 때 c6e0572와 같게 움직임을 시험이 고정하고 (2) 켰을 때의 행동을 새 시험이 확인하고 (3) 결함 고침은 고치기 전 재현 출력이 있고 (4) 독립 검증 PASS 뒤 로컬 main에 들어간다. 로컬 main HEAD의 전체 `tests/smoke.sh` 실패 0. 사용자 결정 항목(CHK-SPEC 승인)은 결정대로 처리됐다. 12가·14는 받지 않는다(사용자 결정 2026-12-28 21:33). 사용자 승인 뒤 push하고 `~/.claude/herdr/handoff/taffice-neo/harness-update.md`를 쓴다.
+- 허용 범위: `core/`, `templates/harness.env`, `README.md`·`docs/policy`·`docs/service-plan`의 해당 설명, `tests/`의 새 시험·가짜, `docs/progress`. taffice-neo 저장소는 읽기만. taffice-neo의 값·경로·언어 도구를 원본에 넣지 않는다. 무거운 시험은 공용 대기열로만 돌린다. 워커는 둘까지. `.agents/` 사본, SMOKE-PY 작업, 원격 push·sync·[하네스 수정판] 전달(사용자 승인 뒤)은 하지 않는다.
+- 탈출 조건: 항목이 "비우면 지금과 같게"를 지킬 수 없거나, 결함이 재현되지 않거나(그 항목은 다시 판정), 재배정 2번과 재계획 뒤에도 통과하지 못하면 보고한다.
+
+| 작업 ID | 묶음 | 내용 | 수용 기준 | 의존 | 바꿀 파일·모듈 |
+| --- | --- | --- | --- | --- | --- |
+| CHK-SPEC | chk | 가-1·2(묶음 검사, 검사 정책)의 스펙: 설정 이름, 기록 낱말, 관문이 통과로 보는 것, 프로젝트 명령과의 계약(문서) | 사용자 승인 | 없음 | `docs/service-plan` |
+| CHK-03 | chk | 가-3 문서만·주석만, `!` 제외, 라-6 안내 | 완료 조건 | PERM-01 첫 [완료] | `core/bin/herdr-check`·`herdr-report`, 템플릿 |
+| CHK-04 | chk | 가-4 실행별 임시 자리(새 설정 이름), 라-2 /tmp 쓰기 확인 | 완료 조건 | CHK-03 | `herdr-check`·`herdr-verify`·`herdr_lib.py`·`herdr-clean` |
+| CHK-01 | chk | 가-1 묶음 검사 | 스펙의 수용 기준 | CHK-SPEC 승인, CHK-04 | `herdr-check`·`herdr-report`·`herdr-flow`, 스킬 문서 |
+| CHK-02 | chk | 가-2 검사 정책 | 스펙의 수용 기준 | CHK-01 | 같음 |
+| CHK-05 | chk | 나-5 병합 뒤 검사 하나만, 나-11 지워진 cwd | 완료 조건(재현 먼저) | CHK-02 | `herdr-report`·`herdr-detach`, `orchestrator.md` |
+| CHK-07 | chk | 나-7 뒤 실행 보고 다시 보내기(전달 기록은 넣지 않음) | 완료 조건(재현 먼저) | CHK-05 | `herdr-report` |
+| CHK-06 | chk | 나-6 앞 로그 남김, 라-4 대기 시간 기록. 덧붙임(Commander 12-28 23:03 전달, taffice-neo): 영향·좁은 검사 명령 안에서 `herdr-queue run`을 여러 번 부르면 대기 시간이 `HERDR_CHECK_TIMEOUT`에 들어가 코드와 무관하게 FAIL이 된다(taffice-neo f3434d243, 2시간 42분 대기 뒤 끊김). 원본에 같은 길이 있는지 재현 먼저, 있으면 대기 시간을 제한에서 빼는 것을 검토. CHK-01·02 배정문에도 이 길을 알린다. 근거(읽기만): `/home/revm/codejobs/projects/taffice-neo/docs/harness-errors/2026-12-28-repeated-stalls.md` ② 절 | 완료 조건 | CHK-07 | `herdr-check`·`herdr-report`·`herdr_lib.py` |
+| WATCH-01 | perm-renotify | 라-1 워커의 비정상 종료를 Orchestrator에 알림 | 완료 조건(hc가 이미 알리는지 먼저 확인) | PERM-01 | `herdr-watch` 또는 `herdr-end-report` |
+| VQ-01 | vq | 나-8 대기열이 움직이면 검증을 끊지 않음, 나-10 supersede 범위. 추가(Commander 12-28 23:46 전달, taffice-neo, 판정 미정): 독립 검증 서브에이전트가 무거운 시험을 검사 대기열 밖에서 직접 돌렸다(BATCH-1228 298771283, 원인은 그쪽 추정: '시험은 대기열 안에서만'이 검증자 지시문에 없음). 배정 때 원본의 검증 지시문·hook에 같은 자리가 있는지 먼저 확인하게 하고, 받음·고쳐서 받음·받지 않음을 정한다(후보: 검증 지시문에 규칙 넣기 또는 대기열 밖 실행 막기) | 완료 조건 | WATCH-01(같은 워커) | `herdr-verify`·`herdr-queue`·`verify-agent.py` |
+| CLEAN-01 | vq | 라-3 끝난 세션 임시 폴더를 후보로 보여 주기만 | 완료 조건 | VQ-01, CHK-04(같은 파일) | `herdr-clean` |
+| DOC-13 | doc | 다-13 고침 순환 규칙을 있는 규칙에 합침 | 문서 대조 | 없음(경량) | `core/skills`, `herdr-verify` 검증 지시문 |
+
+## 시작 계약: 오래 뜬 권한 창 다시 알리기 (2026-12-28T21:20:00+09:00)
+
+- 목표(사용자 2026-12-28): 세션의 권한 창이 오래 떠 있으면 하네스가 Orchestrator에 다시 알려 관문이 조용히 멈추지 않게 한다. 근거: [하네스 오류 기록](../harness-errors/2026-12-28T09-54-22+0900--verifier-agent-permission-prompt.md). 권한 창이 왜 떴는지(원인)는 다루지 않는다.
+- 완료 조건: (1) 프로젝트 워커의 hc 상태가 권한 창(`kind=permission`·`state=blocked`)으로 정한 시간 넘게 이어지면 감시자가 Orchestrator에 알림을 보내고, 풀릴 때까지 정한 간격으로 다시 보낸다. (2) 정한 시간 안에 풀린 창, 권한 창이 아닌 상태, 간격이 지나지 않은 때에는 보내지 않는다. (3) Orchestrator가 없으면 사용자 알림으로 간다. (4) 받은 Orchestrator가 할 일이 역할 지침에 적혀 있다. (5) 이 기계(Ubuntu)의 전체 `tests/smoke.sh` 실패 0, 독립 검증 PASS 뒤 로컬 main 병합. (6) 실제 hc 터미널의 권한 창 상태에서 알림이 실제 Orchestrator 역할 터미널에 닿는 것을 확인하거나, 못 하면 미확인으로 적는다.
+- 허용 범위: `core/`(감시자와 그 지침·스킬 문서), `templates/harness.env`, `README.md`·`docs/policy`의 해당 설명, `tests/`의 새 시험, 이 작업의 `docs/progress`. 권한 창을 하네스가 대신 누르지 않는다(승인도 거절도). `.agents/` 설치 사본, SMOKE-PY 작업(다른 기계에서 진행 중일 수 있음), 원격 push(사용자 승인 뒤), `harness sync`(사용자 승인 뒤)는 하지 않는다.
+- 탈출 조건: hc가 권한 창 상태나 그 시작 시각을 감시자가 읽을 수 있는 꼴로 주지 않거나, 재배정 2번과 재계획 뒤에도 통과하지 못하면 근거와 함께 보고한다.
+
+| 작업 ID | 묶음 | 내용 | 수용 기준 | 의존 | 바꿀 파일·모듈 |
+| --- | --- | --- | --- | --- | --- |
+| PERM-01 | perm-renotify | 감시자(`core/bin/herdr-watch`)에 살피는 것 하나 추가: 오래 뜬 권한 창을 Orchestrator에 알리고 다시 알림. 설정 칸, 역할 지침·메시지 표, 시험 | 완료 조건 전부(등급 일반, 독립 검증) | 없음 | `core/bin/herdr-watch`, `core/`의 스킬 문서, `templates/harness.env`, `README.md`, `tests/`의 새 시험·가짜, `docs/progress` |
+
 ## 시작 계약: smoke 점진적 Python 이식 (2026-12-22T15:30:00+09:00)
 
 - 목표(사용자 2026-12-22): `tests/smoke.sh`(약 3,400줄)의 복잡한 시험 로직을 단계적으로 Python 시험으로 옮긴다. 한 번에 다 옮기지 않는다.
@@ -50,8 +83,14 @@
 | SMOKE-PY-11(완료 a4355fd) | smoke-py | 독립 검증 서브에이전트 절의 가운데 부분 이식(행 번호는 c6eeae0의 `tests/smoke.sh`): 256행~496행(검사 45개. 판정 줄 없음·[배정] 원문 없음, 실행 시간 제한, 자손 회수, timeout 없는 기계, 앞 기록 자르기, 도구 한도·대체 도구·모델 한도, 디스크 가드, 검증 설정). 판정 보호 절(8개)은 뒷부분이 남긴 상태에 기대지 않으면 함께 옮겨도 됨. 8·9단계 시험의 "긴 한도를 넘겨도 다시 본다" 세 곳(`test_merge_mode` in_time, `test_clear_waits` assert_ends_within·assert_clears)을 10단계 VerifyCase처럼 고침. 컨테이너 자원 상한(메모리 2500m·pids 1500·동시 5개), 원문 옛 절과 견주기, 조건 빼기 변형, 부를 때의 상태 견주기, 훑기 예산 6시간 | 완료 조건 전부 | SMOKE-PY-10 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/`, `tests/test_merge_mode.py`·`tests/test_clear_waits.py`(그 세 곳만) |
 | SMOKE-PY-12(완료 495e190) | smoke-py | 독립 검증 서브에이전트 절의 내장 Agent 부분 앞쪽 이식(행 번호는 a4355fd의 `tests/smoke.sh`): 264행~380행(11단계 워커가 센 수 28개. 내장 Agent 요청 만들기·hook·기록, [완료] 관문, 공백 든 기록 경로, 경량 배정 거절). 컨테이너 자원 상한(메모리 2500m·pids 1500·cpus 8·동시 5개), `herdr-verify:311`·313 변형 제외와 깊이 상한, 도구는 임시 사본에서만 git 쓰기, 원문 옛 절과 견주기, 훑기 예산 6시간 | 완료 조건 전부 | SMOKE-PY-11 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
 | SMOKE-PY-13(완료 4c4224f) | smoke-py | 독립 검증 서브에이전트 절의 내장 Agent 부분 가운데 이식(행 번호는 495e190의 `tests/smoke.sh`): 309행~387행(12단계 워커가 센 수 19개. 대체로 넘어간 claude, 뒤에서 도는 검증의 보류, 쓸 수 없을 때 보류, 요청 수명, 앞 판 증거 형식, 다시 부름). 자원 상한과 git 규칙은 12단계와 같고, 지연 훑기는 처음부터 3초·변형 하나의 시간 상한, 12단계 기록의 `hc.log` 줄 바로잡기 | 완료 조건 전부 | SMOKE-PY-12 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-14 | smoke-py | 독립 검증 서브에이전트 절의 내장 Agent 부분 뒤쪽 앞 이식(행 번호는 4c4224f의 `tests/smoke.sh`): 338행~427행(13단계 워커가 센 수 21개. 요청 상태 표의 남은 칸 S-B·S-D·S-F·S-J·S-L, 수명이 지난 요청, herdr-clean, 판정 줄 없이 멈춘 에이전트, SubagentHandback). 자원 상한과 git 규칙은 앞 단계와 같고, 지연 훑기는 자주 지나는 줄을 빼고 표본을 넓힘, 13단계 기록의 한계에 공백 줄 한 줄, 커밋 전 이미 있던 줄이 바뀌지 않았는지 확인 | 완료 조건 전부 | SMOKE-PY-13 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
-| SMOKE-PY-15 이후 | smoke-py | 후보(13단계 워커 제안, 행 번호는 4c4224f): 15단계 = 428~524행(macOS 14·Ubuntu 13개, 오류로 끝난 호출·깨진 요청·잠금 순서. 끝나면 이 절의 셸 준비를 지움). 그 뒤 감시자·상태 주기 조회, 보기 패널(132개) | | SMOKE-PY-14 | |
+| SMOKE-PY-14(완료 a94a1ae) | smoke-py | 독립 검증 서브에이전트 절의 내장 Agent 부분 뒤쪽 앞 이식(행 번호는 4c4224f의 `tests/smoke.sh`): 338행~427행(13단계 워커가 센 수 21개. 요청 상태 표의 남은 칸 S-B·S-D·S-F·S-J·S-L, 수명이 지난 요청, herdr-clean, 판정 줄 없이 멈춘 에이전트, SubagentHandback). 자원 상한과 git 규칙은 앞 단계와 같고, 지연 훑기는 자주 지나는 줄을 빼고 표본을 넓힘, 13단계 기록의 한계에 공백 줄 한 줄, 커밋 전 이미 있던 줄이 바뀌지 않았는지 확인 | 완료 조건 전부 | SMOKE-PY-13 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-15(완료 132aac1) | smoke-py | 독립 검증 서브에이전트 절의 남은 셸 검사 이식(행 번호는 a94a1ae의 `tests/smoke.sh`): 382행~478행(14단계 워커가 센 수 macOS 14·Ubuntu 13개. S-M 오류로 끝난 호출, 깨진 요청, 잠금 순서). 옮긴 뒤 이 절의 셸 준비(250~381행)를 읽는 셸 검사가 없으므로, 절 끝의 상태를 옛 판과 견준 뒤 뒤 절이 읽는 것만 만드는 준비로 줄인다. 14단계 검증자의 지적 둘(refused 이름 겹침, swapbin codex 글 중복)도 고친다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-14 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-16(완료 45996b6) | smoke-py | 감시자 절 이식(행 번호는 132aac1의 `tests/smoke.sh`): 293행 `== 감시자`부터 412행까지(15단계 워커가 센 수 약 26개. herdr-watch --once·--ensure, herdr-scope). 15단계에서 넘어온 두 가지(`test_verify_agent_fallback.py:63`의 swapbin 글 사본, 15단계 기록의 문장)도 고친다. 옛 검사가 날 출력·파일 글에서 찾던 것은 새 시험도 날 글에서 찾는다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-15 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-17(완료 a6b566c) | smoke-py | 상태 주기 조회 절 이식(행 번호는 45996b6의 `tests/smoke.sh`): 301행 `== 상태 주기 조회(herdr-watch --poll)`부터 384행까지(check 줄 23개. herdr-watch --poll의 알림·다시 알리기, Commander 입력 시각, 대화 기록에서 마지막 사용자 입력 읽기). 16단계에서 넘어온 것: 쓰는 곳 없는 `CX`·`cx_used`·`codex_first`·`REFUSED` 지우기, 앞 단계 도우미가 `PWD`를 맞추지 않는 것의 영향 조사(고치는 것은 조사 결과를 보고 따로 정함). 새 시험 준비의 `harness.env`가 옛 절이 받던 것과 한 줄도 다르지 않은지 diff로 본다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-16 | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-PWD(완료 062f7c1) | smoke-py | 앞 단계 시험 도우미의 구멍 고침: `tests/installed_project.py`의 LauncherCase.session과 CheckCase.spawn이 작업 폴더를 바꿔 명령을 부를 때 `PWD` 환경 변수도 맞춘다(17단계 조사: 이 도우미를 쓰는 47파일 486항목이 `core/lib/herdr_lib.py`의 pwd() None 고장을 22항목만 잡고, 맞추면 298항목). 이미 있는 시험의 단언은 바꾸지 않는다. 가짜를 거치지 않은 `hc ls` 호출이 어느 시험인지도 찾는다(고침은 결과를 보고 정함) | 두 OS 전체 smoke 수 그대로·실패 0, 고장에서 잡는 항목이 줄지 않음, 독립 검증 PASS, 병합·push. 12-28 05:50 Orchestrator가 다시 정함: "잡는 항목이 줄지 않음"은 PWD가 맞을 때의 고장과 값을 쓰는 자리의 고장으로 재고, PWD가 어긋났을 때만의 고장(D1)은 줄어든 항목이 고친 뒤 pwd() None 고장에서 같은 이름으로 잡히는지와 옛 셸 절이 그 갈래를 0으로 잡았는지로 잰다(배정문의 결함, decisions.tsv) | SMOKE-PY-17 | `tests/installed_project.py`, `docs/progress` |
+| SMOKE-PY-ISO(완료 657a020) | smoke-py | PWD 조사에서 나온 시험 구멍을 `tests/` 안에서 고침: (가) `tests/test_assign_gate.py` 세 항목이 띄운 herdr-requeue가 시험 뒤에 남아 진짜 hc를 부르는 것 (나) `core/lib/herdr_lib.py`의 pwd()가 PWD가 어긋났을 때 가는 갈래를 겨냥한 시험 추가(D1·D2) (다) 도우미를 거치지 않는 `bin/harness` 호출이 실제 HOME으로 도는지 조사하고 시험 쪽에서 고침. `core/`·`bin/`은 바꾸지 않는다 | 시험이 끝난 뒤 남은 프로세스 0·진짜 hc 호출 0(test_call_contract의 뜻한 호출 제외), D1·D2 고장을 새 시험이 잡음(고치기 전 D2 0항목), 두 OS 전체 smoke 실패 0·이미 있던 항목의 이름·결과 같음, 독립 검증 PASS, 병합·push. 12-28 10:07·10:12 Orchestrator가 다시 정함: 범위에 `tests/test_guard_kill.py`·`tests/test_role_guard.py`를 더함(단독 실행 때 실제 HOME의 notify.log에 쓰고 진짜 herdr를 부름), "잡던 고장을 그대로 잡는다"는 앞 단계 기록의 뮤테이션 24가지(고치기 전 판이 잡는 것은 1가지)와 배정 관문·herdr-requeue를 겨냥해 만든 고장으로 잰다, bin/harness 실제 HOME 호출은 4건만 고친다(decisions.tsv) | SMOKE-PY-PWD | `tests/`, `docs/progress` |
+| SMOKE-PY-18 | smoke-py | 보기 패널 절의 앞부분 이식(행 번호는 657a020의 `tests/smoke.sh`, 657a020과 같다): 308행 `== 보기 패널`부터 588행까지(17단계 워커가 센 수 29개). 먼저 셸 안의 가짜 herdr·hc·ps·kill을 `tests/fakes`로 꺼내 남은 셸 절과 새 시험이 함께 쓰게 한다(다른 커밋). 남는 뒷부분(589행~748행)이 받는 상태를 같게 유지. 도우미는 작업 폴더와 PWD를 함께 맞추고, 시험이 띄운 프로세스를 끝나기 전에 거두며, 임시 HOME으로 돈다. 자원 상한과 git 규칙은 앞 단계와 같음 | 완료 조건 전부 | SMOKE-PY-ISO | `tests/smoke.sh`, 새 Python 시험, `tests/installed_project.py`, `tests/fakes/` |
+| SMOKE-PY-19 이후 | smoke-py | 후보(17단계 워커 제안, 행 번호는 a6b566c): 19 = 589~656행 44개(표지 없는 패널, 끼어듦), 20 = 657~748행 59개(시작 파일, 실패·유실·강제 종료 뒤 복원, --all). 그 뒤 smoke.sh에 남는 셸이 설치·갱신 준비와 py_tests 호출뿐인지 확인하고 시작 계약의 끝을 사용자에게 보고 | | SMOKE-PY-18 | |
 
 ## 시작 계약: 셸 → Python 이식 (2026-12-15T12:24:17+09:00)
 

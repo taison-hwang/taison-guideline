@@ -152,7 +152,7 @@ class SettingsTest(installed.LauncherCase):
 
     def test_orchestrator_guide(self):
         """Orchestrator 문서: 설정 값은 인자로 바꾸지 않음"""
-        self.assertIn("올리지 않는다. 다른 값을 적으면 실행기가 거부한다", read(installed.project / AUTOPILOT / "references/orchestrator.md"))
+        self.assertIn("올리지 않는다. 다른 값을 적으면 실행기가 거부한다", read(installed.project / AUTOPILOT / "references/orchestrator-models.md"))
 
     def test_skill_example(self):
         """SKILL 예시에 effort 인자 없음"""

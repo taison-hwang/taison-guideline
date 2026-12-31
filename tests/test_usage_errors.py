@@ -70,7 +70,7 @@ class RepeatedErrorTest(unittest.TestCase):
 
     def test_orchestrator_is_told(self):
         """Orchestrator는 완료 선언 때 되풀이 오류를 봄"""
-        reference = installed.project / ".agents/skills/running-herdr-autopilot/references/orchestrator.md"
+        reference = installed.project / ".agents/skills/running-herdr-autopilot/references/orchestrator-finish.md"
         self.assertIn("herdr-usage --errors --since", reference.read_text(encoding="utf-8"))
 
     def test_since(self):

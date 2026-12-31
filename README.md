@@ -82,6 +82,10 @@ HERDR_CHECK_FILE_CMD="npx eslint --no-warn-ignored {files}"        # 고친 파�
 HERDR_CHECK_TIMEOUT=3600                                           # 실행 시간 제한(초). 대기열 대기는 세지 않는다. 넉넉하게
 HERDR_CHECK_SKIP_PATHS="docs/* *.md"                               # 이것만 바뀌었으면 앞 PASS를 이어받는다(비우면 안 함)
 HERDR_CHECK_AFFECTED_CMD="scripts/affected-check.sh {files}"       # 바뀐 파일에 영향받는 검사만(영향 검사). 끝 코드 4면 전체 검사
+HERDR_CHECK_NARROW_CMD="scripts/narrow-check.sh {files}"           # 묶음 검사를 쓸 때만: 작업마다 도는 좁은 검사. 비우면 쓰지 않음
+HERDR_CHECK_SCOPE_CMD="scripts/scope-check.sh {files}"             # 묶음과 병합 뒤에 전체 대신 고른 범위만(범위 검사). 비우면 전체 검사
+HERDR_CHECK_DOCS_LIGHT=1                                           # 건너뛸 경로만 바뀐 작업의 [완료]는 빠른 파일 검사만(비우면 안 함)
+HERDR_CHECK_COMMENT_ONLY_CMD="scripts/comment-only.sh {base} {files}" # 주석만 바뀌었는지 가리는 명령. 끝 코드 0이면 가벼운 단계만
 HERDR_LIGHT_MAX_LINES=150                                          # 경량 작업의 바뀐 줄 상한. 넘으면 전체 검사
 HERDR_LIGHT_DENY_PATHS="migrations/* */auth/*"                     # 바꾸면 경량으로 볼 수 없는 경로
 ```
@@ -97,10 +101,13 @@ HERDR_LIGHT_DENY_PATHS="migrations/* */auth/*"                     # 바꾸면 �
 
 - 병합 방식(`HERDR_MERGE_MODE`, 비우면 auto): auto는 워커가 검사·검증 PASS 뒤 기본 브랜치에 빨리 감기로 병합한다. approve는 Orchestrator가 `[승인요청]`으로 사용자 승인을 받고 `[병합]`에 `승인: <근거>`를 적어야 한다. 승인 줄 없는 `[병합]` 지시는 role-guard가, 그 뒤의 `[병합완료]`는 `herdr-report`가 막는다. user는 하네스가 기본 브랜치에 커밋·병합하지 않는다. 워커는 브랜치를 원격에 올리고(PR을 열고) `[병합대기]`를 보내며, Orchestrator는 상태 문서를 고치기만 하고 커밋하지 않는다. 병합은 사용자가 한다. 사용자가 병합할 수 있게 `[병합대기]` 관문에서 전체 검사를 거친다. user를 고르면 작업 브랜치 push를 허락한 것이다. 모르는 값이면 병합 보고와 Orchestrator의 커밋·`[병합]` 지시를 막는다.
 - 영향 검사(`HERDR_CHECK_AFFECTED_CMD`): 있으면 일반 작업의 `[완료]` 관문은 기본 브랜치와 갈라진 뒤 바뀐 파일(지운 파일 포함)을 넘겨 그 파일에 영향을 받는 검사만 돌리고(`herdr-check --affected <기준>`) `영향 검사 PASS <SHA>`를 붙인다. 전체 검사(전체 회귀)는 `[병합완료]` 뒤 기본 브랜치 HEAD에서 뒤에서 돈다. 프로젝트에 하나씩 차례로 돌고, 차례가 오면 그때의 HEAD를 검사하므로 연달은 병합은 한 번에 덮는다. 실패하면 Orchestrator에 `[진행] <작업 ID> 병합 뒤 전체 검사 FAIL <SHA>`가 간다. 명령이 끝 코드 4(범위를 정할 수 없음: 의존성 목록·빌드 설정 변경 등)를 내면 그 자리에서 전체 검사를 돈다. 고르는 방법은 언어마다 다르다(`templates/harness.env`의 설명). 비우면 관문은 전체 검사다.
+- 묶음 검사(`HERDR_CHECK_NARROW_CMD`, 비우면 쓰지 않음): 있으면 일반 작업의 `[완료]` 관문은 영향 검사 대신 이 명령만 돌고(`herdr-check --narrow <기준>`) `좁은 검사 PASS <SHA> · 묶음 검사 전`을 붙인다. Orchestrator는 받아들인 작업을 모아 워커 하나에 `검사 묶음: <작업 ID> <판정 SHA>` 줄로 맡기고, 그 워커가 한 브랜치에 합쳐 `herdr-check --batch <묶음 ID>`를 돌린다. 이 명령은 작업마다 독립 검증 PASS를 받은 패치가 적힌 차례로 그대로 들어 있을 때만 전체 검사를 돈다. 묶음의 `[완료]`는 이 확인으로 새 독립 검증을 대신하고 전체 검사 PASS만 받는다. 급한 작업은 `[배정]`의 `검사 묶음: 제외`로 빼면 영향 검사를 돈다. 좁은 검사 기록은 전체 검사 PASS가 아니다: 따로 병합하면 병합 뒤 전체 검사가 돌고, `[병합대기]`는 전체 검사를 돈다. 이 칸이 있으면 어느 역할이든 전체 검사를 통과한 커밋과 파일이 같거나 건너뛸 경로만 다른 커밋은 조상이 아니어도 그 PASS를 이어받는다(문서 커밋 위로 rebase한 묶음을 다시 검사하지 않는다). 명령의 끝 코드와 결과 파일(`HERDR_SCOPE_RESULT`)의 약속은 `templates/harness.env`에 있다. 이 명령 안의 `herdr-queue run`이 대기열에서 기다린 시간은 `HERDR_CHECK_TIMEOUT`에 세지 않는다.
+- 범위 검사(`HERDR_CHECK_SCOPE_CMD`, 비우면 쓰지 않음): 있으면 검사 묶음(`herdr-check --batch`)과 병합 뒤 검사(`herdr-check --merged`)가 전체 검사 대신 이 명령이 고른 범위만 돌고 `범위 검사 PASS <SHA> · 범위: …`를 붙인다. 병합 뒤에는 마지막 덮인 지점부터 기본 브랜치 HEAD까지를 본다. 덮인 지점은 전체 검사 PASS 커밋이거나 덮인 지점부터 자기까지 범위 검사로 이어진 커밋이다. 통과했을 때만 앞으로 가므로 실패·빠짐·강제 종료 뒤의 범위와 `[병합완료]` 없이 든 커밋은 다음 검사에 들어간다. 이미 덮인 커밋을 병합하면 아무것도 돌지 않는다. 명령이 범위를 정하지 못하거나(끝 코드 4), `scope` 줄이 없거나, 시간 제한을 넘기거나, 덮인 지점이 없으면 전체 검사를 돈다. 이 칸이 있으면 전체 검사 명령도 끝 코드 77과 `notrun` 줄로 이 기계에서 못 돌린 것을 알릴 수 있다. 그 기록은 `일부 미실행(통과 아님) <SHA> · 범위: … · 못 돌림: …`이고 `herdr-check`는 끝 코드 77로 끝난다. 묶음의 `[완료]`와 `[병합완료]`는 두 표시로도 가지만, `[병합대기]`와 완료 선언에는 전체 검사 PASS가 필요하다. 명령의 약속은 `templates/harness.env`에 있다.
+- 문서만·주석만 바뀐 작업: 기본 브랜치와 갈라진 뒤 바뀐 파일이 모두 `HERDR_CHECK_SKIP_PATHS`면(`HERDR_CHECK_DOCS_LIGHT=1`) `[완료]` 관문은 빠른 파일 검사만 돌고 `문서만 검사 PASS <SHA>`를, 나머지 파일이 주석만 바뀌었다고 `HERDR_CHECK_COMMENT_ONLY_CMD`가 답하면 `HERDR_CHECK_CMD`와 빠른 파일 검사만 돌고 `주석만 검사 PASS <SHA>`를 붙인다. 둘 다 전체 검사 PASS가 아니다: `[병합완료]`는 영향 검사처럼 보내고 병합 뒤 검사가 따로 돌며, `[병합대기]`는 전체 검사를 돈다. 판별 명령이 실패하면 코드가 바뀐 것으로 본다. 독립 검증이 필요한지는 이 기록과 상관없이 정한다. 두 설정을 비우면 쓰지 않는다.
 - 경량 작업(`[배정]`에 `등급: 경량`): `[완료]`는 기준과 갈라진 뒤 바뀐 파일 전체에 `HERDR_CHECK_FILE_CMD`만 돌리고(`herdr-check --light`) `가벼운 검사 PASS <SHA>(경량)`을 붙인다. 바뀐 줄이 `HERDR_LIGHT_MAX_LINES`를 넘거나 `HERDR_LIGHT_DENY_PATHS`를 건드리면 전체 검사로 돌린다. `[병합완료]`는 영향 검사와 같이 곧바로 보내고 병합 뒤 전체 검사를 뒤에서 돌린다. 문서만 바꾸면 독립 검증을 하지 않고, 코드를 바꾸면 아래 독립 검증을 받는다. 등급은 hook이 `[배정]`에서 읽어 `received.tsv`에 남긴다.
-- Orchestrator는 `검사 PASS <SHA>`, `영향 검사 PASS <SHA>`, `검사 미설정`(경량은 `가벼운 검사 PASS`)이 붙지 않은 `[완료]`를 받지 않는다. 워커가 쓴 설명이 아니라 이 기록으로 통과를 판단한다.
+- Orchestrator는 `검사 PASS <SHA>`, `영향 검사 PASS <SHA>`, `문서만 검사 PASS <SHA>`, `주석만 검사 PASS <SHA>`, `좁은 검사 PASS <SHA>`(묶음에 넣을 뿐 따로 병합하지 않는다), `범위 검사 PASS <SHA>`·`일부 미실행(통과 아님) <SHA>`(묶음만), `검사 미설정`(경량은 `가벼운 검사 PASS`)이 붙지 않은 `[완료]`를 받지 않는다. 워커가 쓴 설명이 아니라 이 기록으로 통과를 판단한다.
 - 독립 검증(`[배정]`에 `독립 검증: <확인 항목>`이 있거나, `HERDR_VERIFY_CODE=1`(기본)에서 작업 worktree가 문서(`docs/*`, `*.md`) 밖의 파일을 바꿨을 때. 경량은 경량 기준을 넘을 때만): 검증 세션을 따로 두지 않고 워커가 자기 작업마다 검증 서브에이전트(`herdr-verify`)를 띄운다. `HERDR_VERIFIER_*`의 도구·모델·effort로 헤드리스 세션(`codex exec`·`claude -p`)을 그 SHA에 고정한 검증 전용 worktree에서 띄우고(워커가 Claude Code이고 검증 도구가 claude면 Claude Code 내장 Agent. 아래 "검증 수단"), hook이 저장한 `[배정]` 원문과 기본 브랜치와 갈라진 곳부터의 범위만 넘긴다. `[완료]` 관문은 그 패치(`git patch-id`)의 판정 PASS가 있어야 보내고 `독립 검증 PASS <SHA> <기록>`을 붙인다. 판정이 없으면 검사와 함께 뒤에서 돌린다(내장 Agent 조합은 예외: 판정이 없으면 검사도 검증도 시작하지 않고 "먼저 `herdr-verify`"를 안내하며 끝 코드 3으로 거절한다. 검증을 먼저 받고 `[완료]` 때 검사가 돈다. 아래 "검증 수단"). ISSUES면 워커가 직접 받아 고치고, 다음 검증은 앞 기록을 받아 지적 항목만 본다. `HERDR_VERIFY_MAX_ROUNDS`를 넘으면 `[차단]`이다.
-- 마지막 PASS 이후 바뀐 파일이 모두 `HERDR_CHECK_SKIP_PATHS`(glob, `*`는 `/`도 넘는다)에 맞으면 검사를 다시 돌리지 않고 그 PASS를 이어받는다. 보고에는 `검사 PASS <SHA> 이어받음 <앞 SHA>`로 붙는다. 파일 이동은 옮기기 전 경로도 보므로 코드를 문서 폴더로 옮겨도 이어받지 않는다. 검사가 그 파일을 읽으면(문서 링크 검사 등) 넣지 않는다.
+- 마지막 PASS 이후 바뀐 파일이 모두 `HERDR_CHECK_SKIP_PATHS`(glob, `*`는 `/`도 넘는다)에 맞으면 검사를 다시 돌리지 않고 그 PASS를 이어받는다. 보고에는 `검사 PASS <SHA> 이어받음 <앞 SHA>`로 붙는다. 파일 이동은 옮기기 전 경로도 보므로 코드를 문서 폴더로 옮겨도 이어받지 않는다. 검사가 그 파일을 읽으면(문서 링크 검사 등) 넣지 않거나 `!<glob>`으로 뺀다(적는 순서와 무관). `HERDR_CHECK_COMMENT_ONLY_CMD`가 있으면 나머지가 주석만 바뀐 때에도 가벼운 단계까지만 돌고 이어받는다.
 - 시간 제한은 정상 실행의 가장 긴 시간보다 넉넉하게 둔다. 두 단계의 실행 시간에만 걸고 대기열에서 기다린 시간은 세지 않는다. 넘기면 FAIL로 끊기고, 지난 PASS 중 가장 긴 검사 시간을 함께 알려 준다.
 - 무거운 단계는 이 기계의 모든 프로젝트가 함께 쓰는 대기열(`herdr-queue`) 아래서 돈다. 아래 "공용 검사 대기열"을 본다.
 - 전체 검사 결과는 HEAD SHA에 묶여 기록된다. 이미 통과한 커밋은 `herdr-check`를 다시 불러도 돌지 않는다. 워커가 먼저 `herdr-check`를 돌려 통과했으면 보고 때 다시 돌리지 않는다. `herdr-check --status-of <SHA>`로 커밋 하나의 기록을 본다. 검사가 오래 걸리면 `herdr-report --bg`로 뒤에서 돌린다(아래 "뒤에서 도는 검사와 쌓기").
@@ -120,10 +127,10 @@ HERDR_COMMANDER_TOOL=codex          # --here commander 에서 도구를 생략�
 HERDR_COMMANDER_MODEL=gpt-6.1-sol
 HERDR_COMMANDER_EFFORT=high
 HERDR_ORCHESTRATOR_TOOL=claude
-HERDR_ORCHESTRATOR_MODEL=fable      # claude 별칭은 그 계열의 최신 버전(지금 Fable 5.2). 비우면 실행기 기본 표
-HERDR_ORCHESTRATOR_EFFORT=high
+HERDR_ORCHESTRATOR_MODEL=           # 비우면 실행기 기본 표(claude는 fable/medium). claude 별칭은 그 계열의 최신 버전으로 뜬다
+HERDR_ORCHESTRATOR_EFFORT=
 HERDR_WORKER_TOOL=claude
-HERDR_WORKER_MODEL=opus             # 지금 Opus 5.5
+HERDR_WORKER_MODEL=opus
 HERDR_WORKER_EFFORT=medium
 HERDR_VERIFIER_TOOL=codex           # 독립 검증 서브에이전트(herdr-verify). 작성자와 다른 도구를 권한다
 HERDR_VERIFIER_MODEL=gpt-6.2-astra
@@ -132,7 +139,7 @@ HERDR_VERIFIER_FALLBACK_TOOL=claude # codex를 쓰지 못할 때(한도, 미설�
 HERDR_VERIFIER_FALLBACK_MODEL=fable
 HERDR_VERIFIER_FALLBACK_EFFORT=medium
 HERDR_VERIFY_TIMEOUT=3600           # 검증 한 번의 실행 시간 제한(초). herdr-queue 대기열에서 기다린 시간은 세지 않는다. 넘기면 ERROR(내장 Agent는 아래 합)
-HERDR_VERIFY_WAIT_MAX=7200          # 그 검증이 대기열에서 기다린 시간의 상한(초). 넘기면 ERROR. 내장 Agent 요청은 둘의 합을 수명으로 쓴다
+HERDR_VERIFY_WAIT_MAX=7200          # 그 검증이 멈춘 대기열에서 기다린 시간의 상한(초). 대기열이 움직이면 새로 잰다. 넘기면 ERROR. 내장 Agent 요청은 둘의 합을 수명으로 쓴다
 HERDR_VERIFY_MAX_ROUNDS=3           # [배정]마다 같은 작업을 검증할 수 있는 횟수
 HERDR_VERIFY_CODE=1                 # 코드를 바꾼 작업은 경량·줄 없음이어도 검증. 0이면 `독립 검증:` 줄이 있는 일반 작업만
 HERDR_MAX_WORKERS=3                 # 워커 수 상한
@@ -165,8 +172,8 @@ HERDR_ENDREPORT_GRACE=300          # 종료 보고가 Commander에 전달될 때
   - 요청 상태(대기·실행 중·끝남·만료·바뀜)와 그것을 바꾸는 사건(`herdr-verify`의 새 요청·같은 패치·같은 원문 재호출·패치나 원문이 바뀐 뒤의 호출·`--status`, Agent 호출 접수, 에이전트 종료·호출 실패, 실행·수명 상한, `herdr-clean`)은 `core/hooks/verify-agent.py` 머리 주석의 표 한 곳에 적고, 시험 이름의 `[S-x]`가 그 칸이다. 모든 사건은 요청 폴더 잠금 안에서 상태를 다시 읽고 바꾼다. 지키는 것: 접수한 요청은 그 에이전트의 종료·Agent 호출 실패·수명 상한으로만 끝나고 그때 판정 또는 ERROR 줄이 꼭 하나 남는다(다시 부름·`herdr-clean`이 닫거나 검증 폴더를 지우지 않는다. 예외는 Agent 호출이 오류로 끝난 것이 주 세션 기록에 남은 요청으로, 아래 "조기 실패"대로 다시 부를 때 닫는다. 다른 패치나 바뀐 원문의 요청이 돌고 있으면 새 검증을 만들지 않고 보류하고, 그 판정을 볼 `herdr-verify --status --sha <앞 SHA> <작업 ID>`를 알린다). 시작하지 않은 요청을 닫을 때는 줄을 남기지 않는다("횟수·오류에 세지 않음"). 다시 부르면 그때 상태 하나로 안내한다: 시작 전이면 부를 방법, 돌고 있으면 `--status`, 그사이 끝났으면 부르라고 하지 않고 그 판정. 같은 패치·같은 `[배정]` 원문이면 같은 요청을 안내하고, 패치나 원문이 바뀌었으면(재배정) 앞의 시작 전 요청을 줄 없이 닫고 새 원문으로 새 요청을 만든다(Agent에 옛 원문이 넘어가지 않는다). 수명은 사용 기한이라 지나도 저절로 닫히지 않고, 그 요청을 다음에 다루는 호출(다시 부름·Agent 호출·`herdr-clean`)이 줄 없이 닫고 검증 worktree를 거둔다. `[배정]` 원문은 작업 잠금을 쥔 뒤에 읽으므로, 잠금을 기다리는 사이 재배정되어도 옛 원문으로 요청을 만들거나 새 요청을 닫지 않는다. 한계: 전경 `herdr-verify` 둘이 겹쳐 같은 안내를 받고 한쪽이 먼저 부르면, 안내대로 한 다른 호출은 "이미 시작했다, 판정을 기다린다"·"끝났다, `--status`"로 거부된다(판정은 하나만 남는다).
   - 조기 실패: `PreToolUse`는 호출 접수이며 모델 실행 성공을 뜻하지 않는다. quota/429 등으로 Agent 도구 실행이 실패하면 `PostToolUseFailure`의 `session_id`·`tool_use_id`가 맞는 요청만 `done / ERROR`로 닫고 ERROR 한 줄을 남긴다. 정상 `SubagentStop`과 실패 이벤트가 중복돼도 처음 닫힌 결과를 유지하고, 소유 표지가 맞는 worktree만 정리한다. ERROR는 검증 횟수에 세지 않고 오류 횟수에는 남으므로 같은 SHA를 다른 가용 모델로 재개할 때도 이전 기록과 제한을 유지한다. 필수 실패 hook의 관리 등록이 없으면 검증을 보류하므로 먼저 `bin/harness sync <프로젝트 경로>`로 갱신한다. sync는 사용자 hook과 matcher를 보존하면서 정해진 `Agent` 실패 handler를 보장한다. 별도 정규식 엔진으로 사용자 matcher를 해석하지 않으며, 중복 실패 callback도 한 번만 기록한다. `PostToolUseFailure`가 오지 않을 수도 있다(API 사용 한도로 끝난 Agent의 요청이 running으로 남아 수명 동안 새 검증을 막은 사례). 그래서 `herdr-verify`를 다시 부를 때 실행 중인 요청마다 주 세션 기록(transcript)에서 그 `tool_use_id`의 `tool_result`를 찾아, `is_error`이거나 내용이 `Agent terminated early due to an API error`로 시작하거나, Claude Code가 전달한 그 호출의 실패 알림(`<task-notification>`의 `<status>failed</status>`. Agent를 뒤에서 띄우는 판은 실패를 도구 결과가 아니라 이 알림으로 남긴다. 사람이 보낸 글에 인용된 알림은 세지 않는다)이 있으면 같은 형식의 `done / ERROR` 한 줄로 닫고 새 요청을 만든다(패치가 달라도 닫는다. 닫았다고 표준 오류에 알린다. 그 ERROR로 `HERDR_VERIFY_MAX_ERRORS`에 닿으면 새 요청을 만들지 않고 끝 코드 7로 끝난다). 오류가 아닌 결과(정상 결과, 에이전트가 자기 백그라운드 작업을 기다린다는 중간 안내)나 읽을 수 없는 기록으로는 닫지 않는다. `SubagentStart`·`StopFailure`만 보고 다른 요청을 추측해 닫지 않으며, 기록에 오류 결과도 남지 않는 강제 종료는 기존 수명 상한 경로로 처리한다. `herdr-verify --cancel`은 잠금을 쥔 `herdr-verify` 프로세스를 끄는 것이라 내장 Agent 요청을 닫는 데는 쓸 수 없다. 이벤트 계약은 [Claude Code 공식 hook 문서](https://code.claude.com/docs/en/hooks#posttoolusefailure)를 따른다.
   - 쓸 수 없으면(에이전트 정의 `.claude/agents/herdr-verifier.md`나 hook이 없음, `disableAllHooks`) `claude -p`로 돌아가지 않고 `[판정] … 검증 보류`(끝 코드 7, 횟수·오류에 세지 않음)다. `harness sync`가 정의와 hook을 놓는다(고친 정의는 덮어쓰지 않고, 빠진 hook만 합친다).
-  - 한계: 검증 에이전트는 워커와 같은 Claude Code 프로세스·사용 한도·권한 모드를 쓰고, 도는 동안 워커 세션이 기다린다. 환경 변수 `CLAUDE_CODE_EFFORT_LEVEL`이 있으면 effort가 그 값으로 바뀔 수 있다(기록의 effort 칸에 드러난다). Bash 막기는 명령 문자열 검사라 돌려 쓰면 빠져나갈 수 있고, 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 하네스는 구분하지 못한다. 헤드리스 세션(`codex`·`claude -p`)의 판정 줄은 이 막기에만 기댄다. 실행 시간과 대기열 대기를 나눠 재지 못해 요청 수명은 `HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX`다(넘겨 끝난 에이전트의 판정은 채택하지 않고 ERROR. 헤드리스 세션의 시간 초과와 같다). 워커가 그 안에 Agent를 부르지 않으면 요청은 다음에 다루는 호출이 줄 없이 닫는다. 실제 계정 quota를 소진하는 시험은 하지 않는다. 로컬 API fixture로 실제 Claude Code가 실패 이벤트를 내는 경로를 별도로 확인한다.
-- 독립 검증은 `timeout` 명령이 없는 기계(macOS 기본 bash 3.2)에서도 돈다. 실행·대기 상한은 `herdr-verify`의 감시 루프가 재어 검증 세션을 묶음째 끊고, `timeout`이 있으면 바깥 안전판으로 함께 쓴다. 검사 시간 제한(`HERDR_CHECK_TIMEOUT`)과 알림 명령(`HERDR_NOTIFY_CMD`, 20초)은 `timeout` 대신 `herdr-timeout`이 명령의 프로세스 묶음째 끊는다.
+  - 한계: 검증 에이전트는 워커와 같은 Claude Code 프로세스·사용 한도·권한 모드를 쓰고, 도는 동안 워커 세션이 기다린다. 환경 변수 `CLAUDE_CODE_EFFORT_LEVEL`이 있으면 effort가 그 값으로 바뀔 수 있다(기록의 effort 칸에 드러난다). Bash 막기는 명령 문자열 검사라 돌려 쓰면 빠져나갈 수 있고, 같은 OS 사용자가 hook을 끄거나 서브에이전트 기록까지 꾸미면 하네스는 구분하지 못한다. 헤드리스 세션(`codex`·`claude -p`)의 판정 줄은 이 막기에만 기댄다. 하네스가 도는 Agent를 끊을 수 없어 상한은 요청 수명 하나(`HERDR_VERIFY_TIMEOUT + HERDR_VERIFY_WAIT_MAX`)로 건다. 대기열이 움직이는 동안 기다린 시간은 세지 않는다. 그 기록은 에이전트가 검증 worktree 안에서 `herdr-queue`를 부를 때만 남는다(넘겨 끝난 에이전트의 판정은 채택하지 않고 ERROR. 헤드리스 세션의 시간 초과와 같다). 워커가 그 안에 Agent를 부르지 않으면 요청은 다음에 다루는 호출이 줄 없이 닫는다. 실제 계정 quota를 소진하는 시험은 하지 않는다. 로컬 API fixture로 실제 Claude Code가 실패 이벤트를 내는 경로를 별도로 확인한다.
+- 독립 검증은 `timeout` 명령이 없는 기계(macOS 기본 bash 3.2)에서도 돈다. 실행·대기 상한은 `herdr-verify`의 감시 프로세스가 재어 검증 세션을 묶음째 끊고, 감시 프로세스가 죽으면 검증도 끝낸다. 검사 시간 제한(`HERDR_CHECK_TIMEOUT`)과 알림 명령(`HERDR_NOTIFY_CMD`, 20초)은 `timeout` 대신 `herdr-timeout`이 명령의 프로세스 묶음째 끊는다.
 - 기본 표: codex는 Commander `gpt-6.1-sol`/high, Orchestrator `gpt-6.2-astra`/medium, 워커 `gpt-6.1-sol`/high, 검증 `gpt-6.2-astra`/high. claude는 Commander `sonnet`/medium, Orchestrator `fable`/medium, 워커 `opus`/medium, 검증 `fable`/high. codex를 쓰지 못할 때의 대체 검증은 claude `fable`/medium.
 - Claude 모델의 사용 한도(사용자 결정 2026-12-20): 한도가 실제로 차면(`You've hit your Fable limit`) 멈추지 않고 바로 아래 모델로 이어 간다. 순서는 `fable` → `opus` → `sonnet`이고, Orchestrator와 독립 검증은 `opus`까지만 내린다.
   - 떠 있는 세션: `StopFailure` hook(`model-limit.py`)이 재설정 시각을 `~/.claude/herdr/model-limits/<모델>`에 적고, `herdr-step-down`이 모델 선택 창에서 이 세션만(`s`) 바꾼 뒤 `[모델 전환]`을 보낸다. `/model <이름>`은 사용자의 전역 기본 모델까지 바꾸므로 쓰지 않는다. 입력창에 쓰던 글이 있거나 다른 이유로 바꾸지 못하면 그 글을 그대로 두고 `[차단]`으로 알린다. 세션 안에서 부른 `claude -p`의 한도는 적기만 하고 그 세션을 바꾸지 않는다. 한도가 풀려도 그 세션은 되돌리지 않는다.
@@ -261,7 +268,7 @@ Commander에게 목표를 말한다. Orchestrator가 없으면 Commander가 띄�
 - 중복 제거: Claude는 응답 하나가 줄 여러 개로 남아 `message.id`로, Codex는 `response_id`로 센다. 서브에이전트 기록(`<세션>/subagents/`)도 넣는다.
 - 열 정의: 입력은 캐시를 뺀 입력, 캐시 쓰기는 5분·1시간 TTL 합, 캐시 읽기는 Codex의 `cached_input_tokens`를 입력에서 떼어 낸 값이다. Codex 출력에는 reasoning이 들어 있다.
 - 작업 대응: 같은 세션에서 그 사용 시각 뒤의 첫 보고에 적힌 작업에 붙인다. 마지막 보고 뒤의 사용량은 `(보고 없음)`이다. 작업 ID를 태그 바로 뒤에 쓰는 보고 규칙(`[완료] A-01 …`)을 지켜야 정확하다.
-- 비용: `.agents/config/usage-prices.tsv`(USD/MTok, `--prices`로 바꿀 수 있다)에 있는 모델만 API 단가로 환산한다. 지금은 Claude Opus·Sonnet 5.5만 들어 있다. 구독으로 쓰면 실제 청구액이 아니다.
+- 비용: `.agents/config/usage-prices.tsv`(USD/MTok, `--prices`로 바꿀 수 있다)에 있는 모델만 API 단가로 환산한다. 들어 있는 모델은 그 파일에 있다(Codex 모델과 Haiku 5.5는 없다). 구독으로 쓰면 실제 청구액이 아니다.
 - 장부는 이 기능이 들어간 하네스로 `sync`한 뒤 새로 띄운 세션부터 쌓인다. 장부에 있지만 기록 파일을 찾지 못한 세션은 출력 첫 줄에 "기록 없음"으로 나온다.
 
 ### 작업 흐름과 대기
@@ -330,12 +337,13 @@ hc kill t3                                                         # 세션 끝�
 | --- | --- | --- |
 | 알림(`herdr-notify`) | Orchestrator의 `[승인요청]`·`[차단]`·`[완료]`와, Commander가 없을 때의 모든 보고를 herdr 화면 알림·데스크톱 알림·`HERDR_NOTIFY_CMD`(휴대폰 푸시 등)로 보낸다. 승인 대기에는 `[승인요청]`, 실제 진행 불가에는 `[차단]`을 쓴다 | `HERDR_NOTIFY`, `HERDR_NOTIFY_CMD`, `HERDR_NOTIFY_TAGS` |
 | 전하지 못한 보고 | Commander가 없으면 `herdr-report`가 보고를 `~/.claude/herdr/handoff/<프로젝트>/pending-decisions.md`에 남긴다. Commander가 다시 뜨면 시작하자마자 그 파일을 사용자에게 전한다 | |
-| 감시자(`herdr-watch`) | hc 밖의 systemd 사용자 서비스다. Orchestrator가 `holder_lost`·SIGKILL로 끝나면 `재개`와 함께 다시 띄우고, Commander가 없으면 다시 알리고, 처리되지 않은 `[CLEAR 요청]`을 대신 실행한다. 워커의 종료 보고·세션 종료가 Commander에 전달되지 않으면 유예 뒤 `[종료 보고 누락]`을 한 번 보낸다. 세션도 할 일도 없이 6시간이 지나면 끝난다. sync로 코드가 바뀌면 다음 `--ensure`(세션 실행, `--poll on`) 때 새로 뜬다 | `HERDR_WATCH*`, `HERDR_CLEAR_TIMEOUT`, `HERDR_ENDREPORT_GRACE` |
+| 감시자(`herdr-watch`) | hc 밖의 systemd 사용자 서비스다. Orchestrator가 `holder_lost`·SIGKILL로 끝나면 `재개`와 함께 다시 띄우고, Commander가 없으면 다시 알리고, 처리되지 않은 `[CLEAR 요청]`을 대신 실행한다. 워커의 종료 보고·세션 종료가 Commander에 전달되지 않으면 유예 뒤 `[종료 보고 누락]`을 한 번 보낸다. 세션의 권한 창이 `HERDR_WATCH_PERMISSION`초(기본 600, 0이면 끔) 넘게 떠 있으면 Orchestrator에(없거나 막혀 있으면 사용자에게) `[권한 창]`으로 알리고 `HERDR_WATCH_RENOTIFY`초마다 다시 알린다. 창은 누르지 않는다. 워커가 SIGKILL(OOM 등)·`holder_lost`로 끝났는데 `hc`가 지금 Orchestrator에 알리지 않은 경우(워커를 띄운 Orchestrator가 바뀜) `[워커 종료]`로 한 번 알린다(Orchestrator가 없거나 막혀 있으면 사용자에게). 워커는 다시 띄우지 않는다. 세션도 할 일도 없이 6시간이 지나면 끝난다. sync로 코드가 바뀌면 다음 `--ensure`(세션 실행, `--poll on`) 때 새로 뜬다 | `HERDR_WATCH*`, `HERDR_CLEAR_TIMEOUT`, `HERDR_ENDREPORT_GRACE` |
 | 상태 주기 조회(`herdr-watch --poll`) | Commander가 자율주행 목표를 넘기고 켠다. 사용자 입력이 `HERDR_POLL_IDLE`초 없으면 `HERDR_POLL_EVERY`초마다 Commander에 `[상태 조회]`와 바뀐 것(상태판, 결정 요청, 새 보고, 세션 상태)을 보낸다. 사용자 입력 시각은 `commander-input.sh` hook이 남기고, hook 설정 전에 뜬 세션을 위해 보내기 직전 Commander 대화 기록(Claude·Codex)에서 같은 규칙으로 한 번 더 읽는다. hc send로 온 보고·전달(`<hc from>`, herdr-report·herdr-tell 꼬리)과 조회 자신은 세지 않는다. Commander가 일하는 중이면 미루고, 바뀐 것이 없으면 `HERDR_POLL_STALL`초가 지날 때까지 보내지 않는다. 쉼·결정 대기로는 끝나지 않고, Commander가 최종 `[완료]`를 확인한 뒤 `--poll done "<근거>"`로 끝낸다 | `HERDR_POLL_IDLE`, `HERDR_POLL_EVERY`, `HERDR_POLL_STALL` |
 | 세션별 cgroup(`herdr-scope`) | 세션·무거운 검사·검증 서브에이전트가 각자 systemd scope에서 돈다. 메모리가 모자라면 가장 큰 것 하나만 끝나고 hc holder와 나머지는 남는다. 세션 상한 기본은 30%다 | `HERDR_SESSION_MEM_MAX`, `HERDR_HEAVY_MEM_MAX` |
 | 대기열 밖 무거운 실행 막기 | 하네스 세션이 브라우저 e2e, 경로를 고르지 않은 전체 테스트, 전체 빌드·검사를 `herdr-queue` 밖에서 실행하면 hook(`bash-guard.sh`)이 막는다. 그런 명령을 담은 스크립트(`bash x.sh`, `./x.sh`)도 본다. 집중 실행은 통과한다 | `HERDR_HEAVY_GUARD` |
 | 무관한 배정 막기 | 워커가 정리 없이 다른 작업 ID의 `[배정]`을 받으면, 이 세션이 받은 작업을 가리키는 `이어서: <작업 ID>` 줄이 없는 한 hook(`worker-turn.sh`)이 막는다. 앞 작업이 모두 `[병합완료]`·`[병합대기]`면 `/clear` 뒤에 같은 배정을 다시 넣고 Orchestrator에 `[정리]`로, 아니면 정리하지 않고 `[반려]`로 알린다. 막은 뒤 그 세션에서 다른 턴이 시작됐어도 정리하지 않고 `[반려]`한다. 한 입력에 함께 온 다른 메시지는 떼어 이 세션에 다시 넣고 무관한 배정만 `[반려]`한다. 맥락 크기와 compact 횟수는 보지 않는다. 기록은 `<handoff>/requeue.log` | `HERDR_ASSIGN_GATE` |
 | 임시 파일을 디스크로 | `/tmp`가 tmpfs(메모리)면 세션의 `GOTMPDIR`·`NODE_COMPILE_CACHE`를 `~/.cache/herdr/tmp`로 옮긴다. 강제 종료로 남은 `go-build*`는 `herdr-clean`이 하루 뒤 지운다 | `HERDR_TMP_ON_DISK` |
+| 실행별 임시 자리 | 1이면 `herdr-check`의 검사 명령과 `herdr-verify`의 헤드리스 검증 세션이 `TMPDIR`·`GOTMPDIR`로 `~/.cache/herdr/run-tmp/<프로젝트>/<역할>.<pid>.<무작위>`를 받고(이미 정한 값도 그 실행 동안 덮어쓴다), 끝나면 그 자리만 지운다. 강제 종료로 남은 자리는 다음 실행과 `herdr-clean`이 pid가 죽은 것만 지운다. 돌리기 전에 실제로 써 보고, 쓸 수 없거나 실패한 검사의 자리에 더 쓸 수 없으면 FAIL로 적지 않고 끝 코드 5로 끝낸다(검증은 띄우지 않고 보류한다). 내장 Agent 검증은 환경 변수를 받을 수 없어 검증 worktree 안의 폴더를 지시문으로 알린다. 경로가 길어 그 안에 유닉스 소켓을 만드는 시험은 길이 제한(리눅스 107자, macOS 103자)에 걸릴 수 있다. 기본은 비움(쓰지 않음)이다 | `HERDR_RUN_TMP` |
 | 작업 세션 MCP 축소 | Commander가 아닌 세션(Orchestrator·워커·검증)은 claude.ai MCP, Chrome 연동, chrome-devtools-mcp 플러그인 없이 뜬다(`.agents/config/claude-slim-settings.json`). 브라우저 확인은 Playwright를 대기열로 돌린다 | `herdr-session --full` |
 | 시작 가드·디스크 가드 | 무거운 검사는 가용 메모리·부하가 기준을 넘을 때까지 기다린다. 디스크 여유가 모자라면 하네스 캐시를 지우고(`herdr-clean`), 그래도 모자라면 검사를 보류한다 | `HERDR_HEAVY_MIN_MEM_GB`, `HERDR_HEAVY_MAX_LOAD`, `HERDR_MIN_DISK_GB` |
 | 검증 도구 한도 | codex 명령이 없거나, 쓴 비율이 기준 이상이거나, 판정 없이 곧바로 끝나면(로그인·모델 거절 등, 시간 초과는 제외) 대체 도구(기본 claude fable/medium)로 검증한다. 대체 도구를 쓸 수 없으면(claude 밖의 도구, 미설치) 횟수를 쓰지 않고 알린다. 대체 도구를 비우거나 codex로 두면 codex가 없거나 한도일 때만 그렇게 알리고, 판정 없이 끝나면 ERROR로 센다 | `HERDR_VERIFIER_LIMIT_PCT`, `HERDR_VERIFIER_FALLBACK_*` |
@@ -355,14 +363,14 @@ systemd 사용자 관리자가 없는 환경(macOS 등)에서는 cgroup을 나�
 bin/harness sync <프로젝트>
 ```
 
-스킬 5개, 실행기, hook, 단가표, `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 지침 폴더(`.agents/project/`), 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 옛 판으로 설치한 프로젝트는 첫 `sync` 때 `AGENTS.md`의 "프로젝트 규칙" 절이 `.agents/project/instructions.md`로 옮겨진다(위 "프로젝트 고유 지침"). 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
+스킬 5개, 실행기, hook, 단가표, 규칙을 점검한 모델 기록(`reviewed-models.tsv`), `AGENTS.md`의 표시 블록만 덮어쓴다. 프로젝트 지침 폴더(`.agents/project/`), 프로젝트 전용 스킬, `harness.env`, `intent.md`, 문서는 그대로 둔다. 옛 판으로 설치한 프로젝트는 첫 `sync` 때 `AGENTS.md`의 "프로젝트 규칙" 절이 `.agents/project/instructions.md`로 옮겨진다(위 "프로젝트 고유 지침"). 다만 하네스에 새 설정 칸이 생기면 `harness.env` 끝에 설명과 기본값으로 붙이고 그 이름을 알린다. 이미 있는 칸의 값은 바꾸지 않으므로, 새 기본값(예: 검사 시간 제한)을 따를지는 프로젝트가 정한다. 파일은 전역이 아니라 프로젝트 안에 설치되므로, 커밋 전에 `git diff`로 바뀐 내용을 확인한다.
 
 ### 하네스 고장 보고와 수정판 전달
 
 프로젝트는 자기 하네스 사본(`.agents/`)을 고치지 않는다. 고장은 여기(하네스 원본)에서 고치고, 프로젝트는 sync로 받는다. 사본만 고치면 다음 sync에 지워지고, 같은 고장을 프로젝트마다 따로 고치게 된다.
 
 1. 고장: 막는 hook(`role-guard`, `guard-kill`)이 오류로 판단하지 못하면, 지키던 동작(편집·git 변경, kill)만 막고 나머지는 통과시킨다. `bash-guard`·`check-edit`는 뒤의 검사 관문이 다시 잡으므로 막지 않고 보고함에도 남기지 않는다. 막는 hook의 고장은 공용 보고함에 남기고, 처음 한 번 사용자에게 알린다. 세션도 하네스가 틀리면 `herdr-harness-report <출처> "<요약>"`으로 남기고, 프로젝트의 `docs/harness-errors/`에 증상·재현·원인을 자세히 기록한다.
-2. 보고함: `~/.claude/herdr/harness-inbox/<프로젝트>-<출처>-<키>.md`. 프로젝트, 하네스 판, 역할, 오류 추적과 입력 앞부분이 들어간다. 같은 고장은 다시 남은 시각만 더한다.
+2. 보고함: `~/.claude/herdr/harness-inbox/<프로젝트>-<출처>-<키>.md`. 프로젝트, 하네스 판, 역할, 오류 추적과 입력 앞부분이 들어간다. 같은 고장은 다시 남은 시각만 더한다. 출처가 `model-review`인 보고는 고장이 아니라, 규칙의 전제를 점검한 기록(`.agents/config/reviewed-models.tsv`)에 없는 모델로 세션이 떴다는 알림이다(`herdr-harness-report --notice`. 파일 제목과 사용자 알림이 "하네스 알림"이다). 하네스 원본이 `docs/policy/rules-and-enforcement.md`의 "모델이 바뀔 때 재점검"대로 처리한다.
 3. 고치기(하네스 원본): 보고를 재현하고, 원인을 고치고, smoke에 시험을 넣고, 병합·푸시한다. 보고 파일의 `처리:` 줄을 `고침 <SHA>`로 바꿔 `harness-inbox/done/`으로 옮긴다.
 4. 수정판 알림: 그 프로젝트의 `~/.claude/herdr/handoff/<프로젝트>/harness-update.md`에 새 판, 고친 것, 실행할 명령(`<하네스 경로>/bin/harness sync <프로젝트 경로>`), 바꿔야 할 `harness.env` 값을 적는다. 그 프로젝트 Commander가 떠 있으면 `hc send`로 `[하네스 수정판] <파일 경로>`를 한 번 보낸다. 없으면 다음 시작 때 SessionStart hook이 알린다.
 5. 받기(프로젝트): Commander가 Orchestrator에 전하고, Orchestrator가 작업 경계에서 워커에게 sync와 `HARNESS-SYNC` 커밋을 배정한다. 병합되면 알림 파일을 지우고 멈췄던 작업을 다시 배정한다.
@@ -425,14 +433,14 @@ core/                 프로젝트에 복사되는 원본
   bin/herdr-verify    독립 검증 서브에이전트(패치별 판정, 도구 한도와 대체 도구, 워커 Claude Code + 검증 claude면 내장 Agent 요청)
   agents/             Claude Code 서브에이전트 정의(herdr-verifier: 내장 Agent 독립 검증. .claude/agents/에 놓는다)
   bin/herdr-scope     명령을 자기 systemd scope(cgroup)에서 돌린다
-  bin/herdr-watch     hc 밖 감시자(Orchestrator 재기동, Commander 부재 알림, CLEAR 대행, 종료 보고 누락, 상태 주기 조회)
+  bin/herdr-watch     hc 밖 감시자(Orchestrator 재기동, Commander 부재 알림, CLEAR 대행, 종료 보고 누락, 오래 뜬 권한 창, 워커 비정상 종료, 상태 주기 조회)
   bin/herdr-end-report 종료 보고 누락 감시(herdr-watch가 호출)
   bin/herdr-notify    사용자 알림(herdr 화면, 데스크톱, HERDR_NOTIFY_CMD)
   bin/herdr-tell      Commander → Orchestrator 메시지. 선언된 연동 프로젝트의 Commander에도 보낼 수 있다
   bin/herdr-clear     세션 정리(/clear) 뒤 다음 메시지
-  bin/herdr-clean     하네스 캐시 정리(쓰지 않는 검사·검증 worktree, 오래된 로그, 남은 go-build 임시 폴더)
+  bin/herdr-clean     하네스 캐시 정리(쓰지 않는 검사·검증 worktree, 오래된 로그, 남은 go-build 임시 폴더와 실행별 임시 자리)
   hooks/              역할 주입·compact 복구, 소프트 신호, compact 직전 스냅샷, 보고 누락 방지, 편집 직후 검사, 셸 명령 막기, 내장 Agent 검증(verify-agent.py)
-  config/             Claude·Codex hook 설정, 사용량 단가표
+  config/             Claude·Codex hook 설정, 사용량 단가표, 규칙을 점검한 모델 기록
 templates/            init 때 한 번만 넣는 파일(project/: 프로젝트 고유 지침의 틀. sync도 없을 때 한 번 넣는다)
 bin/harness           init, sync
 tests/smoke.sh        설치·hook·실행기의 기계적 확인

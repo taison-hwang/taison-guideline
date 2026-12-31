@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# 진짜 대기열에 줄을 넣고 기다리는 동안, 따로 둔 대기열(HERDR_HEAVY_DIR)에 짧은 줄을 거듭 넣다가 PASS를 쓰는 검증자
+cat >/dev/null
+@FIRST@
+"@PROJECT@/.agents/bin/herdr-queue" run --role worker-13-verify -- true >/dev/null 2>&1 &
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  HERDR_HEAVY_DIR="@DIR@/own-queue" "@PROJECT@/.agents/bin/herdr-queue" run --role own -- sleep 0.5 >/dev/null 2>&1
+done
+printf '판정: PASS\n' >"$HERDR_VERIFY_RECORD"

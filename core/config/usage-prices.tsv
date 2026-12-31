@@ -1,5 +1,10 @@
 model	input	cache_write_5m	cache_write_1h	cache_read	output
 # USD/MTok. 모델 이름에 model 칸이 들어 있으면 그 줄을 쓴다(여럿이면 긴 것). 없는 모델은 비용을 비운다.
-# 출처: https://platform.claude.com/docs/en/about-claude/pricing (2026-11-09 조회). Codex 단가는 출처를 확보하지 못해 넣지 않았다.
+# 출처: https://platform.claude.com/docs/en/about-claude/pricing (2026-12-28 조회). Codex 단가는 출처를 확보하지 못해 넣지 않았다.
+# Haiku 5.5는 프롬프트 길이(10만 토큰)에 따라 단가가 둘이라 이 표로 나타낼 수 없어 넣지 않았다.
+claude-fable-5-2	8	10	16	0.20	40
+claude-opus-5-6	4	5	8	0.20	20
 claude-opus-5-5	4	5	8	0.20	20
+claude-opus-4-8	5	6.25	10	0.50	25
+claude-sonnet-5-6	2	2.50	4	0.10	10
 claude-sonnet-5-5	2	2.50	4	0.10	10

@@ -118,7 +118,7 @@ class RoleAuditTest(installed.CheckCase):
 
     def test_when_to_measure(self):
         """Orchestrator는 완료 선언 때 역할 경계를 잰다"""
-        self.assertIn("herdr-usage --audit --since", read(installed.project / ".agents/skills/running-herdr-autopilot/references/orchestrator.md"))
+        self.assertIn("herdr-usage --audit --since", read(installed.project / ".agents/skills/running-herdr-autopilot/references/orchestrator-finish.md"))
 
 
 if __name__ == "__main__":
