@@ -5,7 +5,9 @@
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
 import os
+import signal
 import subprocess
+import sys
 import time
 import unittest
 
@@ -52,6 +54,100 @@ class HerdrTimeoutTest(installed.HarnessCase):
         """herdr-timeout: 제한 안에 끝나면 명령의 끝 코드"""
         done, _ = self.run_tool("herdr-timeout", "5", "/bin/sh", "-c", "exit 3")
         self.assertEqual((done.returncode, done.stdout, done.stderr), (3, "", ""))
+
+    def python_startup(self, source):
+        (self.tmp / "sitecustomize.py").write_text(source, encoding="utf-8")
+        return {"PYTHONPATH": str(self.tmp), "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def test_forwards_signals_received_at_fork(self):
+        """herdr-timeout: fork에서 돌아온 직후 받은 TERM·INT·HUP도 명령에 전달"""
+        startup = """
+import os
+import signal
+
+sent = %d
+signal.pthread_sigmask(signal.SIG_SETMASK, [])
+signal.signal(sent, signal.SIG_DFL)  # 뒤에서 도는 시험은 INT를 무시한 채 시작한다
+fork = os.fork
+def fork_and_signal():
+    pid = fork()
+    if pid:
+        os.kill(os.getpid(), sent)
+    return pid
+os.fork = fork_and_signal
+"""
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(sig=sig.name):
+                env = dict(self.env, **self.python_startup(startup % sig))
+                tool = self.project / ".agents/bin/herdr-timeout"
+                with subprocess.Popen([str(tool), "5", "/bin/cat"], cwd=str(self.project), env=env,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as run:
+                    self.assertEqual(run.wait(timeout=10), 128 + sig)
+                    self.assertEqual(run.communicate(timeout=5), (b"", b""))
+
+    def test_command_inherits_ignored_signals(self):
+        """herdr-timeout: 호출자가 무시한 INT·HUP은 명령도 무시함"""
+        startup = """
+import signal
+
+signal.pthread_sigmask(signal.SIG_SETMASK, [])
+signal.signal(%d, signal.SIG_IGN)
+"""
+        for sig in (signal.SIGINT, signal.SIGHUP):
+            with self.subTest(sig=sig.name):
+                done, _ = self.run_tool("herdr-timeout", "5", "/bin/sh", "-c", "kill -%d $$; exit 42" % sig,
+                                        **self.python_startup(startup % sig))
+                self.assertEqual(done.returncode, 42, done.stderr)
+
+    def test_command_inherits_unblocked_default_signals(self):
+        """herdr-timeout: 기본 TERM·INT·HUP에 전달 처리기나 마스크가 남지 않음"""
+        startup = """
+import signal
+
+signal.pthread_sigmask(signal.SIG_SETMASK, [])
+for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(sig, signal.SIG_DFL)
+"""
+        env = self.python_startup(startup)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(sig=sig.name):
+                done, _ = self.run_tool("herdr-timeout", "5", "/bin/sh", "-c", "kill -%d $$; exit 42" % sig, **env)
+                self.assertEqual(done.returncode, 128 + sig, done.stderr)
+
+        # exec가 처리기를 지우기 직전에도 자식 쪽 TERM은 기본 동작을 해야 한다.
+        env = self.python_startup(startup + """
+import os
+
+execvp = os.execvp
+def execvp_after_term(file, args):
+    # 처리기가 남았을 때 TERM을 같은 묶음에 반복해서 보내는 것을 막는다.
+    os.killpg = lambda *_: None
+    os.kill(os.getpid(), signal.SIGTERM)
+    execvp(file, args)
+os.execvp = execvp_after_term
+""")
+        done, _ = self.run_tool("herdr-timeout", "5", "/bin/true", **env)
+        self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
+
+    def test_command_inherits_signal_mask(self):
+        """herdr-timeout: 호출자가 막은 TERM·USR2는 명령에서도 막혀 있음"""
+        env = self.python_startup("""
+import signal
+
+signal.pthread_sigmask(signal.SIG_SETMASK, {signal.SIGTERM, signal.SIGUSR2})
+""")
+        command = """
+import signal
+
+assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == {signal.SIGTERM, signal.SIGUSR2}
+"""
+        done, _ = self.run_tool("herdr-timeout", "5", sys.executable, "-S", "-c", command, **env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_command_starts_with_default_sigpipe(self):
+        """herdr-timeout: Python이 무시한 PIPE는 명령에서 기본 동작으로 돌아옴"""
+        done, _ = self.run_tool("herdr-timeout", "5", "/bin/sh", "-c", "kill -PIPE $$; exit 42")
+        self.assertEqual(done.returncode, 128 + signal.SIGPIPE, done.stderr)
 
     def test_quick_check_is_limited(self):
         """timeout 명령이 없어도 HERDR_CHECK_TIMEOUT이 빠른 파일 검사에 걸려 실패"""

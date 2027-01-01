@@ -20,6 +20,7 @@ UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 EXIT_TIMED_OUT = 124
 KILL_GRACE_POLLS = 50
 POLL_SECONDS = 0.1
+FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
 def parse_limit(text):
@@ -77,17 +78,31 @@ def main(argv):
     if limit is None:
         complain(USAGE)
         return 2
-    restore_default_signals()
+    ready, notify = os.pipe()
+    saved_mask = signal.pthread_sigmask(signal.SIG_BLOCK, FORWARDED_SIGNALS)
+    saved_handlers = {sig: signal.getsignal(sig) for sig in FORWARDED_SIGNALS}
+    # Python은 시작할 때 기본 INT 동작을 KeyboardInterrupt 처리기로 바꾼다.
+    if saved_handlers[signal.SIGINT] is signal.default_int_handler:
+        saved_handlers[signal.SIGINT] = signal.SIG_DFL
+    for sig in FORWARDED_SIGNALS:
+        signal.signal(sig, lambda received, _frame: signal_group(pid, received))
+
     pid = os.fork()
     if pid == 0:
+        os.close(ready)
         os.setpgid(0, 0)
+        for sig, handler in saved_handlers.items():
+            signal.signal(sig, handler)
+        restore_default_signals()
+        os.close(notify)
+        signal.pthread_sigmask(signal.SIG_SETMASK, saved_mask)
         exec_or_exit(argv[1:])
-    try:
-        os.setpgid(pid, pid)  # 자식이 묶음을 만들기 전에 신호를 받아도 묶음에 닿게 부모도 한 번 정한다
-    except OSError:
-        pass
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, lambda received, _frame: signal_group(pid, received))
+
+    os.close(notify)
+    # 자식이 묶음을 만들거나 끝날 때까지 신호를 막아, 아직 없는 묶음에 신호를 보내지 않게 한다.
+    os.read(ready, 1)
+    os.close(ready)
+    signal.pthread_sigmask(signal.SIG_SETMASK, saved_mask)
 
     deadline = time.monotonic() + limit
     while True:
