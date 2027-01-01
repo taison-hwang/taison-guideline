@@ -5,7 +5,10 @@
 부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다). 원격은 임시 bare 저장소다.
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
+import os
 import re
+import shlex
+import subprocess
 import unittest
 
 import installed_project as installed
@@ -15,6 +18,9 @@ setUpModule = installed.setUpModule
 
 BOARD, PLAN, OLD = "docs/status/board.md", "docs/status/plan.md", "docs/progress/old.md"
 TEN = "".join("%d\n" % n for n in range(10))
+# 안내한 명령을 셸이나 git이 이름 그대로 읽지 않으면 다른 파일을 가리키게 되는 이름들
+ODD = ["docs/status/" + name for name in ("notes src.txt", "it's \"인용\".md", "-q.md", "한글 기록.md", "*.md", "$(touch x);#.md")]
+GIT_COMMAND = re.compile(r"(?<!')\bgit (?:-C \S+ )?(?:add|apply|cat-file|checkout|clean|commit|diff|reset|restore|rm|stash|switch)\b(?!:)")
 
 
 class StateDocsCase(installed.CheckCase):
@@ -43,8 +49,36 @@ class StateDocsCase(installed.CheckCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
 
-    def state_docs(self, step, folder):
-        return self.call("bin/herdr-state-docs", step, cwd=folder)
+    def state_docs(self, step, folder, **env):
+        code, out, err = self.call("bin/herdr-state-docs", step, cwd=folder, **env)
+        self.assertNotRegex(re.sub(r"(?m)^  git .*$", "", out + err), GIT_COMMAND, "실행할 명령은 따로 한 줄에 적는다")
+        return code, out, err
+
+    def files(self, *but):
+        """메인 체크아웃의 파일마다 색인에 있는 것과 작업 파일의 내용(추적 안 된 파일 포함). but은 뺀다"""
+        staged = dict(reversed(row.split("\t", 1)) for row in git(self.repo, "ls-files", "-s", "-z").split("\0") if row)
+        found = {os.path.relpath(os.path.join(top, name), self.repo) for top, folders, names in os.walk(self.repo) for name in names}
+        return {name: (staged.get(name), read(self.repo / name) if (self.repo / name).is_file() else None)
+                for name in found | set(staged) if not name.startswith(".git/") and name not in but}
+
+    def beside(self, *names):
+        """상태 문서 옮기기와 무관한 사용자 것: stage한 뒤 더 고친 파일들과 추적 안 된 파일"""
+        for text in "staged only\n", "other draft\n":
+            self.put(self.repo, dict.fromkeys(names, text))
+            if text.startswith("staged"):
+                git(self.repo, "--literal-pathspecs", "add", "--", *names)
+        self.put(self.repo, {"mine.txt": "사용자 파일\n"})
+
+    def follow(self, err, *targets):
+        """안내에 적힌 명령을 차례대로 다른 폴더에서 그대로 실행한다. 명령 이름 → 출력들. targets 밖의 파일은 색인까지 그대로여야 한다"""
+        before, said = self.files(*targets), {}
+        for row in re.findall(r"(?m)^  (git .*)$", err):
+            words = shlex.split(row)
+            done = subprocess.run(words, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+            self.assertEqual(done.returncode, 0, row + done.stderr)
+            said.setdefault(next(w for w in words[3:] if not w.startswith("-")), []).append(done.stdout)
+        self.assertEqual(self.files(*targets), before, err)
+        return said
 
     def carry(self):
         code, out, err = self.state_docs("carry", self.work)
@@ -140,6 +174,20 @@ class CarryTest(StateDocsCase):
         self.carry()
         self.assertEqual((read(self.work / "src.txt"), self.dirty(self.work)), ("src\n", []))
         self.assertEqual(git(self.work, "show", "--format=", "--name-status").split(), ["D", "docs/status/link.md"])
+
+    def test_commit_refused(self):
+        """사용자의 hook이 커밋을 거절하면 까닭을 알리고, 메인 체크아웃과 작업 브랜치의 커밋은 그대로 둠"""
+        self.put(self.repo, {PLAN: "new\n"})
+        self.beside("src.txt")
+        hook = self.repo / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 커밋 거절 >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        before, head = self.snapshot(self.repo), git(self.work, "rev-parse", "HEAD")
+        code, out, err = self.state_docs("carry", self.work)
+        self.assertEqual((code, out, self.snapshot(self.repo), git(self.work, "rev-parse", "HEAD")), (1, "", before, head), err)
+        self.assertIn("커밋 거절", err)
+        self.assertEqual(self.dirty(self.work), ["M  " + PLAN])
 
     def test_conflict(self):
         """작업 브랜치가 같은 줄을 다르게 고쳤으면 싣지 않고 멈춤"""
@@ -257,6 +305,18 @@ class SyncTest(StateDocsCase):
         self.put(self.repo, {BOARD: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n"})
         return self.merged()
 
+    def refuse_to_move(self, script):
+        """git이 작업 폴더와 색인을 바꾼 뒤 HEAD를 옮기기 직전에 script를 하고 거절한다"""
+        hook = self.repo / ".git/hooks/reference-transaction"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\ngrep -q ' refs/heads/main$' || exit 0\n[ \"$1\" = prepared ] || exit 0\n%s\nexit 1\n" % script, encoding="utf-8")
+        hook.chmod(0o755)
+        return hook
+
+    def merge_by_hand(self, patch):
+        """안내한 git diff의 출력을 지금 작업 파일에 합친다"""
+        subprocess.run(["git", "-C", str(self.repo), "apply"], input=patch, encoding="utf-8", check=True)
+
     def docs(self):
         """docs 아래의 파일 이름과 내용"""
         return {str(p.relative_to(self.repo)): read(p) for p in (self.repo / "docs").rglob("*") if p.is_file()}
@@ -300,19 +360,23 @@ class SyncTest(StateDocsCase):
     def test_recreated_while_merging(self):
         """병합하는 사이 같은 이름의 새 파일이 생겼으면 덮지 않고, 되살린 문서가 있는 자리를 알림. 다른 문서는 되돌림"""
         made = self.undone_deletes()
+        self.beside("src.txt")
         self.while_merging("echo 새로 > " + BOARD)
         code, _, err = self.state_docs("sync", self.repo)
         self.assert_kept_aside(code, err, "되살린 것\n")
+        self.assertEqual(self.follow(err), {"cat-file": ["되살린 것\n"]})
         self.assertEqual((read(self.repo / BOARD), read(self.repo / OLD), read(self.repo / "code.py")), ("새로\n", "다시 쓴 것\n", "x\n"))
         self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
 
     def test_cannot_put_back(self):
         """되살린 문서를 되돌리지 못하면 지우지 않고 있는 자리를 알림. 작업의 변경과 합칠 다른 문서는 끝까지 맞춤"""
         made = self.undone_delete_and_both_changed()
+        self.beside("src.txt")
         self.while_merging("chmod 555 docs/progress")
         self.addCleanup((self.repo / "docs/progress").chmod, 0o755)
         code, _, err = self.state_docs("sync", self.repo)
         self.assert_kept_aside(code, err, "다시 쓴 것\n")
+        self.assertEqual(self.follow(err), {"cat-file": ["다시 쓴 것\n"]})
         self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), read(self.repo / BOARD)), (made, TEN.replace("1", "하나").replace("8", "여덟")))
 
     def test_cannot_put_back_deleted_by_worker(self):
@@ -329,6 +393,7 @@ class SyncTest(StateDocsCase):
         code, _, err = self.state_docs("sync", self.repo)
         self.assert_kept_aside(code, err, "실은 것\n")
         self.assertEqual(err.count(OLD + ": "), 1, err)
+        self.assertEqual(self.follow(err), {"cat-file": ["실은 것\n"]})
         self.assertEqual(read(self.repo / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
 
     def sync_with(self, broken):
@@ -348,16 +413,13 @@ class SyncTest(StateDocsCase):
         self.put(self.repo, {BOARD: TEN.replace("8", "여덟"), PLAN: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n"})
         return self.merged()
 
-    def kept_copies(self, err):
-        """안내에 적힌 명령으로 꺼낸, 고치던 내용들"""
-        return {git(self.repo, "cat-file", "blob", blob) for blob in re.findall(r"git cat-file blob ([0-9a-f]{40})", err)}
-
     def test_set_aside_lost(self):
         """치워 둔 자리를 볼 수 없거나 그 자리가 사라져도 성공으로 끝내지 않고, 되돌리지 못한 문서를 모두 알리며 내용을 꺼낼 수 있음"""
         for script in "chmod 000 docs/*/.herdr-sync-*", "rm -rf docs/*/.herdr-sync-*", "rm docs/*/.herdr-sync-*/*":
             with self.subTest(script):
                 self.tearDown(), self.doCleanups(), self.setUp()
                 made = self.undone_deletes()
+                self.beside("src.txt")
                 self.while_merging(script)
                 code, out, err = self.state_docs("sync", self.repo)
                 places = list(self.repo.glob("docs/*/.herdr-sync-*"))
@@ -365,7 +427,7 @@ class SyncTest(StateDocsCase):
                     place.chmod(0o755)
                 self.assertEqual((code, out), (1, ""), err)
                 self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), read(self.repo / "code.py")), (made, "x\n"))
-                self.assertEqual(self.kept_copies(err), {"되살린 것\n", "다시 쓴 것\n"})
+                self.assertEqual({name: sorted(said) for name, said in self.follow(err).items()}, {"cat-file": ["다시 쓴 것\n", "되살린 것\n"]})
                 for name in BOARD, OLD:
                     self.assertIn(name, err)
                 if script.startswith("chmod"):
@@ -380,6 +442,7 @@ class SyncTest(StateDocsCase):
             with self.subTest(script):
                 self.tearDown(), self.doCleanups(), self.setUp()
                 made = self.two_docs_to_merge()
+                self.beside("src.txt")
                 self.while_merging(script % BOARD)
                 code, out, err = self.state_docs("sync", self.repo)
                 if left:
@@ -387,20 +450,30 @@ class SyncTest(StateDocsCase):
                 self.assertEqual((code, out), (1, ""), err)
                 self.assertEqual(self.docs(), {PLAN: merged, OLD: "다시 쓴 것\n", **({BOARD: left} if left else {})})
                 self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
-                self.assertEqual(self.kept_copies(err), {mine})
                 self.assertIn(BOARD, err)
                 self.assertNotIn(PLAN, err)
                 self.assertNotIn("Traceback", err)
+                said = self.follow(err)
+                self.assertEqual((set(said), said["cat-file"]), ({"cat-file", "diff"}, [mine]))
+                if not left:
+                    self.put(self.repo, {BOARD: said["cat-file"][0]})
+                self.merge_by_hand(*said["diff"])
+                self.assertEqual(read(self.repo / BOARD), (left or mine).replace("1", "하나"))
 
     def test_write_fails_midway(self):
         """합친 내용을 쓰다가 실패해도 고치던 문서가 비거나 잘리지 않음"""
         self.two_docs_to_merge()
+        self.beside("src.txt")
         code, _, err = self.sync_with("import builtins\nreal = builtins.open\n\ndef opened(path, mode='r', *a, **k):\n    f = real(path, mode, *a, **k)\n"
                                       "    if mode == 'wb' and str(path).endswith('/board.md'):\n        f.close()\n        raise OSError(28, '디스크가 찼다')\n"
                                       "    return f\n\nbuiltins.open = opened\n")
         self.assertEqual(code, 1, err)
         self.assertEqual(self.docs(), {BOARD: TEN.replace("8", "여덟"), PLAN: TEN.replace("1", "하나").replace("8", "여덟"), OLD: "다시 쓴 것\n"})
         self.assertIn("디스크가 찼다", err)
+        said = self.follow(err)
+        self.assertEqual(said["cat-file"], [TEN.replace("8", "여덟")])
+        self.merge_by_hand(*said["diff"])
+        self.assertEqual(read(self.repo / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
 
     def test_mode_kept(self):
         """합친 내용을 써도 문서의 실행 권한과 읽기 권한이 그대로임"""
@@ -432,8 +505,127 @@ class SyncTest(StateDocsCase):
         self.assertEqual(code, 1, err)
         self.assertEqual(self.docs(), {BOARD: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n", PLAN: "plan\n"})
         self.assertIn("git merge:", err)
-        git(self.repo, *re.search(r"git (reset -q -- .+?) 를", err).group(1).split())
+        self.follow(err, BOARD, OLD)
         self.assertEqual(self.dirty(), [" M " + OLD, " M " + BOARD])
+
+    def lose_head(self):
+        """병합이 HEAD를 옮기지 못하고 막힌 뒤 HEAD를 읽을 수 없는 sync. HEAD를 되살린 뒤 안내를 낸다"""
+        hook = self.refuse_to_move("mv .git/HEAD .git/HEAD.saved")
+        code, out, err = self.state_docs("sync", self.repo, GIT_CEILING_DIRECTORIES=str(self.repo.parent))
+        (self.repo / ".git/HEAD.saved").rename(self.repo / ".git/HEAD")
+        hook.unlink()
+        self.assertEqual((code, out), (1, ""), err)
+        return err
+
+    def test_head_unreadable_without_docs(self):
+        """맞출 상태 문서가 없으면 HEAD를 확인할 수 없어도 색인을 되돌리라고 하지 않고, 안내를 따라도 사용자가 stage한 것이 그대로임"""
+        self.commit(self.work, {"code.py": "x\n"})
+        self.merged()
+        self.beside("src.txt")
+        err = self.lose_head()
+        self.assertEqual(self.follow(err), {})
+        self.assertEqual(git(self.repo, "show", ":src.txt"), "staged only\n")
+
+    def both_changed(self, names):
+        """names의 문서마다 작업과 메인 체크아웃이 다른 줄을 고쳤고, 그 이름을 잘못 읽으면 걸릴 사용자 파일이 옆에 있는 상태"""
+        self.commit(self.work, dict.fromkeys(names, TEN))
+        self.merged()
+        self.sync()
+        self.commit(self.work, dict.fromkeys(names, TEN.replace("1", "하나")))
+        self.put(self.repo, dict.fromkeys(names, TEN.replace("8", "여덟")))
+        self.beside("src.txt", "docs/status/mine.md")
+        return self.merged()
+
+    def test_head_unreadable_odd_names(self):
+        """이름에 빈칸·따옴표·하이픈·한글·글롭이 든 문서여도 안내대로 하면 그 문서들의 색인만 맞고, 무관한 파일은 그대로임"""
+        self.both_changed(ODD)
+        err = self.lose_head()
+        said = self.follow(err, *ODD)
+        self.assertEqual(set(said), {"reset", "diff"})
+        self.assertEqual(git(self.repo, "show", ":src.txt"), "staged only\n")
+        self.assertEqual(set(git(self.repo, "--literal-pathspecs", "diff", "--name-only", "-z", "--", *ODD).split("\0")), {*ODD, ""})
+        self.assertEqual(git(self.repo, "--literal-pathspecs", "diff", "--cached", "--name-only", "--", *ODD), "")
+
+    def test_head_unreadable_after_moving(self):
+        """HEAD가 새 커밋으로 옮겨진 뒤 확인할 수 없게 됐어도 안내대로 하면 작업의 변경까지 합칠 수 있음"""
+        made = self.undone_delete_and_both_changed()
+        self.beside("src.txt")
+        code, _, err = self.sync_with("import subprocess\nreal, merging = subprocess.run, []\n\ndef run(args, *a, **k):\n"
+                                      "    done = real(['git', 'no-such-command'] if merging else args, *a, **k)\n"
+                                      "    if 'merge' in args:\n        merging.append(1)\n        done.returncode = 1\n"
+                                      "    return done\n\nsubprocess.run = run\n")
+        self.assertEqual((code, git(self.repo, "rev-parse", "HEAD").strip()), (1, made), err)
+        said = self.follow(err, BOARD, OLD)
+        self.assertEqual(self.dirty(), [" M " + BOARD, "MM src.txt", "?? " + OLD, "?? mine.txt"])
+        self.merge_by_hand("diff --git" + next(part for part in said["diff"][0].split("diff --git") if BOARD in part))
+        self.assertEqual(read(self.repo / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
+
+    def test_head_moved_elsewhere(self):
+        """병합이 막힌 사이 HEAD가 다른 커밋으로 옮겨졌으면 옛 커밋으로 짐작해 물러나지 않고 멈춤. 안내대로 하면 색인이 지금 HEAD와 맞음"""
+        self.undone_delete_and_both_changed()
+        self.beside("src.txt")
+        other = self.worktree("other")
+        moved = self.commit(other, {BOARD: TEN.replace("3", "셋")})
+        code, _, err = self.sync_with("import subprocess\nreal = subprocess.run\n\ndef run(args, *a, **k):\n    if 'merge' not in args:\n        return real(args, *a, **k)\n"
+                                      "    real(['git', '-C', %r, 'update-ref', 'refs/heads/main', %r], check=True)\n"
+                                      "    return real(['git', 'no-such-command'], *a, **k)\n\nsubprocess.run = run\n" % (str(self.repo), moved))
+        self.assertEqual((code, git(self.repo, "rev-parse", "HEAD").strip()), (1, moved), err)
+        self.assertIn(moved[:12], err)
+        self.follow(err, BOARD, OLD)
+        self.assertEqual(self.dirty(), [" M " + OLD, " M " + BOARD, "MM src.txt", "?? mine.txt"])
+        self.assertEqual(read(self.repo / BOARD), TEN.replace("8", "여덟"))
+
+    def test_docs_not_merged_odd_names(self):
+        """이상한 이름의 문서들을 합치지 못해도 안내한 명령이 그 문서의 사본과 작업의 변경을 하나씩 냄"""
+        self.both_changed(ODD)
+        self.while_merging("chmod 000 " + " ".join(map(shlex.quote, ODD)))
+        code, _, err = self.state_docs("sync", self.repo)
+        for name in ODD:
+            (self.repo / name).chmod(0o644)
+        self.assertEqual(code, 1, err)
+        said = self.follow(err)
+        self.assertEqual((len(said["diff"]), said["cat-file"]), (len(ODD), [TEN.replace("8", "여덟")] * len(ODD)))
+        for patch in said["diff"]:
+            self.merge_by_hand(patch)
+        self.assertEqual({read(self.repo / name) for name in ODD}, {TEN.replace("1", "하나").replace("8", "여덟")})
+
+    def test_odd_names_shown(self):
+        """안내에 적은 문서 이름과 치워 둔 자리를 셸에 붙여 넣으면 그 파일 하나를 가리킴"""
+        name = "docs/status/notes src.txt"
+        self.put(self.repo, {name: "앞\n"})
+        self.carry()
+        self.merged()
+        self.sync()
+        git(self.work, "merge", "-q", "--ff-only", "main")
+        self.put(self.repo, {name: None})
+        self.carry()
+        self.put(self.repo, {name: "되살린 것\n"})
+        self.merged()
+        self.while_merging("echo 새로 > " + shlex.quote(name))
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assertEqual(code, 1, err)
+        kept = [str(self.repo / found) for found, text in self.docs().items() if text == "되살린 것\n"]
+        self.assertEqual(len(kept), 1)
+        words = shlex.split(err, comments=False)
+        self.assertIn(kept[0], words)
+        self.assertIn(name + ":", words)
+
+    def test_odd_name_keeps_staged_docs(self):
+        """글롭처럼 생긴 이름의 문서를 맞춰도 옆 문서에 stage해 둔 내용은 그대로임"""
+        self.both_changed(["docs/status/*.md"])
+        self.sync()
+        self.assertEqual((git(self.repo, "show", ":docs/status/mine.md"), read(self.repo / "docs/status/mine.md")), ("staged only\n", "other draft\n"))
+
+    def test_user_hooks_unaffected(self):
+        """싣고 맞추는 사이 도는 사용자의 hook 안에서 git의 글롭이 평소대로 통함"""
+        for name in "pre-commit", "post-merge":
+            self.while_merging("git ls-files 'sr*.txt' >> %s/seen" % shlex.quote(str(self.tmp)))
+            (self.repo / ".git/hooks/post-merge").rename(self.repo / ".git/hooks" / name)
+        self.put(self.repo, {BOARD: "실은 것\n"})
+        self.carry()
+        self.merged()
+        self.sync()
+        self.assertEqual(read(self.tmp / "seen"), "src.txt\n" * 2)
 
     def test_git_killed_after_moving(self):
         """git이 HEAD를 옮긴 뒤 죽어도 옛 커밋으로 되돌리려 하지 않고 끝까지 맞추되, 성공으로 끝내지 않음"""
@@ -453,7 +645,8 @@ class SyncTest(StateDocsCase):
         self.commit(self.work, {"a.txt": "a\n", "src.txt": "작업\n", "sub/n.txt": "n\n"})
         self.put(self.repo, {OLD: None})
         self.carry()
-        self.put(self.repo, {OLD: "다시 쓴 것\n", "mine.txt": "사용자 파일\n"})
+        self.put(self.repo, {OLD: "다시 쓴 것\n"})
+        self.beside("staged.txt")
         made, old = self.merged(), git(self.repo, "rev-parse", "HEAD")
         (self.repo / "sub").chmod(0o555)
         self.addCleanup((self.repo / "sub").chmod, 0o755)
@@ -463,27 +656,82 @@ class SyncTest(StateDocsCase):
             self.assertIn(name, err)
         self.assertNotIn("mine.txt", err)
         (self.repo / "sub").chmod(0o755)
-        git(self.repo, "restore", "--staged", "--worktree", "--", "src.txt")
-        self.put(self.repo, {"a.txt": None})
+        self.follow(err, "src.txt", "a.txt")
         self.sync()
-        self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), self.dirty()), (made, ["?? " + OLD, "?? mine.txt"]))
+        self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), self.dirty()), (made, ["AM staged.txt", "?? " + OLD, "?? mine.txt"]))
+
+    def test_half_merged_odd_names(self):
+        """git이 색인까지 바꾼 뒤 막혀도, 이상한 이름의 바뀐 파일들만 안내대로 되돌아가고 다시 맞출 수 있음"""
+        added, changed, deleted = ["새 파일 src.txt", "*.txt"], ["-q.txt", "it's.txt"], ["지울 것 src.txt"]
+        self.commit(self.work, dict.fromkeys(changed + deleted, "앞\n"))
+        self.merged()
+        self.sync()
+        self.commit(self.work, {**dict.fromkeys(changed, "뒤\n"), **dict.fromkeys(added, "새\n"), **dict.fromkeys(deleted)})
+        made = self.merged()
+        self.beside("src.txt", "staged.txt")
+        hook = self.refuse_to_move("")
+        before = self.snapshot(self.repo)
+        code, _, err = self.state_docs("sync", self.repo)
+        hook.unlink()
+        self.assertEqual(code, 1, err)
+        self.follow(err, *added, *changed, *deleted)
+        self.assertEqual(self.snapshot(self.repo), before)
+        self.sync()
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+
+    def test_half_merged_only_new(self):
+        """색인을 쓰지 못한 채 새 파일만 생겼거나 그 파일을 읽을 수 없어도, 안내를 따르면 무관한 추적 안 된 파일은 그대로임"""
+        for unreadable in False, True:
+            with self.subTest(unreadable):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                self.commit(self.work, {"a.txt": "a\n"})
+                self.merged()
+                self.beside("src.txt")
+                self.refuse_to_move("git reset -q -- a.txt" + ("\nchmod 000 a.txt" if unreadable else ""))
+                code, _, err = self.state_docs("sync", self.repo)
+                if unreadable:
+                    (self.repo / "a.txt").chmod(0o644)
+                self.assertEqual(code, 1, err)
+                self.assertIn("a.txt", err)
+                self.assertNotIn("Traceback", err)
+                self.follow(err, "a.txt")
+                self.assertEqual((self.repo / "a.txt").exists(), unreadable)
+
+    def test_half_merged_then_edited(self):
+        """git이 바꾼 뒤 사용자가 더 고친 파일은 되돌리는 명령에 넣지 않고 이름만 알림. 안내를 따라도 그 내용이 남음"""
+        self.commit(self.work, {"a.txt": "a\n", "b.txt": "b\n", "src.txt": "작업\n"})
+        self.merged()
+        self.refuse_to_move("echo 사용자 >> a.txt\necho 사용자 >> src.txt")
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assertEqual(code, 1, err)
+        self.follow(err, "b.txt")
+        self.assertEqual((read(self.repo / "a.txt"), read(self.repo / "src.txt"), (self.repo / "b.txt").exists()), ("a\n사용자\n", "작업\n사용자\n", False))
+        for name in "a.txt", "src.txt":
+            self.assertIn(name, err)
 
     def test_cannot_back_out(self):
         """HEAD를 옮기지 못해 물러날 때 색인도 되돌리지 못하면, 처음 까닭과 색인을 맞출 명령을 모두 알림"""
         self.undone_delete_and_both_changed()
         old = git(self.repo, "rev-parse", "HEAD")
-        hook = self.repo / ".git/hooks/reference-transaction"
-        hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\ngrep -q ' refs/heads/main$' || exit 0\n[ \"$1\" = prepared ] || exit 0\necho 옮기지 못하게 함 >&2\n"
-                        ": > .git/index.lock\nexit 1\n", encoding="utf-8")
-        hook.chmod(0o755)
+        self.refuse_to_move("echo 옮기지 못하게 함 >&2\n: > .git/index.lock")
         code, _, err = self.state_docs("sync", self.repo)
         self.assertEqual((code, git(self.repo, "rev-parse", "HEAD")), (1, old), err)
         self.assertEqual(self.docs(), {BOARD: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n", PLAN: "plan\n"})
         self.assertIn("옮기지 못하게 함", err)
         (self.repo / ".git/index.lock").unlink()
-        git(self.repo, *re.search(r"git (reset -q -- .+?) 를", err).group(1).split())
+        self.follow(err, BOARD, OLD)
         self.assertEqual(self.dirty(), [" M " + OLD, " M " + BOARD])
+
+    def test_cannot_back_out_odd_names(self):
+        """이상한 이름의 문서들이어도 색인을 맞출 명령이 그 문서들만 맞춤"""
+        self.both_changed(ODD)
+        before = self.snapshot(self.repo)
+        self.refuse_to_move(": > .git/index.lock")
+        code, _, err = self.state_docs("sync", self.repo)
+        (self.repo / ".git/index.lock").unlink()
+        self.assertEqual(code, 1, err)
+        self.follow(err, *ODD)
+        self.assertEqual(self.snapshot(self.repo), before)
 
     def test_cannot_start(self):
         """고치던 내용의 사본을 남기지 못하거나 색인이 잠겨 있으면 아무것도 바꾸지 않음"""

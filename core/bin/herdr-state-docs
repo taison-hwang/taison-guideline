@@ -8,6 +8,7 @@
 # 끝 코드: 0 옮겼거나 맞춤(할 것이 없음 포함), 1 멈춤(까닭을 알린다), 2 사용법
 import contextlib
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -41,9 +42,18 @@ class Checkout:
     def __init__(self, path):
         self.path = path
 
+    def argv(self, *args):
+        """이 작업 폴더에서 할 git 명령. 글롭처럼 생긴 파일 이름도 그 파일만 가리킨다"""
+        literal = ["--literal-pathspecs"] if "--" in args else []  # commit과 merge에 주면 사용자의 hook 안의 git까지 물려받는다
+        return ["git", "-C", self.path, *literal, *args]
+
+    def advice(self, *args):
+        """사용자가 어느 폴더에서든 셸에 그대로 붙여 넣을 git 명령 한 줄. 안내하는 명령은 모두 여기서 만든다"""
+        return "\n  " + shlex.join(self.argv(*args))
+
     def git(self, *args, given=b""):
         """표준 출력의 바이트. given은 표준 입력으로 줄 글. 실패하면 Stop"""
-        done = subprocess.run(["git", "-C", self.path, *args], input=given, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        done = subprocess.run(self.argv(*args), input=given, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if done.returncode:
             raise Stop("git %s: %s" % (args[0], h.utf8_clean(done.stderr).strip()))
         return done.stdout
@@ -57,7 +67,7 @@ class Checkout:
 
     def holds(self, old, new):
         """old가 new의 조상인가"""
-        return subprocess.run(["git", "-C", self.path, "merge-base", "--is-ancestor", old, new], stderr=subprocess.DEVNULL).returncode == 0
+        return subprocess.run(self.argv("merge-base", "--is-ancestor", old, new), stderr=subprocess.DEVNULL).returncode == 0
 
     def changed(self, *paths):
         """HEAD와 다른 파일(새 파일과 지운 파일 포함)"""
@@ -102,6 +112,11 @@ class Checkout:
             os.replace(made, path)
 
 
+def shown(names):
+    """안내에 적는 이름들. 빈칸이 든 이름도 어디까지인지 보인다"""
+    return ", ".join(map(shlex.quote, names))
+
+
 def merged(ours, read_base, theirs):
     """세 방향 합치기. 같은 곳이 겹치면 Conflict. 두 쪽이 같으면 기준을 읽지 않는다(기준을 잃었어도 손으로 맞추면 풀린다)"""
     if ours == theirs:
@@ -134,7 +149,7 @@ def merge_all(names, one):
         except Conflict:
             clashes.append(name)
     if clashes:
-        raise Stop("메인 체크아웃과 작업이 같은 곳을 다르게 고쳐 합치지 못했다: %s. 한쪽을 상대 내용에 맞춘 뒤 다시 부른다(메인 체크아웃의 상태 문서는 Orchestrator가 고친다)." % ", ".join(clashes))
+        raise Stop("메인 체크아웃과 작업이 같은 곳을 다르게 고쳐 합치지 못했다: %s. 한쪽을 상대 내용에 맞춘 뒤 다시 부른다(메인 체크아웃의 상태 문서는 Orchestrator가 고친다)." % shown(clashes))
     return results
 
 
@@ -187,7 +202,7 @@ class Aside:
                     raise OSError("그사이 같은 이름의 새 파일이 생겼다")
                 os.rename(place, path)
             except OSError as e:
-                stuck[name] = "제자리에 되돌리지 못했다(%s). 치워 둔 자리는 %s 이다" % (e, place)
+                stuck[name] = "제자리에 되돌리지 못했다(%s). 치워 둔 자리는 %s 이다" % (e, shlex.quote(place))
                 continue
             with contextlib.suppress(OSError):
                 os.rmdir(os.path.dirname(place))
@@ -237,8 +252,8 @@ def forward(main, old, new, before, results):
 
     def miss(name, why):
         missed.add(name)
-        copy = " 고치던 내용은 git cat-file blob %s 로도 꺼낼 수 있다." % copies[name] if name in copies else ""
-        h.say("%s: %s.%s" % (name, why, copy), err=True)
+        copy = "\n고치던 내용을 꺼내는 명령:" + main.advice("cat-file", "blob", copies[name]) if name in copies else ""
+        h.say("%s: %s%s" % (shown([name]), why, copy), err=True)
 
     if before:  # 색인만 새 커밋에 맞추면 고친 작업 파일을 건드리지 않고 빨리 감기가 된다
         main.git("reset", "-q", new, "--", *before)
@@ -257,9 +272,11 @@ def forward(main, old, new, before, results):
     if trouble:
         try:
             head = main.line("rev-parse", "HEAD")
+            if head not in (old, new):
+                raise Stop("그사이 HEAD가 %s 로 옮겨졌다" % head[:12])
         except (Stop, OSError) as e:
-            raise Stop("메인 체크아웃의 HEAD를 확인하지 못해 여기서 멈춘다(%s). 메인 체크아웃에서 git reset -q -- %s 를 부른다. HEAD가 %s 이면 git diff %s %s 에서 이 문서들의 변경을 손으로 합친다."
-                       % (e, " ".join(sorted(before)), new[:12], old[:12], new[:12]))
+            raise Stop("메인 체크아웃의 HEAD가 %s 인지 %s 인지 확인하지 못해 더 바꾸지 않고 멈춘다(%s). git이 파일 일부를 바꿨을 수 있다. 지우지 말고 [차단]으로 알린다.%s"
+                       % (old[:12], new[:12], e, after_unsure(main, old, new, sorted(before)) if before else ""))
         if head != new:  # git이 HEAD를 옮긴 뒤 죽었으면 물러나지 않고 마저 맞춘다
             back_out(main, old, new, before, unrelated)
     for name, data in sorted(results.items()):
@@ -270,9 +287,15 @@ def forward(main, old, new, before, results):
                 raise OSError("그사이 내용이 바뀌었다")
             main.put(name, data)
         except OSError as e:
-            miss(name, "작업의 변경을 합치지 못했다(%s). git diff %s %s -- %s 를 보고 손으로 합친다" % (e, old[:12], new[:12], name))
+            miss(name, "작업의 변경을 합치지 못했다(%s). 손으로 합칠 변경을 보는 명령:%s" % (e, main.advice("diff", old, new, "--", name)))
     if missed or trouble:
         raise Stop("메인 체크아웃을 %s 에 맞췄지만 위에 적은 것은 끝내지 못했다. 지우지 말고 [차단]으로 알린다." % new[:12])
+
+
+def after_unsure(main, old, new, names):
+    """HEAD를 확인하지 못한 채 멈췄을 때, 이미 new에 맞춰 둔 상태 문서의 색인을 사용자가 바로잡는 방법"""
+    return "\nHEAD를 바로잡은 뒤 상태 문서의 색인을 HEAD에 맞추는 명령:%s\nHEAD가 %s 를 담고 있으면 이어서 손으로 합칠 변경을 보는 명령:%s" \
+        % (main.advice("reset", "-q", "--", *names), new[:12], main.advice("diff", old, new, "--", *names))
 
 
 def back_out(main, old, new, before, unrelated):
@@ -281,11 +304,29 @@ def back_out(main, old, new, before, unrelated):
         try:
             main.git("reset", "-q", old, "--", *before)
         except (Stop, OSError) as e:
-            h.say("색인을 되돌리지 못했다(%s). 메인 체크아웃에서 git reset -q -- %s 를 부른다." % (e, " ".join(sorted(before))), err=True)
+            h.say("상태 문서의 색인을 되돌리지 못했다(%s). HEAD에 맞추는 명령:%s" % (e, main.advice("reset", "-q", "--", *sorted(before))), err=True)
     halfway = sorted((main.changed() - unrelated) & main.names("diff", "--name-only", "--no-renames", "-z", old, new))
     if halfway:
-        h.say("git이 이미 새 내용으로 바꾼 파일이 있다: %s. 내용을 본 뒤 git restore --staged --worktree 로 되돌리고(새로 생긴 파일은 지운다) 다시 부른다." % ", ".join(halfway), err=True)
+        untracked = main.names("ls-files", "--others", "-z", "--", *halfway)
+        ours = [name for name in halfway if only_git_wrote(main, new, name)]
+        # 추적 안 된 파일을 restore에 함께 주면 git이 나머지도 되돌리지 않는다. clean은 추적 안 된 파일만 지운다
+        made, rest = [name for name in ours if name in untracked], [name for name in ours if name not in untracked]
+        edited = [name for name in halfway if name not in ours]
+        if ours:
+            h.say("git이 이미 새 내용으로 바꾼 파일이 있다: %s. 그 뒤 고치지 않았는지 내용을 보고, 되돌린 뒤 다시 부른다. 되돌리는 명령:%s%s"
+                  % (shown(ours), main.advice("clean", "-q", "-f", "--", *made) if made else "",
+                     main.advice("restore", "--staged", "--worktree", "--", *rest) if rest else ""), err=True)
+        if edited:
+            h.say("git이 바꾼 뒤 내용이 또 달라졌거나 git이 쓴 그대로인지 확인하지 못한 파일이 있다: %s. 사용자가 고친 것일 수 있으니 되돌리거나 지우지 말고 [차단]으로 알린다." % shown(edited), err=True)
     raise Stop("메인 체크아웃의 HEAD는 %s 그대로다." % old[:12])
+
+
+def only_git_wrote(main, new, name):
+    """작업 파일이 new의 내용 그대로라 되돌려도 잃을 것이 없는가"""
+    try:
+        return main.working(name) == main.committed(new, name)
+    except (Stop, OSError):
+        return False
 
 
 def sync(main, _here):
