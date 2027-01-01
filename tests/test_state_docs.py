@@ -616,6 +616,51 @@ class SyncTest(StateDocsCase):
         self.sync()
         self.assertEqual((git(self.repo, "show", ":docs/status/mine.md"), read(self.repo / "docs/status/mine.md")), ("staged only\n", "other draft\n"))
 
+    def assert_staged_kept(self, name):
+        """name에 stage한 뒤 더 고친 내용이 있어 아무것도 바꾸지 않고 멈춘다. 안내한 명령은 사라질 내용을 보이기만 한다"""
+        self.assert_refused("sync", self.repo, shlex.quote(name), "stage")
+        before = self.snapshot(self.repo)
+        err = self.state_docs("sync", self.repo)[2]
+        self.assertIn(shlex.quote(name), err.split("\n")[0])
+        said = self.follow(err)
+        self.assertEqual((set(said), self.snapshot(self.repo)), ({"diff"}, before))
+        self.assertIn("-stage한 것\n", *said["diff"])
+
+    def test_staged_then_edited(self):
+        """맞출 상태 문서에 stage한 뒤 더 고친 것이 있으면 아무것도 바꾸지 않고 멈춤. stage를 작업 파일에 맞추면 다시 맞출 수 있음"""
+        for name in [PLAN, *ODD]:
+            with self.subTest(name):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                self.both_changed([name])
+                mine = read(self.repo / name)
+                self.put(self.repo, {name: mine + "stage한 것\n"})
+                git(self.repo, "--literal-pathspecs", "add", "--", name)
+                self.put(self.repo, {name: mine})
+                self.assert_staged_kept(name)
+                git(self.repo, "--literal-pathspecs", "add", "--", name)
+                self.sync()
+                self.assertEqual(read(self.repo / name), mine.replace("1", "하나"))
+
+    def test_staged_then_undone(self):
+        """실은 문서에 stage한 뒤 작업 파일을 커밋된 내용으로 되돌렸거나 지웠어도, stage한 내용을 잃지 않고 멈춤"""
+        for latest in TEN, None:
+            with self.subTest(latest):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                self.put(self.repo, {BOARD: TEN + "실은 것\n"})
+                self.carry()
+                self.merged()
+                self.put(self.repo, {BOARD: TEN + "stage한 것\n"})
+                git(self.repo, "add", BOARD)
+                self.put(self.repo, {BOARD: latest})
+                self.assert_staged_kept(BOARD)
+
+    def test_staged_as_is(self):
+        """stage한 것이 작업 파일과 같은 문서는 멈추지 않고 작업의 변경과 합침"""
+        self.both_changed([PLAN])
+        git(self.repo, "add", PLAN)
+        self.sync()
+        self.assertEqual(read(self.repo / PLAN), TEN.replace("1", "하나").replace("8", "여덟"))
+
     def test_user_hooks_unaffected(self):
         """싣고 맞추는 사이 도는 사용자의 hook 안에서 git의 글롭이 평소대로 통함"""
         for name in "pre-commit", "post-merge":
@@ -680,22 +725,22 @@ class SyncTest(StateDocsCase):
         self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
 
     def test_half_merged_only_new(self):
-        """색인을 쓰지 못한 채 새 파일만 생겼거나 그 파일을 읽을 수 없어도, 안내를 따르면 무관한 추적 안 된 파일은 그대로임"""
+        """색인을 쓰지 못한 채 새 파일만 생겼어도 안내를 따르면 그 파일만 지움. 읽을 수 없는 것이 있으면 그것만 빼고 안내함"""
         for unreadable in False, True:
             with self.subTest(unreadable):
                 self.tearDown(), self.doCleanups(), self.setUp()
-                self.commit(self.work, {"a.txt": "a\n"})
+                self.commit(self.work, {"a.txt": "a\n", "b.txt": "b\n"})
                 self.merged()
                 self.beside("src.txt")
-                self.refuse_to_move("git reset -q -- a.txt" + ("\nchmod 000 a.txt" if unreadable else ""))
+                self.refuse_to_move("git reset -q -- a.txt b.txt" + ("\nchmod 000 a.txt" if unreadable else ""))
                 code, _, err = self.state_docs("sync", self.repo)
                 if unreadable:
                     (self.repo / "a.txt").chmod(0o644)
                 self.assertEqual(code, 1, err)
                 self.assertIn("a.txt", err)
                 self.assertNotIn("Traceback", err)
-                self.follow(err, "a.txt")
-                self.assertEqual((self.repo / "a.txt").exists(), unreadable)
+                self.follow(err, "a.txt", "b.txt")
+                self.assertEqual([(self.repo / name).exists() for name in ("a.txt", "b.txt")], [unreadable, False])
 
     def test_half_merged_then_edited(self):
         """git이 바꾼 뒤 사용자가 더 고친 파일은 되돌리는 명령에 넣지 않고 이름만 알림. 안내를 따라도 그 내용이 남음"""
@@ -732,6 +777,21 @@ class SyncTest(StateDocsCase):
         self.assertEqual(code, 1, err)
         self.follow(err, *ODD)
         self.assertEqual(self.snapshot(self.repo), before)
+
+    def test_cannot_look_back(self):
+        """물러나면서 git이 바꾼 파일을 확인하지 못하면, 바뀐 파일이 있을 수 있다는 것과 HEAD가 그대로인 것을 알림"""
+        self.commit(self.work, {"a.txt": "a\n"})
+        self.merged()
+        self.beside("src.txt")
+        self.refuse_to_move("")
+        old = git(self.repo, "rev-parse", "HEAD")
+        code, out, err = self.sync_with("import subprocess\nreal, merging = subprocess.run, []\n\ndef run(args, *a, **k):\n"
+                                        "    done = real(['git', 'no-such-command'] if merging and 'rev-parse' not in args else args, *a, **k)\n"
+                                        "    if 'merge' in args:\n        merging.append(1)\n    return done\n\nsubprocess.run = run\n")
+        self.assertEqual((code, out, git(self.repo, "rev-parse", "HEAD")), (1, "", old), err)
+        for said in "aborted by hook", "git이 이미 바꾼 파일이 있는지 확인하지 못했다", old[:12]:
+            self.assertIn(said, err)
+        self.assertEqual(self.follow(err), {})
 
     def test_cannot_start(self):
         """고치던 내용의 사본을 남기지 못하거나 색인이 잠겨 있으면 아무것도 바꾸지 않음"""

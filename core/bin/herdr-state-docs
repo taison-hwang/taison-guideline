@@ -74,6 +74,10 @@ class Checkout:
         return self.names("diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *paths) | \
             self.names("ls-files", "--others", "--exclude-standard", "-z", "--", *paths)
 
+    def half_staged(self):
+        """stage한 뒤 더 고쳐, 색인의 내용이 HEAD와도 작업 파일과도 다른 파일"""
+        return self.names("diff", "--cached", "--name-only", "--no-renames", "-z") & self.names("diff", "--name-only", "--no-renames", "-z")
+
     def changed_docs(self):
         return self.changed(*herdr_gate.STATE_DOCS)
 
@@ -299,12 +303,21 @@ def after_unsure(main, old, new, names):
 
 
 def back_out(main, old, new, before, unrelated):
-    """old에 남은 메인 체크아웃의 색인을 되돌리고, git이 이미 바꾼 파일을 알린다. 그 파일은 그사이 사용자가 고쳤을 수도 있어 되돌리지 않는다"""
+    """old에 남은 메인 체크아웃의 색인을 되돌리고 멈춘다"""
     if before:
         try:
             main.git("reset", "-q", old, "--", *before)
         except (Stop, OSError) as e:
             h.say("상태 문서의 색인을 되돌리지 못했다(%s). HEAD에 맞추는 명령:%s" % (e, main.advice("reset", "-q", "--", *sorted(before))), err=True)
+    try:
+        tell_halfway(main, old, new, unrelated)
+    except (Stop, OSError) as e:
+        h.say("git이 이미 바꾼 파일이 있는지 확인하지 못했다(%s). 지우지 말고 [차단]으로 알린다." % e, err=True)
+    raise Stop("메인 체크아웃의 HEAD는 %s 그대로다." % old[:12])
+
+
+def tell_halfway(main, old, new, unrelated):
+    """병합하다 만 git이 바꾼 파일을 알린다. 그사이 사용자가 고쳤을 수도 있어 되돌리지는 않는다"""
     halfway = sorted((main.changed() - unrelated) & main.names("diff", "--name-only", "--no-renames", "-z", old, new))
     if halfway:
         untracked = main.names("ls-files", "--others", "-z", "--", *halfway)
@@ -318,7 +331,6 @@ def back_out(main, old, new, before, unrelated):
                      main.advice("restore", "--staged", "--worktree", "--", *rest) if rest else ""), err=True)
         if edited:
             h.say("git이 바꾼 뒤 내용이 또 달라졌거나 git이 쓴 그대로인지 확인하지 못한 파일이 있다: %s. 사용자가 고친 것일 수 있으니 되돌리거나 지우지 말고 [차단]으로 알린다." % shown(edited), err=True)
-    raise Stop("메인 체크아웃의 HEAD는 %s 그대로다." % old[:12])
 
 
 def only_git_wrote(main, new, name):
@@ -347,6 +359,10 @@ def sync(main, _here):
     both = (main.changed_docs() | set(carried.places)) & main.names("diff", "--name-only", "--no-renames", "-z", old, new)
     before = {name: main.working(name) for name in both}
     results = merge_all(both, lambda name: merged(before[name], lambda: carried.latest(name, old), main.committed(new, name)))
+    half_staged = sorted(main.half_staged() & both)
+    if half_staged:  # 맞추려면 이 문서들의 색인을 새 커밋으로 바꿔야 하는데, 작업 파일에는 stage한 내용이 없다
+        raise Stop("stage한 뒤 더 고친 상태 문서가 있어 아무것도 바꾸지 않고 멈춘다: %s. 맞추면 stage한 내용이 사라진다. stage를 작업 파일에 맞춘 뒤 다시 부른다. stage한 것과 작업 파일의 차이를 보는 명령:%s"
+                   % (shown(half_staged), main.advice("diff", "--", *half_staged)))
     with signals_held():
         forward(main, old, new, before, results)
     left = sorted(main.changed_docs())
