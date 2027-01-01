@@ -5,6 +5,7 @@
 부르는 설치본은 installed_project가 고른다(HERDR_TEST_PROJECT, 없으면 새로 깐다). 원격은 임시 bare 저장소다.
 시험 하나가 smoke의 검사 하나로 세어지고 docstring 첫 줄이 그 검사의 이름이다.
 """
+import re
 import unittest
 
 import installed_project as installed
@@ -315,7 +316,148 @@ class SyncTest(StateDocsCase):
         self.addCleanup((self.repo / "docs/progress").chmod, 0o755)
         code, _, err = self.state_docs("sync", self.repo)
         self.assert_kept_aside(code, err, "실은 것\n")
+        self.assertEqual(err.count(OLD + ": "), 1, err)
         self.assertEqual(read(self.repo / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
+
+    def sync_with(self, broken):
+        """broken을 먼저 실행하는 파이썬으로 부른 sync"""
+        folder = self.tmp / "broken"
+        self.put(folder, {"sitecustomize.py": broken})
+        return self.call("bin/herdr-state-docs", "sync", cwd=self.repo, PYTHONPATH=str(folder))
+
+    def two_docs_to_merge(self):
+        """BOARD와 PLAN은 작업과 메인 체크아웃이 다른 줄을 고쳤고, OLD는 지움을 실은 뒤 되살려 다시 쓴 상태"""
+        self.commit(self.repo, {PLAN: TEN})
+        git(self.repo, "push", "-q", "origin", "main")
+        git(self.work, "merge", "-q", "--ff-only", "main")
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나"), PLAN: TEN.replace("1", "하나")})
+        self.put(self.repo, {OLD: None})
+        self.carry()
+        self.put(self.repo, {BOARD: TEN.replace("8", "여덟"), PLAN: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n"})
+        return self.merged()
+
+    def kept_copies(self, err):
+        """안내에 적힌 명령으로 꺼낸, 고치던 내용들"""
+        return {git(self.repo, "cat-file", "blob", blob) for blob in re.findall(r"git cat-file blob ([0-9a-f]{40})", err)}
+
+    def test_set_aside_lost(self):
+        """치워 둔 자리를 볼 수 없거나 그 자리가 사라져도 성공으로 끝내지 않고, 되돌리지 못한 문서를 모두 알리며 내용을 꺼낼 수 있음"""
+        for script in "chmod 000 docs/*/.herdr-sync-*", "rm -rf docs/*/.herdr-sync-*", "rm docs/*/.herdr-sync-*/*":
+            with self.subTest(script):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                made = self.undone_deletes()
+                self.while_merging(script)
+                code, out, err = self.state_docs("sync", self.repo)
+                places = list(self.repo.glob("docs/*/.herdr-sync-*"))
+                for place in places:
+                    place.chmod(0o755)
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), read(self.repo / "code.py")), (made, "x\n"))
+                self.assertEqual(self.kept_copies(err), {"되살린 것\n", "다시 쓴 것\n"})
+                for name in BOARD, OLD:
+                    self.assertIn(name, err)
+                if script.startswith("chmod"):
+                    self.assertEqual(len(places), 2)
+                    for place in places:
+                        self.assertIn(str(place), err)
+
+    def test_one_doc_not_merged(self):
+        """작업의 변경을 합치지 못한 문서가 있으면 그것을 알리고, 나머지 문서는 끝까지 맞춤"""
+        merged, mine = TEN.replace("1", "하나").replace("8", "여덟"), TEN.replace("8", "여덟")
+        for script, left in ("chmod 000 %s", mine), ("echo 새로 >> %s", mine + "새로\n"), ("rm %s", None):
+            with self.subTest(script):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                made = self.two_docs_to_merge()
+                self.while_merging(script % BOARD)
+                code, out, err = self.state_docs("sync", self.repo)
+                if left:
+                    (self.repo / BOARD).chmod(0o644)
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertEqual(self.docs(), {PLAN: merged, OLD: "다시 쓴 것\n", **({BOARD: left} if left else {})})
+                self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+                self.assertEqual(self.kept_copies(err), {mine})
+                self.assertIn(BOARD, err)
+                self.assertNotIn(PLAN, err)
+                self.assertNotIn("Traceback", err)
+
+    def test_write_fails_midway(self):
+        """합친 내용을 쓰다가 실패해도 고치던 문서가 비거나 잘리지 않음"""
+        self.two_docs_to_merge()
+        code, _, err = self.sync_with("import builtins\nreal = builtins.open\n\ndef opened(path, mode='r', *a, **k):\n    f = real(path, mode, *a, **k)\n"
+                                      "    if mode == 'wb' and str(path).endswith('/board.md'):\n        f.close()\n        raise OSError(28, '디스크가 찼다')\n"
+                                      "    return f\n\nbuiltins.open = opened\n")
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.docs(), {BOARD: TEN.replace("8", "여덟"), PLAN: TEN.replace("1", "하나").replace("8", "여덟"), OLD: "다시 쓴 것\n"})
+        self.assertIn("디스크가 찼다", err)
+
+    def test_mode_kept(self):
+        """합친 내용을 써도 문서의 실행 권한과 읽기 권한이 그대로임"""
+        self.two_docs_to_merge()
+        (self.repo / BOARD).chmod(0o640)
+        self.sync()
+        self.assertEqual((self.repo / BOARD).stat().st_mode & 0o777, 0o640)
+
+    def test_git_killed_after_moving(self):
+        """git이 HEAD를 옮긴 뒤 죽어도 옛 커밋으로 되돌리려 하지 않고 끝까지 맞추되, 성공으로 끝내지 않음"""
+        made = self.undone_delete_and_both_changed()
+        self.while_merging("kill -KILL $PPID")
+        code, out, err = self.state_docs("sync", self.repo)
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+        self.assertEqual(self.docs(), {BOARD: TEN.replace("1", "하나").replace("8", "여덟"), OLD: "다시 쓴 것\n", PLAN: "plan\n"})
+        self.assertEqual(self.dirty(), [" M " + BOARD, "?? " + OLD])
+
+    def test_half_merged(self):
+        """git이 파일 일부만 바꾸고 멈추면 문서는 되돌리고 바뀐 파일을 알림. 안내대로 되돌리면 다시 맞출 수 있음"""
+        self.commit(self.repo, {"sub/keep.txt": "k\n"})
+        git(self.repo, "push", "-q", "origin", "main")
+        git(self.work, "merge", "-q", "--ff-only", "main")
+        self.commit(self.work, {"a.txt": "a\n", "src.txt": "작업\n", "sub/n.txt": "n\n"})
+        self.put(self.repo, {OLD: None})
+        self.carry()
+        self.put(self.repo, {OLD: "다시 쓴 것\n", "mine.txt": "사용자 파일\n"})
+        made, old = self.merged(), git(self.repo, "rev-parse", "HEAD")
+        (self.repo / "sub").chmod(0o555)
+        self.addCleanup((self.repo / "sub").chmod, 0o755)
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assertEqual((code, git(self.repo, "rev-parse", "HEAD"), read(self.repo / OLD)), (1, old, "다시 쓴 것\n"), err)
+        for name in "sub/n.txt", "a.txt", "src.txt":
+            self.assertIn(name, err)
+        self.assertNotIn("mine.txt", err)
+        (self.repo / "sub").chmod(0o755)
+        git(self.repo, "restore", "--staged", "--worktree", "--", "src.txt")
+        self.put(self.repo, {"a.txt": None})
+        self.sync()
+        self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), self.dirty()), (made, ["?? " + OLD, "?? mine.txt"]))
+
+    def test_cannot_back_out(self):
+        """HEAD를 옮기지 못해 물러날 때 색인도 되돌리지 못하면, 처음 까닭과 색인을 맞출 명령을 모두 알림"""
+        self.undone_delete_and_both_changed()
+        old = git(self.repo, "rev-parse", "HEAD")
+        hook = self.repo / ".git/hooks/reference-transaction"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\ngrep -q ' refs/heads/main$' || exit 0\n[ \"$1\" = prepared ] || exit 0\necho 옮기지 못하게 함 >&2\n"
+                        ": > .git/index.lock\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assertEqual((code, git(self.repo, "rev-parse", "HEAD")), (1, old), err)
+        self.assertEqual(self.docs(), {BOARD: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n", PLAN: "plan\n"})
+        self.assertIn("옮기지 못하게 함", err)
+        (self.repo / ".git/index.lock").unlink()
+        git(self.repo, *re.search(r"git (reset -q -- .+?) 를", err).group(1).split())
+        self.assertEqual(self.dirty(), [" M " + OLD, " M " + BOARD])
+
+    def test_cannot_start(self):
+        """고치던 내용의 사본을 남기지 못하거나 색인이 잠겨 있으면 아무것도 바꾸지 않음"""
+        self.undone_deletes()
+        before = self.snapshot(self.repo)
+        code, out, err = self.sync_with("import subprocess\nreal = subprocess.run\n\ndef run(args, *a, **k):\n"
+                                        "    return real(['git', 'no-such-command'] if 'hash-object' in args else args, *a, **k)\n\nsubprocess.run = run\n")
+        self.assertEqual((code, out, self.snapshot(self.repo)), (1, "", before), err)
+        lock = self.repo / ".git/index.lock"
+        lock.touch()
+        self.addCleanup(lock.unlink)
+        self.assert_refused("sync", self.repo, "index.lock")
 
     def test_terminated_while_merging(self):
         """병합하는 사이 끝내라는 신호가 오면 반쯤 바꾼 채 두지 않고, 맞추기를 마친 뒤 그 신호로 끝남"""
