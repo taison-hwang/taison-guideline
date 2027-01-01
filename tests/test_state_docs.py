@@ -604,7 +604,7 @@ class SyncTest(StateDocsCase):
         self.while_merging("echo 새로 > " + shlex.quote(name))
         code, _, err = self.state_docs("sync", self.repo)
         self.assertEqual(code, 1, err)
-        kept = [str(self.repo / found) for found, text in self.docs().items() if text == "되살린 것\n"]
+        kept = [str((self.repo / found).resolve()) for found, text in self.docs().items() if text == "되살린 것\n"]
         self.assertEqual(len(kept), 1)
         words = shlex.split(err, comments=False)
         self.assertIn(kept[0], words)
