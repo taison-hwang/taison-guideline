@@ -86,11 +86,12 @@ class Checkout:
 
     def put(self, name, data):
         """쓰다가 실패하면 있던 파일은 그대로다"""
-        path = os.path.realpath(os.path.join(self.path, name))
+        path = os.path.join(self.path, name)
         if data is None:
             if os.path.exists(path):
                 os.unlink(path)
             return
+        path = os.path.realpath(path)  # 링크를 파일로 바꾸지 않고 링크가 가리키는 파일에 쓴다
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".herdr-sync-", dir=os.path.dirname(path)) as folder:
             made = os.path.join(folder, os.path.basename(path))
@@ -253,8 +254,14 @@ def forward(main, old, new, before, results):
         h.say("메인 체크아웃을 %s 에 맞추다 막혔다: %s" % (new[:12], e), err=True)
     for name, why in aside.put_back().items():
         miss(name, why)
-    if trouble and main.line("rev-parse", "HEAD") != new:  # git이 HEAD를 옮긴 뒤 죽었으면 물러나지 않고 마저 맞춘다
-        back_out(main, old, new, before, unrelated)
+    if trouble:
+        try:
+            head = main.line("rev-parse", "HEAD")
+        except (Stop, OSError) as e:
+            raise Stop("메인 체크아웃의 HEAD를 확인하지 못해 여기서 멈춘다(%s). 메인 체크아웃에서 git reset -q -- %s 를 부른다. HEAD가 %s 이면 git diff %s %s 에서 이 문서들의 변경을 손으로 합친다."
+                       % (e, " ".join(sorted(before)), new[:12], old[:12], new[:12]))
+        if head != new:  # git이 HEAD를 옮긴 뒤 죽었으면 물러나지 않고 마저 맞춘다
+            back_out(main, old, new, before, unrelated)
     for name, data in sorted(results.items()):
         if data == before[name] or name in missed:
             continue

@@ -129,6 +129,18 @@ class CarryTest(StateDocsCase):
         self.carry()
         self.assertEqual(read(self.work / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
 
+    def test_deleted_link(self):
+        """링크인 상태 문서를 지운 것을 실으면 링크만 지우고 링크가 가리키는 파일은 남김"""
+        link = self.repo / "docs/status/link.md"
+        link.symlink_to("../../src.txt")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "link")
+        git(self.work, "merge", "-q", "--ff-only", "main")
+        link.unlink()
+        self.carry()
+        self.assertEqual((read(self.work / "src.txt"), self.dirty(self.work)), ("src\n", []))
+        self.assertEqual(git(self.work, "show", "--format=", "--name-status").split(), ["D", "docs/status/link.md"])
+
     def test_conflict(self):
         """작업 브랜치가 같은 줄을 다르게 고쳤으면 싣지 않고 멈춤"""
         self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
@@ -396,6 +408,32 @@ class SyncTest(StateDocsCase):
         (self.repo / BOARD).chmod(0o640)
         self.sync()
         self.assertEqual((self.repo / BOARD).stat().st_mode & 0o777, 0o640)
+
+    def test_linked_doc(self):
+        """메인 체크아웃이 링크로 바꿔 둔 문서: 작업의 변경은 링크 너머에 합치고, 작업이 지웠으면 링크만 지움"""
+        mine = TEN.replace("8", "여덟")
+        for change, shared, linked in (TEN.replace("1", "하나"), mine.replace("1", "하나"), True), (None, TEN, False):
+            with self.subTest(change):
+                self.tearDown(), self.doCleanups(), self.setUp()
+                self.put(self.work, {BOARD: change})
+                git(self.work, "commit", "-q", "-a", "-m", "worker")
+                self.put(self.repo, {BOARD: None, "shared.md": mine if change else TEN})
+                (self.repo / BOARD).symlink_to("../../shared.md")
+                self.merged()
+                self.sync()
+                self.assertEqual((read(self.repo / "shared.md"), (self.repo / BOARD).is_symlink()), (shared, linked))
+
+    def test_head_unreadable(self):
+        """병합이 막힌 뒤 HEAD를 확인할 수 없으면 짐작하지 않고, 처음 까닭과 색인을 맞출 명령을 알림"""
+        self.undone_delete_and_both_changed()
+        code, _, err = self.sync_with("import subprocess\nreal, merging = subprocess.run, []\n\ndef run(args, *a, **k):\n"
+                                      "    if 'merge' in args:\n        merging.append(1)\n"
+                                      "    return real(['git', 'no-such-command'] if merging else args, *a, **k)\n\nsubprocess.run = run\n")
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.docs(), {BOARD: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n", PLAN: "plan\n"})
+        self.assertIn("git merge:", err)
+        git(self.repo, *re.search(r"git (reset -q -- .+?) 를", err).group(1).split())
+        self.assertEqual(self.dirty(), [" M " + OLD, " M " + BOARD])
 
     def test_git_killed_after_moving(self):
         """git이 HEAD를 옮긴 뒤 죽어도 옛 커밋으로 되돌리려 하지 않고 끝까지 맞추되, 성공으로 끝내지 않음"""
