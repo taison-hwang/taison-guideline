@@ -221,6 +221,111 @@ class SyncTest(StateDocsCase):
         self.sync()
         self.assertEqual((self.dirty(), read(self.repo / BOARD)), ([], aligned))
 
+    def while_merging(self, script):
+        """메인 체크아웃을 병합하는 사이(post-merge hook) 일어날 일"""
+        hook = self.repo / ".git/hooks/post-merge"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\n%s\n" % script, encoding="utf-8")
+        hook.chmod(0o755)
+
+    def undone_deletes(self):
+        """두 문서의 지움을 실어 병합한 뒤 메인 체크아웃에서 둘 다 되살려 다시 쓴 상태"""
+        self.commit(self.work, {"code.py": "x\n"})
+        self.put(self.repo, {BOARD: None, OLD: None})
+        self.carry()
+        self.put(self.repo, {BOARD: "되살린 것\n", OLD: "다시 쓴 것\n"})
+        return self.merged()
+
+    def undone_delete_and_both_changed(self):
+        """OLD는 지움을 실은 뒤 되살려 다시 썼고, BOARD는 작업과 메인 체크아웃이 다른 줄을 고친 상태"""
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+        self.put(self.repo, {OLD: None})
+        self.carry()
+        self.put(self.repo, {BOARD: TEN.replace("8", "여덟"), OLD: "다시 쓴 것\n"})
+        return self.merged()
+
+    def docs(self):
+        """docs 아래의 파일 이름과 내용"""
+        return {str(p.relative_to(self.repo)): read(p) for p in (self.repo / "docs").rglob("*") if p.is_file()}
+
+    def assert_kept_aside(self, code, err, text):
+        """끝 코드 1이고, 되돌리지 못한 문서의 내용이 안내에 적힌 자리에 그대로 있다"""
+        self.assertEqual(code, 1, err)
+        kept = [name for name, found in self.docs().items() if found == text]
+        self.assertEqual(len(kept), 1, self.docs())
+        self.assertIn(kept[0], err)
+
+    def test_files_beside_undone_delete(self):
+        """지움을 실은 뒤 되살린 문서 옆의 커밋 안 한 파일은 이름이 무엇이든 그대로 남음"""
+        made = self.undone_deletes()
+        drafts = {name + end: "초안 %s\n" % end for name in (BOARD, OLD) for end in (".herdr-sync", ".herdr-sync-1", ".tmp", "~")}
+        self.put(self.repo, drafts)
+        self.sync()
+        self.assertEqual(self.docs(), {BOARD: "되살린 것\n", OLD: "다시 쓴 것\n", PLAN: "plan\n", **drafts})
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+
+    def test_cannot_set_aside(self):
+        """되살린 문서 가운데 하나라도 치우지 못하면 이미 치운 것을 되돌리고 아무것도 바꾸지 않음"""
+        self.undone_deletes()
+        folder = self.repo / "docs/status"
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        self.assert_refused("sync", self.repo, "docs/status")
+
+    def test_second_move_fails(self):
+        """둘째 문서를 옮기는 순간 실패해도 아무것도 바꾸지 않고, 제자리에 있는 문서를 잃은 것처럼 알리지 않음"""
+        self.undone_deletes()
+        broken = self.tmp / "broken"
+        self.put(broken, {"sitecustomize.py": "import os\nmove, calls = os.rename, []\n\ndef rename(*a, **k):\n    calls.append(a)\n"
+                                              "    if len(calls) == 2:\n        raise OSError('옮기기 고장')\n    return move(*a, **k)\n\nos.rename = rename\n"})
+        before = self.snapshot(self.repo)
+        code, out, err = self.call("bin/herdr-state-docs", "sync", cwd=self.repo, PYTHONPATH=str(broken))
+        self.assertEqual((code, out, self.snapshot(self.repo)), (1, "", before), err)
+        self.assertIn("옮기기 고장", err)
+        self.assertNotIn("되돌리지 못했다", err)
+
+    def test_recreated_while_merging(self):
+        """병합하는 사이 같은 이름의 새 파일이 생겼으면 덮지 않고, 되살린 문서가 있는 자리를 알림. 다른 문서는 되돌림"""
+        made = self.undone_deletes()
+        self.while_merging("echo 새로 > " + BOARD)
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assert_kept_aside(code, err, "되살린 것\n")
+        self.assertEqual((read(self.repo / BOARD), read(self.repo / OLD), read(self.repo / "code.py")), ("새로\n", "다시 쓴 것\n", "x\n"))
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+
+    def test_cannot_put_back(self):
+        """되살린 문서를 되돌리지 못하면 지우지 않고 있는 자리를 알림. 작업의 변경과 합칠 다른 문서는 끝까지 맞춤"""
+        made = self.undone_delete_and_both_changed()
+        self.while_merging("chmod 555 docs/progress")
+        self.addCleanup((self.repo / "docs/progress").chmod, 0o755)
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assert_kept_aside(code, err, "다시 쓴 것\n")
+        self.assertEqual((git(self.repo, "rev-parse", "HEAD").strip(), read(self.repo / BOARD)), (made, TEN.replace("1", "하나").replace("8", "여덟")))
+
+    def test_cannot_put_back_deleted_by_worker(self):
+        """실은 문서를 작업이 지웠는데 되돌리지 못하면, 그 문서를 알린 뒤에도 다른 문서는 끝까지 맞춤"""
+        self.put(self.repo, {OLD: "실은 것\n"})
+        self.carry()
+        self.commit(self.work, {BOARD: TEN.replace("1", "하나")})
+        git(self.work, "rm", "-q", OLD)
+        git(self.work, "commit", "-q", "-m", "delete")
+        self.put(self.repo, {BOARD: TEN.replace("8", "여덟")})
+        self.merged()
+        self.while_merging("chmod 555 docs/progress")
+        self.addCleanup((self.repo / "docs/progress").chmod, 0o755)
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assert_kept_aside(code, err, "실은 것\n")
+        self.assertEqual(read(self.repo / BOARD), TEN.replace("1", "하나").replace("8", "여덟"))
+
+    def test_terminated_while_merging(self):
+        """병합하는 사이 끝내라는 신호가 오면 반쯤 바꾼 채 두지 않고, 맞추기를 마친 뒤 그 신호로 끝남"""
+        made = self.undone_delete_and_both_changed()
+        self.while_merging("kill -TERM $(ps -o ppid= -p $PPID)")
+        code, _, err = self.state_docs("sync", self.repo)
+        self.assertIn(code, (-15, 143), err)
+        self.assertEqual(self.docs(), {BOARD: TEN.replace("1", "하나").replace("8", "여덟"), OLD: "다시 쓴 것\n", PLAN: "plan\n"})
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").strip(), made)
+
     def test_stopped_with_undone(self):
         """취소한 상태 문서가 있어도 병합이 막히면 아무것도 바꾸지 않음"""
         self.commit(self.work, {"src.txt": "작업\n"})
