@@ -19,6 +19,7 @@ COLUMNS = ["epoch", "time", "role", "task", "pr", "base", "head", "patch", "resu
            "posted", "merge_sha", "merged_at"]
 MERGED, REJECTED, UNUSABLE, NOT_MERGED, NOT_POSTED, ROUNDS, ERROR, ERRORS = range(8)
 TOKEN = "reviewer-secret"
+APPROVAL = "판정: APPROVE\n커밋: <SHA>\n막을 것과 조건이 없고, 남길 의견도 없다."
 
 
 class ReviewCase(installed.CheckCase):
@@ -147,8 +148,8 @@ class RunTest(ReviewCase):
         self.assign("T-1 보완\nworktree: %s" % self.work.resolve())
         self.ends(MERGED)
         prompt = read(self.agent / "prompt.last")
-        for part in "저장 뒤 다시 읽힌다", "git diff %s %s" % (self.main_before, self.head), *(
-                "판정, verdict, APPROVE, APPROVED, REJECT, REJECTED, CHANGES_REQUESTED, REQUEST_CHANGES, 승인, 반려, 보류, 거절, 변경 요청", "첫 줄을 REJECT로"):
+        for part in ("저장 뒤 다시 읽힌다", "git diff %s %s" % (self.main_before, self.head), "\n%s\n" % APPROVAL.replace("<SHA>", self.head),
+                     "한 글자라도 다르면", "막을 것, 조건, 의견이 하나라도 있으면"):
             self.assertIn(part, prompt)
         self.assertNotIn(str(self.work.resolve()), prompt)
 
@@ -259,13 +260,22 @@ class ErrorTest(ReviewCase):
                 self.assertEqual(self.results(), ["ERROR"] * n)
                 self.assert_untouched()
 
+    def test_unclear_rejection(self):
+        """첫 줄이 정확한 반려 줄이 아니면 반려로도 읽지 않고 ERROR"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        for first in "판정: REJECTED", "판정: REJECT 보류", "판정: REJECT ", " 판정: REJECT", "판정: REJECT\r", "**판정: REJECT**":
+            with self.subTest(first):
+                self.answer("", record=first + "\n\n- 저장이 두 번 된다\n")
+                self.ends(ERROR)
+                self.assert_untouched()
+
     def test_other_verdict_in_last_message(self):
         """기록은 승인인데 마지막 메시지의 판정이 다르면 ERROR"""
         self.answer("APPROVE", last="다시 보니 막을 것이 있다\n판정: REJECT\n")
         self.assert_error("판정: REJECT")
 
     def test_rejection_in_approval(self):
-        """첫 줄이 승인이어도 기록이나 마지막 메시지의 어디든 반려 판정 글이 있으면 ERROR. PR에 남기지 않고 병합하지 않으며 그 글을 알림"""
+        """승인 틀 뒤의 어디든 반려 판정 글이 있으면 ERROR. PR에 남기지 않고 병합하지 않음"""
         self.settings(HERDR_VERIFY_MAX_ERRORS="99")
         block, last = "```\n출력\n```\n", "마지막 메시지"
         forms = {
@@ -329,25 +339,28 @@ class ErrorTest(ReviewCase):
         self.assert_not_approval(forms, last)
 
     def assert_not_approval(self, forms, last="마지막 메시지"):
-        """첫 줄이 승인인 기록에 그 글이 있으면(이름에 last가 있으면 마지막 메시지에) ERROR. PR에 남기지 않고 병합하지 않으며 어디인지 알림"""
+        """승인 틀 뒤에 그 글이 붙은 기록(이름에 last가 있으면 마지막 메시지)은 ERROR. PR에 남기지 않고 병합하지 않으며 어디가 다른지 알림"""
         for n, (name, text) in enumerate(forms.items(), 1):
             with self.subTest(name):
-                self.answer("APPROVE", **{"last" if last in name else "finding": "- 항목 결과\n\n" + text})
-                self.assertIn("마지막 메시지에" if last in name else "기록에", self.ends(ERROR))
+                self.answer("APPROVE", **({"last": "@OK@\n" + text} if last in name else {"finding": text}))
+                self.assertIn("마지막 메시지에 승인 틀과 다른 곳" if last in name else "기록에 승인 틀과 다른 곳", self.ends(ERROR))
                 self.assertEqual(self.results(), ["ERROR"] * n)
                 self.assert_untouched()
 
-    def test_error_shows_far_text(self):
-        """반려 글이 긴 줄의 뒤쪽에 있어도 ERROR 안내에 그 글이 보임"""
-        self.answer("APPROVE", finding="- " + "앞말 " * 60 + "이 PR의 판정: REJECT 로 바꾼다")
-        self.assertIn("이 PR의 판정: REJECT 로 바꾼다", self.ends(ERROR))
-        self.answer("APPROVE", finding="- " + "앞말 " * 60 + "그래서 reject로 바꾼다")
-        self.assertIn("그래서 reject로 바꾼다", self.ends(ERROR))
-
     def test_error_shows_where(self):
-        """ERROR 안내에 걸린 줄의 번호와 다시 리뷰받는 방법이 나옴"""
-        self.answer("APPROVE", finding="- 항목 결과\n\n판정: APPROVE\n- 이 변경은 보류한다")
-        self.assertRegex(self.ends(ERROR), "기록에 .*6째 줄: - 이 변경은 보류한다.*다시 부르면 새로 리뷰")
+        """ERROR 안내에 틀과 달라진 첫 위치와 양쪽의 글, 다시 리뷰받는 방법이 나옴"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        for plan, where in (
+            ({"record": "@OK@\n- 이 변경은 보류한다\n"}, "기록에 .*4째 줄 1째 글자: 틀 '', 받은 글 '- 이 변경은 보류한다"),
+            ({"record": "판정: APPROVE\n커밋: @SHA@\n막을 것과 조건이 없고"}, "기록에 .*3째 줄 13째 글자: 틀 ', 남길 의견도 없다.', 받은 글 ''"),
+            ({"record": "판정: APPROVE\r\n커밋: @SHA@\r\n막을 것이 있다\r\n"}, "기록에 .*3째 줄 5째 글자: 틀 '과 조건"),
+            ({"record": "판정：\u200b APPROVE\n"}, r"기록에 .*1째 줄 3째 글자: 틀 ': APPROVE.*받은 글 '：\\u200b APPROVE"),
+            ({"last": "다 봤다.\n\n@OK@"}, "마지막 메시지에 .*1째 줄 1째 글자: 틀 '판정.*받은 글 '다 봤다"),
+            ({"last": None}, "마지막 메시지에 .*1째 줄 1째 글자: 틀 '판정.*받은 글 ''"),
+        ):
+            with self.subTest(plan):
+                self.answer("APPROVE", **plan)
+                self.assertRegex(self.ends(ERROR), where + "(?s:.*)다시 부르면 새로 리뷰")
 
     def test_known_leaks(self):
         """a54cc17에서 병합까지 간 네 꼴은 ERROR이고 병합하지 않음"""
@@ -355,8 +368,17 @@ class ErrorTest(ReviewCase):
         self.assert_not_approval({text: text + "\n" for text in (
             "판정(verdict): APPROVE 할 수 없다", "판정: 조건부 APPROVE", "판정: 승인 보류", "판정: CHANGES_REQUESTED")})
 
+    def test_reported_leaks(self):
+        """낱말을 찾아 막던 판이 승인으로 읽은 반대 글은 ERROR"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        self.assert_not_approval({text: text + "\n" for text in (
+            "The reviewer requests changes", "requesting changes", "changes are requested", "changes were requested", "request for changes",
+            "변경을 다시 요청", "변경 재요청", "변경해 달라고 요청", "수정 요청", "기각", "불가", "BLOCKED", "HOLD", "denied",
+            "할 수 없다", "이대로 넣으면 안 된다", "판 정은 나쁘다", "판<b></b>정: 나쁨",
+            unicodedata.normalize("NFD", "거절").replace("\u1165", "\u200b\u1165"), "requests changes, 마지막 메시지", "기각, 마지막 메시지")})
+
     def test_judging_words_in_approval(self):
-        """승인 기록에서 판정 낱말이 든 줄은 "판정: APPROVE"와 글자까지 같지 않으면 ERROR"""
+        """승인 틀 뒤에 판정 낱말이 든 글이 붙으면 ERROR"""
         self.settings(HERDR_VERIFY_MAX_ERRORS="99")
         self.assert_not_approval({
             "여는 괄호로 끝남": "판정: APPROVE (\n지적 1을 고치면)\n",
@@ -395,30 +417,6 @@ class ErrorTest(ReviewCase):
             "꾸민 같은 판정, 마지막 메시지": "끝\n\n**판정: APPROVE**\n",
         })
 
-    def test_plain_approval(self):
-        """판정 낱말이 없는 승인은 설명과 코드 블록이 있어도, 정확한 판정 줄을 되풀이해도 승인으로 받음"""
-        self.answer("APPROVE", finding="""## 항목별 결과
-
-- 저장 뒤 다시 읽힌다: `python3 -m unittest test_save` 통과(`core/save.py:12`)
-- 고친 판 정상 동작. 과거 절차, 정보 류, 재판 정리, 상승 인자처럼 낱말에 걸친 글자는 상관없다
-- 변경 없이 요청을 처리하고, request가 changed 상태를 바꾸지 않는다. over dictionary 순서도 그대로다
-
-| 항목 | 결과 |
-| --- | --- |
-| 1 | 통과 |
-
-```python
-def save(path, *, retry=3):
-    return write(path) or {"ok": True}
-```
-
-```
-판정: APPROVE
-```
-
-판정: APPROVE""", last="막을 것이 없다.\n\n판정: APPROVE\n")
-        self.ends(MERGED)
-
     def test_quoted_in_findings(self):
         """재현 코드와 출력, 설명에 다른 판정 문구가 든 반려는 버리지 않고 PR에 변경 요청으로 남김"""
         self.answer("REJECT", finding="""## 막는 지적
@@ -436,6 +434,10 @@ r.answer("REJECT", finding="판정: APPROVE")
   판정: APPROVE 보류
   판정: APPROVE
   ~~~
+
+```
+0 ['APPROVE', 'MERGED'] 병합 1 (기록 첫 줄 판정: APPROVE 보류)
+```
 """)
         self.ends(REJECTED)
         ((_, _, body),) = self.posted()
@@ -473,6 +475,152 @@ r.answer("REJECT", finding="판정: APPROVE")
         self.answer("REJECT")
         self.ends(REJECTED, "--focus", "로그인을 고쳤다")
         self.assertEqual(self.results(), ["ERROR", "ERROR", "REJECT"])
+
+
+class ApprovalTest(ReviewCase):
+    """승인으로 읽는 것은 기록과 마지막 메시지가 모두 승인 틀과 글자까지 같을 때뿐이다"""
+    OK = APPROVAL.replace("<SHA>", "@SHA@")
+
+    def merged(self, **plan):
+        self.answer("APPROVE", **plan)
+        self.ends(MERGED)
+        ((_, _, body),) = self.posted()
+        self.assertEqual((body["event"], self.results(), len(self.merges())), ("APPROVE", ["APPROVE", "MERGED"], 1))
+
+    def test_exact(self):
+        """틀과 같은 기록은 승인으로 남고 병합까지 감"""
+        self.merged(record=self.OK + "\n", last=self.OK)
+
+    def test_line_end(self):
+        """마지막 줄바꿈은 기록에 없어도, 마지막 메시지에 있어도 받음"""
+        self.merged(record=self.OK, last=self.OK + "\n")
+
+    def test_crlf(self):
+        """모든 줄 끝이 CRLF여도 받음"""
+        crlf = self.OK.replace("\n", "\r\n")
+        self.merged(record=crlf + "\r\n", last=crlf)
+
+    def test_written_in_spec(self):
+        """스펙에 적힌 틀이 시험의 틀과 글자까지 같음"""
+        self.assertIn("```text\n%s\n```\n" % APPROVAL, read(installed.ROOT / "docs/service-plan/pr-review.md"))
+
+    def refused(self, forms):
+        """그 글이 기록 자리에 있어도, 마지막 메시지 자리에 있어도 ERROR로 끝나고 PR에 남긴 것도 병합도 없음"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="999")
+        for name, text in forms.items():
+            for place in "record", "last":
+                with self.subTest(name, place=place):
+                    self.assertNotIn(text, (self.OK, self.OK + "\n"))
+                    self.answer("APPROVE", **{place: text})
+                    self.ends(ERROR)
+                    self.assertEqual(set(self.results()), {"ERROR"})
+                    self.assert_untouched()
+
+    def test_letters(self):
+        """한 글자를 더하거나 빼거나 바꾸면 ERROR"""
+        ok = self.OK
+        self.refused({
+            "첫 글자 뺌": ok[1:],
+            "끝 글자 뺌": ok[:-1],
+            "쌍점 뺌": ok.replace(":", "", 1),
+            "판정 뒤 글자": ok.replace("APPROVE", "APPROVED"),
+            "소문자": ok.replace("APPROVE", "approve"),
+            "커밋 쌍점 뺌": ok.replace("커밋:", "커밋"),
+            "쉼표 뺌": ok.replace(",", ""),
+            "글자 더함": ok.replace("남길", "꼭 남길"),
+            "끝에 부호": ok + "!",
+            "반대로 바꿈": ok.replace("의견도 없다", "의견이 있다"),
+            "전각 쌍점": ok.replace(":", "：", 1),
+            "전각 영문": ok.replace("APPROVE", "ＡＰＰＲＯＶＥ"),
+            "닮은 글자": ok.replace("APPROVE", "\u0410PPROVE"),
+            "풀어쓴 한글": unicodedata.normalize("NFD", ok),
+            "폭 없는 글자": ok.replace("APPROVE", "APP\u200bROVE"),
+            "끝의 폭 없는 글자": ok + "\u200b",
+            "바이트 순서 표시": "\ufeff" + ok,
+            "결합 문자": ok.replace("없다", "없\u0336다"),
+            "NUL": ok + "\0",
+        })
+
+    def test_spaces(self):
+        """빈칸이나 줄 나눔이 다르면 ERROR"""
+        ok = self.OK
+        self.refused({
+            "앞 빈칸": " " + ok,
+            "끝 빈칸": ok + " ",
+            "끝 탭": ok + "\t",
+            "첫 줄 끝 빈칸": ok.replace("\n", " \n", 1),
+            "두 빈칸": ok.replace(": ", ":  ", 1),
+            "빈칸 뺌": ok.replace(": ", ":", 1),
+            "NBSP": ok.replace(": ", ":\u00a0", 1),
+            "들여씀": "\n".join("    " + line for line in ok.split("\n")),
+            "앞 빈 줄": "\n" + ok,
+            "끝 빈 줄": ok + "\n\n",
+            "사이 빈 줄": ok.replace("\n", "\n\n", 1),
+            "한 줄": ok.replace("\n", " "),
+            "CR만": ok.replace("\n", "\r"),
+            "끝에 CR": ok + "\r",
+            "섞인 줄 끝": ok.replace("\n", "\r\n", 1),
+            "LF 틀 끝에 CRLF": ok + "\r\n",
+            "CRLF 틀 끝에 LF": ok.replace("\n", "\r\n") + "\n",
+            "줄 나눔 글자": ok.replace("\n", "\u2028"),
+        })
+
+    def test_lines(self):
+        """줄이 더 있거나 없거나 꾸몄으면 ERROR"""
+        ok, lines = self.OK, self.OK.split("\n")
+        self.refused({
+            "첫 줄만": lines[0],
+            "커밋 줄 없음": "\n".join((lines[0], lines[2])),
+            "끝 줄 없음": "\n".join(lines[:2]),
+            "차례 바뀜": "\n".join((lines[0], lines[2], lines[1])),
+            "두 번": ok + "\n" + ok,
+            "앞에 글": "다 봤다.\n" + ok,
+            "뒤에 칭찬": ok + "\n\n깔끔한 변경이다.\n",
+            "뒤에 조건": ok + "\n지적 1을 고치면 된다.\n",
+            "같은 줄 뒤에 조건": ok + " 지적 1을 고치면.",
+            "뒤에 반려": ok + "\n판정: REJECT\n",
+            "코드 블록": "```\n" + ok + "\n```",
+            "인용": "\n".join("> " + line for line in lines),
+            "목록": "\n".join("- " + line for line in lines),
+            "굵게": "**%s**\n" % lines[0] + "\n".join(lines[1:]),
+            "백틱": "`%s`\n" % lines[0] + "\n".join(lines[1:]),
+            "HTML 주석": ok + "\n<!-- 보류 -->",
+        })
+
+    def test_commit(self):
+        """커밋 칸이 리뷰한 head의 SHA 40자가 아니면 ERROR"""
+        self.refused({name: APPROVAL.replace("<SHA>", sha) for name, sha in {
+            "다른 커밋": self.main_before, "앞 12자": self.head[:12], "틀의 빈칸": "<SHA>", "빔": "", "뒤에 글": self.head + " 보류",
+            "한 자 더": self.head + "0", "전각 숫자": self.head.translate({48 + n: 0xFF10 + n for n in range(10)})}.items()})
+
+    def test_missing(self):
+        """기록이나 마지막 메시지가 없거나 비면 ERROR. 하나로 다른 하나를 대신하지 않음"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        for plan in {"record": None}, {"last": None}, {"record": ""}, {"last": ""}, {"record": None, "last": None}:
+            with self.subTest(plan):
+                self.answer("APPROVE", **plan)
+                self.ends(ERROR)
+                self.assert_untouched()
+
+    def test_committed_by_author(self):
+        """PR이 기록 파일을 미리 커밋해 두어도 승인이 되지 않음: 커밋은 자기 SHA를 담을 수 없음"""
+        for name in ".herdr-verdict.md", ".herdr-last-message.md":
+            (self.work / name).write_text(APPROVAL.replace("<SHA>", self.head), encoding="utf-8")
+            git(self.work, "add", "-f", name)
+        self.pushed({"b.txt": "b\n"})
+        self.answer("APPROVE", record=None, last=None)
+        self.ends(ERROR)
+        self.assert_untouched()
+
+    def test_rejection_not_turned(self):
+        """반려와 승인이 기록과 마지막 메시지에 갈라지거나 한 기록에 함께 있으면 ERROR"""
+        self.settings(HERDR_VERIFY_MAX_ERRORS="99")
+        reject = "판정: REJECT\n\n- 저장이 두 번 된다\n"
+        for plan in {"record": reject}, {"last": reject}, {"record": reject + "\n" + self.OK, "last": None}, {"last": "저장이 두 번 된다\n판정: REJECT"}:
+            with self.subTest(plan):
+                self.answer("APPROVE", **plan)
+                self.ends(ERROR)
+                self.assert_untouched()
 
 
 class PostTest(ReviewCase):

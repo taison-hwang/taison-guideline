@@ -15,7 +15,6 @@ import re
 import subprocess
 import sys
 import time
-import unicodedata
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -43,6 +42,10 @@ CONNECT = """리뷰 주체를 연결하는 방법(하나):
 - GitHub App: 저장소에 설치하고 Pull requests 쓰기 권한을 준다. HERDR_REVIEW_TOKEN_CMD에 그 설치 토큰을 출력하는 명령을 적는다
 연결한 뒤 herdr-review를 다시 부르면 리뷰를 다시 하지 않고 남기기부터 이어 간다."""
 
+# 승인으로 읽는 글 전체(스펙의 "승인 틀"). 커밋 칸은 리뷰한 head다: PR이 기록 파일을 미리 커밋해 두어도 커밋은 자기 SHA를 담을 수 없다
+APPROVAL = "판정: APPROVE\n커밋: %s\n막을 것과 조건이 없고, 남길 의견도 없다."
+REJECTION = "판정: REJECT"
+
 PROMPT = """너는 PR 에이전트다. 다른 세션이 올린 PR을 리뷰하고 승인하거나 반려한다. 제품 코드를 고치거나 커밋하지 않는다.
 
 - 위치: {wt} (PR의 head 커밋 {sha} 에 고정한 리뷰 전용 worktree). 여기서만 실행한다. 재현에 필요한 파일은 여기에 임시로 만든다.
@@ -50,9 +53,11 @@ PROMPT = """너는 PR 에이전트다. 다른 세션이 올린 PR을 리뷰하�
 - 네트워크가 막혀 있다. GitHub에 쓰지 않고 판정만 낸다. 승인·변경 요청·병합은 하네스가 한다.
 - 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 샌드박스 때문에 실행하지 못한 것은 못 했다고 적고 그것만으로 막지 않는다.
 - {blocking}
-- 기록: {out_file} 에 쓴다. 첫 줄은 정확히 "판정: APPROVE" 또는 "판정: REJECT"다(앞뒤에 아무것도 붙이지 않는다). 막을 것이 하나라도 있으면 REJECT다. 막을 것이 있으면 아래 낱말을 피해 돌려 적지 말고 첫 줄을 REJECT로 쓴다. 승인하는 기록과 마지막 메시지에는 판정 줄 말고는 다음 낱말을 쓰지 않는다: 판정, verdict, APPROVE, APPROVED, REJECT, REJECTED, CHANGES_REQUESTED, REQUEST_CHANGES, 승인, 반려, 보류, 거절, 변경 요청. 활용형, 코드, 명령의 출력, 인용, 이름의 일부라도 하나 있으면 기록 전체를 버린다. "통과", "막음", "앞 리뷰의 지적 2"처럼 쓰고, 그 낱말이 든 코드는 옮기지 말고 파일:줄로 가리킨다. 반려하는 기록에서 승인 판정 줄을 인용할 때는(명령의 출력도) 백틱으로 감싸거나 코드 블록에 넣는다. 이어서 항목별 결과, 막는 지적(재현 명령과 출력, 파일:줄), 후속 제안을 적는다.
+- 기록은 {out_file} 에 쓴다. 승인과 반려의 형식이 다르다.
+- 승인은 막을 것도 조건도 남길 의견도 없을 때만 한다. 기록 파일 전체와 마지막 메시지 전체를 저마다 아래 세 줄로만 쓴다. 인사, 요약, 설명, 꾸밈, 코드 블록, 빈 줄을 더하지 않는다. 한 글자라도 다르면 하네스가 이 리뷰를 버리고 병합하지 않는다.
+{approval}
+- 막을 것, 조건, 의견이 하나라도 있으면 반려한다. 기록의 첫 줄을 정확히 "판정: REJECT"로 쓰고(앞뒤에 아무것도 붙이지 않는다), 이어서 항목별 결과, 막는 지적(재현 명령과 출력, 파일:줄), 의견을 적는다. 승인 판정 줄을 인용할 때는(명령의 출력도) 백틱으로 감싸거나 코드 블록에 넣는다. 마지막 메시지의 마지막 줄에도 "판정: REJECT"를 쓴다. 승인에는 의견을 실을 수 없으므로, 차단 기준에서 후속 제안으로 나눈 것은 작성자가 꼭 알아야 하면 반려로 적고 아니면 적지 않고 승인한다.
 - 이 기록은 PR에 그대로 올라간다. 저장소가 공개일 수 있으므로 로컬 절대 경로, 계정 이름, 비밀 값을 적지 않는다. 파일은 저장소 안 경로로 적는다.
-- 끝나면 최종 보고(마지막 메시지)의 마지막 줄에 판정 줄을 한 번 더 쓴다.
 """
 
 
@@ -167,45 +172,41 @@ FENCED = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", re.M | re.S)
 # 판정으로 시작하는 줄(뒤에 글이 붙어도)과 판정으로 끝나는 줄(앞말이 있어도). 지적이 판정 문구를 말하는 문장이나 코드는 고르지 않는다
 JUDGED = re.compile(r"[\s>*#_|+.)\d-]*(?:최종\s+)?판정[\s*_]*[:：][\s*_]*((?:APPROVE|REJECT)\b.*)|[^`:：]*\s판정[\s*_]*[:：][\s*_]*(APPROVE|REJECT)[\s*_.|]*$", re.I)
 
-APPROVED = "판정: APPROVE"
-# 승인 기록에서 APPROVED와 똑같은 줄 말고는 쓸 수 없는 낱말. 활용형과 이름의 일부도 걸린다. PROMPT의 목록과 함께 고친다
-JUDGING = re.compile(r"판정|verdict|approv|reject|승인|반려|보류|거절|변경(?:\s*사항)?(?:\s*[을를])?\s*요청|change[sd]?\s*request|request(?:ed)?\s*change")
-
-
-def judging(text):
-    """승인 기록이나 그 마지막 메시지에서 판정 낱말이 든 첫 줄. 없으면 빈 글.
-    반대하는 말을 골라 막으면 빠진 꼴이 병합까지 가므로, 받을 줄을 하나로 정하고 나머지를 모두 닫는다"""
-    lines = text.split("\n")
-    plain = unicodedata.normalize("NFKC", "\n".join("" if line == APPROVED else line for line in lines)).casefold()
-    plain = re.sub(r"[^\w\s]|_", "", plain)  # 낱말 가운데의 꾸밈과 안 보이는 글자
-    plain = re.sub(r"(?<!\S)\S(?:[^\S\n]+\S)+(?!\S)", lambda spaced: "".join(spaced.group().split()), plain)
-    found = JUDGING.search(plain)
-    if not found:
+def off_template(path, head):
+    """승인 틀과 글자까지 같으면 빈 글, 아니면 달라진 첫 위치. 받아 주는 차이는 둘이다: 마지막 줄바꿈 하나, 모든 줄 끝이 CRLF"""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        data = b""
+    text = data.decode("utf-8", "replace")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    want = (APPROVAL % head).replace("\n", eol)
+    if data in (want.encode(), (want + eol).encode()):
         return ""
-    at = plain.count("\n", 0, found.start())
-    word = JUDGING.search(lines[at].lower())
-    return "%d째 줄: %s" % (at + 1, lines[at][max(word.start() - 30, 0) if word else 0:][:80].strip())
+    if text.startswith(want + eol):
+        want += eol
+    at = next((i for i, (a, b) in enumerate(zip(want, text)) if a != b), min(len(want), len(text)))
+    line = want.rfind("\n", 0, at) + 1
+    return "%d째 줄 %d째 글자: 틀 %r, 받은 글 %r" % (want.count("\n", 0, at) + 1, at - line + 1, want[at:at + 40], text[at:at + 40])
 
 
-def unclear(record, message):
-    """기록 파일의 첫 줄이 정확한 판정 줄이 아니거나, 기록이나 마지막 메시지에 다른 판정 줄이 있으면 그 까닭, 아니면 빈 글.
-    승인은 판정 낱말이 든 다른 줄이 어디에든 있으면 받지 않는다(judging). 반려는 닫힌 코드 블록 안을 인용으로 보고 건너뛴다.
-    보류나 반려를 승인으로 읽으면 병합까지 가므로, 첫 판정 낱말만 찾는 herdr_agent.verdict_in보다 좁게 받는다"""
+def unclear(record, pinned):
+    """받을 수 없는 판정이면 그 까닭, 아니면 빈 글. 첫 줄이 정확한 반려 줄이면 반려로 읽고(닫힌 코드 블록 안은 인용으로 본다),
+    나머지는 기록과 마지막 메시지가 모두 승인 틀과 같아야 한다. 반대하는 말을 골라 막으면 빠진 꼴이 병합까지 간다"""
     with open(record, encoding="utf-8", errors="replace", newline="") as f:  # h.read는 앞뒤 빈칸과 CR을 지운다
         text = f.read()
-    first = text.split("\n", 1)[0]
-    if first not in (APPROVED, "판정: REJECT"):
-        return "기록의 첫 줄이 정확한 판정 줄이 아니다(%r)" % first[:80]
-    if first == APPROVED:
-        for where, body in (("기록", text), ("마지막 메시지", message)):
-            found = judging(body)
-            if found:
-                return "첫 줄은 승인인데 %s에 판정 낱말이 든 다른 줄이 있다(%s). 승인 기록은 그런 줄을 \"%s\"만 받는다. 기록을 고쳐 쓰지 않는다. 같은 명령을 다시 부르면 새로 리뷰받는다" % (where, found, APPROVED)
+    if text.split("\n", 1)[0] == REJECTION:
+        for line in "\n".join(FENCED.sub("", x) for x in (text, h.read(pinned.last_msg))).split("\n"):
+            said = JUDGED.match(line)
+            if said and "판정: " + (said.group(1) or said.group(2)).rstrip(" \t\r*_.|").upper() != REJECTION:
+                return "첫 줄(%s)과 다른 판정 줄이 있다(%s)" % (REJECTION, line.strip()[:80])
         return ""
-    for line in "\n".join(FENCED.sub("", x) for x in (text, message)).split("\n"):
-        said = JUDGED.match(line)
-        if said and "판정: " + (said.group(1) or said.group(2)).rstrip(" \t\r*_.|").upper() != first:
-            return "첫 줄(%s)과 다른 판정 줄이 있다(%s)" % (first, line.strip()[:80])
+    for where, path in ("기록", pinned.out_file), ("마지막 메시지", pinned.last_msg):
+        found = off_template(path, pinned.sha)
+        if found:
+            return ("%s에 승인 틀과 다른 곳이 있다(%s). 승인은 기록과 마지막 메시지가 모두 틀과 글자까지 같을 때만, 반려는 기록의 첫 줄이 \"%s\"일 때만 받는다. "
+                    "기록을 고쳐 쓰지 않는다. 같은 명령을 다시 부르면 새로 리뷰받는다" % (where, found, REJECTION))
     return ""
 
 
@@ -354,7 +355,7 @@ class Review:
                       % (self.where, errors, self.env["HERDR_VERIFY_MAX_ERRORS"], self.task))
 
     def prompt(self, pinned, base, order):
-        out = PROMPT.format(wt=pinned.path, sha=self.head, base=base, out_file=pinned.out_file, blocking=herdr_agent.BLOCKING_RULE)
+        out = PROMPT.format(wt=pinned.path, sha=self.head, base=base, out_file=pinned.out_file, approval=APPROVAL % self.head, blocking=herdr_agent.BLOCKING_RULE)
         out += herdr_agent.project_guides(self.main, "instructions.md")
         out += herdr_gate.carried_note(base, self.head)
         before = self.reviews.last(self.task)
@@ -383,10 +384,11 @@ class Review:
         ran = session.run(["codex", "exec", "-s", "workspace-write", "--ignore-user-config", "--skip-git-repo-check", "-m", self.model,
                            "--effort", self.effort, "-C", pinned.path, "-o", pinned.last_msg, "-"],
                           self.prompt(pinned, base, herdr_agent.assignment(order)), record)
-        result, why = ran.result, ran.why or "판정 줄 없이 끝났다(끝 코드 %s)" % ran.rc
-        if result != "ERROR":
-            why = unclear(record, h.read(pinned.last_msg)) \
-                or other_agent(rollout_of(pinned.path + "/.herdr-stderr"), self.model, self.effort)
+        result, why = ran.result, ran.why or unclear(record, pinned)
+        if result == "ERROR":
+            why = ran.why or "판정 줄 없이 끝났다(끝 코드 %s). %s" % (ran.rc, why)
+        else:
+            why = why or other_agent(rollout_of(pinned.path + "/.herdr-stderr"), self.model, self.effort)
             if why:
                 session.disown(record, why)
                 result = "ERROR"
