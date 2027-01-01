@@ -12,7 +12,7 @@ import time
 import herdr_agent
 import herdr_lib as h
 
-SETTINGS = {"HERDR_LIGHT_MAX_LINES": "150", "HERDR_LIGHT_DENY_PATHS": "", "HERDR_VERIFY_CODE": "1"}
+SETTINGS = {"HERDR_LIGHT_MAX_LINES": "150", "HERDR_LIGHT_DENY_PATHS": "", "HERDR_VERIFY_CODE": "1", "HERDR_CHECK_NARROW_CMD": ""}
 STATE_DOCS = ("docs/status", "docs/progress", "docs/harness-errors")
 OTHER_TREE = "other-tree"
 Row = collections.namedtuple("Row", h.LEDGERS["reviews"])
@@ -117,14 +117,8 @@ class Rules:
         self.folder, self.role, self.env = folder, role, env
 
     def received_last(self, task, n):
-        """이 역할이 받은 그 작업의 마지막 [배정]의 n번째 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
-        v = ""
-        r_, t = h.awk_v(self.role), h.awk_v(task)
-        for r in h.awk_rows(self.folder + "/received.tsv") or []:
-            f = r.split("\t")
-            if h.awk_eq(h.col(f, 3), r_) and h.col(f, 5) == "배정" and h.awk_eq(h.col(f, 6), t):
-                v = h.col(f, n)
-        return v
+        """이 역할이 받은 그 작업의 마지막 [배정]의 n번째 칸"""
+        return h.received_last(self.folder, self.role, task, n)
 
     def verify_of(self, task):
         """작업 ID → 이 역할이 받은 마지막 [배정]이 독립 검증을 요구하면 "필요\""""
@@ -133,6 +127,10 @@ class Rules:
     def grade_of(self, task):
         """작업 ID → 이 역할이 받은 마지막 [배정]의 등급(경량|일반)"""
         return self.received_last(task, 7) or "일반"
+
+    def batch_of(self, task):
+        """작업 ID → 이 역할이 받은 [배정]의 '검사 묶음:' 줄. 묶음 검사를 쓰지 않는 프로젝트에서는 없는 것으로 본다"""
+        return h.assigned_batch(self.folder, self.role, task) if self.env["HERDR_CHECK_NARROW_CMD"] else h.Batch(False, ())
 
     def light_over(self, base, sha="HEAD"):
         """기준 커밋. 경량 기준을 넘으면 이유를 낸다. 함께 실은 상태 문서의 줄은 세지 않는다"""
@@ -167,8 +165,8 @@ class Rules:
         return not (self.grade_of(task) == "경량" and not self.light_over(base, sha))
 
     def needs_verdict(self, task, base, sha="HEAD"):
-        """이 커밋이 병합되려면 독립 검증 PASS가 있어야 하는가"""
-        return self.verify_of(task) == "필요" or self.code_verify(task, base, sha)
+        """이 커밋이 병합되려면 독립 검증 PASS가 있어야 하는가. 묶음은 작업마다 받은 판정으로 대신한다(herdr_lib.batch_trouble)"""
+        return self.verify_of(task) == "필요" or (not self.batch_of(task).tasks and self.code_verify(task, base, sha))
 
 
 # --- PR 리뷰 장부

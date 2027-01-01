@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""가짜 kill -TERM <PID>: 그 PID의 패널이 닫힌다(프로세스가 끝나 패널이 스스로 닫힘). HLOG에 "kill <PID> <패널>"을 남긴다.
+HFAIL·HLOST·HKILL은 가짜 herdr와 같다. HGONE이면 그사이 프로세스가 끝나 No such process."""
+import json, os, re, subprocess, sys
+pid = int(sys.argv[-1])
+s = json.load(open(os.environ["HSTATE"]))
+p = next((p for p, v in s.get("pid", {}).items() if v == pid), None)
+line = f"kill {pid} {p}"
+open(os.environ["HLOG"], "a").write(line + "\n")
+if os.environ.get("HFAIL") and re.search(os.environ["HFAIL"], line):
+    sys.exit(1)
+if os.environ.get("HGONE") or p is None:
+    print(f"kill: {pid}: No such process", file=sys.stderr)
+    sys.exit(1)
+subprocess.run([os.path.join(os.path.dirname(sys.argv[0]), "herdr"), "pane", "close", p], env=os.environ | {"HLOG": "/dev/null", "HFAIL": "", "HKILL": "", "HLOST": "", "HUSER": ""}, stdout=subprocess.DEVNULL, check=True)
+if os.environ.get("HLOST") and re.search(os.environ["HLOST"], line):
+    sys.exit(1)
+if os.environ.get("HKILL") and re.search(os.environ["HKILL"], line):
+    seen = sum(bool(re.search(os.environ["HKILL"], x)) for x in open(os.environ["HLOG"]).read().splitlines())
+    if seen == int(os.environ.get("HKILLN", "1")):
+        os.kill(int(os.environ["HVIEW"]), 9)

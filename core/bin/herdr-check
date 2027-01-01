@@ -2,14 +2,25 @@
 # --status-of는 이 역할의 기록에 없으면 같은 프로젝트의 다른 역할 기록(병합 뒤 검사 merged 포함)에서 찾는다.
 # 전체 검사 = 가벼운 단계(HERDR_CHECK_CMD, 잠금 없음) 다음 무거운 단계(HERDR_CHECK_HEAVY_CMD, 공용 대기열 herdr-queue 아래).
 # 시간 제한(HERDR_CHECK_TIMEOUT)은 두 단계의 실행 시간 합에만 건다. 대기열에서 기다린 시간은 세지 않는다.
-# 마지막 PASS 이후 바뀐 파일이 모두 HERDR_CHECK_SKIP_PATHS에 맞으면 다시 돌리지 않고 그 PASS를 이어받는다.
-# 디스크 가드: 전체 검사 전에 저장소와 하네스 캐시가 있는 파일 시스템의 여유가 HERDR_MIN_DISK_GB 미만이면 하네스 캐시를
+# 마지막 PASS 이후 바뀐 파일이 모두 HERDR_CHECK_SKIP_PATHS에 맞으면 다시 돌리지 않고 그 PASS를 이어받는다. 나머지가 주석만
+# 바뀌었으면(HERDR_CHECK_COMMENT_ONLY_CMD) 가벼운 단계까지만 돌고 이어받는다. PASS 아닌 기록은 이어받기의 근거가 아니다.
+# --affected는 기준과 갈라진 뒤 바뀐 파일이 모두 건너뛸 경로면(HERDR_CHECK_DOCS_LIGHT=1) 빠른 파일 검사만 돌고 DOCS로, 나머지가 주석만
+# 바뀌었으면 가벼운 단계와 빠른 파일 검사만 돌고 COMMENTS로 기록한다. 둘 다 전체 검사 PASS가 아니다.
+# 묶음 검사(HERDR_CHECK_NARROW_CMD가 있을 때만): 작업마다 --narrow로 좁은 검사만 돌고(NARROW), 합친 커밋에서 --batch로 전체 검사를 한 번 돈다.
+# 병합하며 옮긴 커밋을 다시 검사하지 않도록, 어느 역할이든 전체 PASS한 커밋과 다른 파일이 없거나 모두 건너뛸 경로면 조상이 아니어도 이어받는다.
+# 범위 검사(HERDR_CHECK_SCOPE_CMD가 있을 때만): --batch와 병합 뒤 검사(--merged)가 전체 검사 대신 프로젝트 명령이 고른 범위만 돌고 SCOPED로,
+# 이 기계에서 못 돌린 것이 있으면 INCOMPLETE로 기록한다. 병합 뒤에는 덮인 지점부터 HEAD까지를 본다. 덮인 지점은 PASS이거나, 덮인 지점부터
+# 자기까지 이 둘로 이어진 커밋이라 실패하거나 끝나지 못한 범위는 다음 검사에 다시 들어간다. 둘 다 전체 검사 PASS가 아니다.
+# 디스크 가드: 전체·범위 검사 전에 저장소와 하네스 캐시가 있는 파일 시스템의 여유가 HERDR_MIN_DISK_GB 미만이면 하네스 캐시를
 # 정리(herdr-clean)하고 다시 본다. 그래도 모자라면 검사를 돌리지 않고 끝 코드 5로 끝낸다(코드 문제가 아니다. [차단]으로 올린다).
+# 임시 자리(HERDR_RUN_TMP=1): 첫 검사 명령을 돌리기 전에 이 실행의 자리를 만들어 써 본다. 쓸 수 없거나, 검사가 실패했는데 자리에
+# 더 쓸 수 없으면 기록 없이 끝 코드 5로 끝낸다. 실패 까닭은 출력의 글자가 아니라 실제 쓰기로 가른다(그 글을 찍는 시험이 있다).
 # 이 명령이 TERM·INT·HUP을 받으면 돌던 검사(herdr-timeout·herdr-queue)에 넘겨 프로세스 묶음째 끝내고 잠금을 푼다.
 import atexit
 import collections
 import glob
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +43,21 @@ herdr-check --light <기준>  경량 작업의 관문: 바뀐 파일에 빠른 �
 끝 코드: 0 통과, 1 실패, 3 검사 명령 미설정, 5 디스크 여유 부족(검사를 돌리지 않음),
 7 대기열에서 빠지거나(herdr-queue drop) 뒤 커밋의 검사가 거둠(실패가 아니다 — checks.tsv 에 DROPPED·SUPERSEDED). 기록은 HEAD SHA와 커밋 안 된 변경 유무에 묶인다.
 """
+# HERDR_CHECK_NARROW_CMD가 있을 때만 붙인다
+NARROW_USAGE = """\
+herdr-check --narrow <기준>  묶음 검사의 작업 관문: 바뀐 파일을 HERDR_CHECK_NARROW_CMD에 넘겨 좁은 검사만 돌리고 NARROW로 기록한다.
+끝 코드 4면 --affected로 넘어간다
+herdr-check --batch <묶음 작업 ID>  통합 브랜치의 관문: 받은 [배정]의 '검사 묶음: <작업 ID> <판정 SHA>' 줄마다 독립 검증 PASS가 있고, 이 브랜치가
+그 패치들을 적힌 차례로 이은 것과 같은지 본 뒤 전체 검사를 돈다. 다르면 작업 ID를 알리고 검사하지 않는다(끝 코드 2)
+--narrow·--batch도 커밋된 상태에서만 돈다
+"""
+# HERDR_CHECK_SCOPE_CMD가 있을 때만 붙인다
+SCOPE_USAGE = """\
+범위 검사(HERDR_CHECK_SCOPE_CMD): --batch는 전체 검사 대신 그 명령이 고른 범위만 돌고 SCOPED로 기록한다. 범위를 알 수 없으면 전체 검사를 돈다
+herdr-check --merged       병합 뒤 검사: 덮인 지점부터 지금 HEAD까지 범위 검사를 돈다. 덮인 지점이 없으면 전체 검사
+herdr-check --merged-of <SHA>  그 커밋에서 --merged가 할 일을 출력한다: NONE(이미 덮임) | SCOPE <덮인 지점> | FULL
+끝 코드 77: 돈 것은 통과했으나 이 기계에서 못 돌린 것이 있다(INCOMPLETE. 통과가 아니다)
+"""
 
 h.raw_stdio()
 
@@ -41,17 +67,20 @@ BIN = h.logical_dir(SELF)
 SELF_ROOT = os.path.normpath(os.path.join(BIN, "..", ".."))
 ENV = h.source_env(os.path.join(SELF_ROOT, ".agents", "harness.env"), {
     "HERDR_CHECK_CMD": "", "HERDR_CHECK_HEAVY_CMD": "", "HERDR_CHECK_FILE_CMD": "", "HERDR_CHECK_AFFECTED_CMD": "",
+    "HERDR_CHECK_NARROW_CMD": "", "HERDR_CHECK_SCOPE_CMD": "", "HERDR_CHECK_DOCS_LIGHT": "", "HERDR_CHECK_COMMENT_ONLY_CMD": "",
     "HERDR_CHECK_TIMEOUT": "3600", "HERDR_CHECK_SKIP_PATHS": "",
     "HERDR_HEAVY_SLOTS": "1", "HERDR_HEAVY_MIN_MEM_GB": "0", "HERDR_HEAVY_MAX_LOAD": "0", "HERDR_HEAVY_MEM_MAX": "50%",
-    "HERDR_MIN_DISK_GB": "0"}, names=("HERDR_PROJECT", "HERDR_ROLE", "HERDR_CHECK_LOG", "HOME", "XDG_CACHE_HOME"), flags="-uo pipefail")
+    "HERDR_MIN_DISK_GB": "0", "HERDR_RUN_TMP": ""}, names=("HERDR_PROJECT", "HERDR_ROLE", "HERDR_CHECK_LOG", "HOME", "XDG_CACHE_HOME"), flags="-uo pipefail")
 for _k in ("HERDR_HEAVY_SLOTS", "HERDR_HEAVY_MIN_MEM_GB", "HERDR_HEAVY_MAX_LOAD", "HERDR_HEAVY_MEM_MAX"):
     os.environ[_k] = ENV[_k]
 TIMEOUT = ENV["HERDR_CHECK_TIMEOUT"]
 EXIT_UNSET, EXIT_DISK_LOW, EXIT_GONE = 3, 5, 7
-NO_SCOPE = 4  # HERDR_CHECK_AFFECTED_CMD가 영향 범위를 정할 수 없을 때 내는 끝 코드
+NO_SCOPE = 4  # 좁은·영향·범위 검사 명령이 범위를 정할 수 없을 때 내는 끝 코드
+NOT_RUN = 77  # 검사 명령이, 돈 것은 통과했으나 이 기계에서 못 돌린 것이 있을 때 내는 끝 코드. INCOMPLETE로 끝난 이 명령도 같다
 TIMED_OUT = 124  # herdr-timeout·herdr-queue가 시간 제한을 넘긴 명령에 내는 끝 코드
 QUEUE_GONE = {75: "DROPPED", 76: "SUPERSEDED"}  # herdr-queue가 빠진 줄·거둔 줄에 내는 끝 코드 → checks.tsv에 남길 결과
 h.Children.install()
+seat = None  # 이 실행의 임시 자리. 첫 검사 명령을 돌릴 때 만든다
 
 project = ENV["HERDR_PROJECT"] or os.path.basename(SELF_ROOT)
 role = ENV["HERDR_ROLE"] or "solo"
@@ -93,21 +122,77 @@ def same_repo():
     sys.exit(2)
 
 
-def run_limited(cmd, out):
-    """명령 문자열을 시간 제한 안에서 돌린다. 출력은 out(파일)에 붙인다"""
-    return h.rc_of(h.Children.run([os.path.join(BIN, "herdr-timeout"), TIMEOUT, "bash", "-c", cmd],
-                                  stdout=out, stderr=subprocess.STDOUT))
+class NoRoom(Exception):
+    """임시 자리에 쓸 수 없어 코드의 결과를 낼 수 없다"""
 
 
-def run_logged(cmd):
+def take_seat():
+    """HERDR_RUN_TMP=1이면 이 실행의 임시 자리를 한 번 만든다. 자리가 모자라면 디스크 가드처럼 하네스 캐시를 정리하고 다시 본다"""
+    global seat
+    if seat or ENV["HERDR_RUN_TMP"] != "1":
+        return
+    why = "%s 검사를 돌리지 않았다. 코드 문제가 아니다.\n%s"
+    try:
+        seat = h.open_seat(project, role)
+    except OSError as e:
+        if e.errno not in h.NO_SPACE:
+            raise NoRoom(why % (seat_trouble(e), "그 폴더의 권한·경로를 고쳐야 한다. 스스로 풀 수 없으면 [차단]으로 올린다."))
+        say("%s 하네스 캐시를 정리한다" % seat_trouble(e))
+        clean_caches()
+        try:
+            seat = h.open_seat(project, role)
+        except OSError as again:
+            raise NoRoom(why % (seat_trouble(again), USER_CLEANS))
+
+
+def seat_trouble(e):
+    return "임시 자리(HERDR_RUN_TMP) %s 에 쓸 수 없다(%s)." % (seat or os.path.join(h.cache_home(), "herdr", "run-tmp", project), e.strerror)
+
+
+def check_room(rc):
+    """실패한 검사의 임시 자리에 더 쓸 수 없으면 그 실패를 코드 탓으로 적지 않는다"""
+    trouble = h.no_space_left(seat) if rc != 0 and seat else None
+    if trouble:
+        raise NoRoom("%s 검사가 끝 코드 %d로 끝났지만 코드 문제인지 알 수 없어 FAIL로 적지 않았다.\n"
+                     "%s" % (seat_trouble(trouble), rc, USER_FREES))
+
+
+def held(trouble, args):
+    """임시 자리 때문에 멈춘 까닭을 알리고 로그에 덧붙인다. 편집 뒤 빠른 검사는 로그를 쓰지 않는다"""
+    msg = ("%s\n" % trouble).encode("utf-8", "surrogateescape")
+    if args[:1] != ["--files"]:
+        os.makedirs(dir_, exist_ok=True)
+        with open(log, "ab") as f:
+            f.write(msg)
+    with h.external():
+        sys.stderr.buffer.write(msg)
+    return EXIT_DISK_LOW
+
+
+def run_limited(cmd, out, limits=(), env=None):
+    """명령 문자열을 시간 제한 안에서 돌린다. 출력은 out(파일)에 붙인다. limits는 herdr-timeout에 줄 옵션"""
+    take_seat()
+    return h.rc_of(h.Children.run([os.path.join(BIN, "herdr-timeout"), *limits, TIMEOUT, "bash", "-c", cmd],
+                                  stdout=out, stderr=subprocess.STDOUT, env=env))
+
+
+def run_logged(cmd, limits=(), env=None):
     with open(log, "ab") as f:
-        return run_limited(cmd, f)
+        return run_limited(cmd, f, limits, env)
 
 
-# 기록 파일은 한 줄에 "결과 키 시각 [이어받은 키]"이고 뒤에 붙인다. 뒤에서 도는 검사와 앞의 검사가 함께 써도 된다.
-def record_add(result, key, frm=""):
+Note = collections.namedtuple("Note", "base scope why notrun")  # base: 범위 검사의 기준 커밋. 전체 검사가 일부 미실행이면 WHOLE_TREE
+NO_NOTE = Note("", "", "", "")
+WHOLE_TREE = "*"
+
+
+# 기록 파일은 한 줄에 "결과 키 시각 [이어받은 키, 없으면 -] [글]"이고 뒤에 붙인다. 뒤에서 도는 검사와 앞의 검사가 함께 써도 된다.
+# 글은 못 돌린 것이다. 범위가 있는 기록은 Note의 네 칸을 탭으로 잇는다
+def record_add(result, key, frm="", note=NO_NOTE):
+    text = "\t".join(note) if note.base else note.notrun
+    more = " %s %s" % (frm or "-", text) if text else " " + frm if frm else ""
     with open(record, "a", encoding="utf-8", errors="surrogateescape") as f:
-        f.write("%s %s %d%s\n" % (result, key, time.time(), (" " + frm) if frm else ""))
+        f.write("%s %s %d%s\n" % (result, key, time.time(), more))
     trim_record()
 
 
@@ -120,16 +205,18 @@ def trim_record():
         os.replace(record + ".tmp", record)
 
 
-Rec = collections.namedtuple("Rec", "result key at frm")
-NO_REC = Rec("", "", "", "")
+Rec = collections.namedtuple("Rec", "result key at frm note")
+NO_REC = Rec("", "", "", "", NO_NOTE)
 
 
 def records(path):
     """기록 파일의 줄들. 키가 없는 줄은 건너뛴다"""
     for line in h.awk_rows(path) or []:
-        f = line.split(None, 3)
+        f = line.split(None, 4)
         if len(f) > 1:
-            yield Rec(*(f + ["", ""])[:4])
+            result, key, at, frm, text = (f + ["", "", ""])[:5]
+            cells = text.split("\t")
+            yield Rec(result, key, at, "" if frm == "-" else frm, Note(*cells) if len(cells) == len(Note._fields) else NO_NOTE._replace(notrun=text))
 
 
 def record_get(key):
@@ -141,16 +228,21 @@ def record_get(key):
     return last
 
 
+def all_records():
+    """프로젝트의 모든 역할(병합 뒤 검사 merged 포함)의 기록"""
+    for path in sorted(glob.glob(os.path.join(glob.escape(dir_), ".*.check"))):
+        yield from records(path)
+
+
 def record_get_any(key):
     """키 → 이 역할 기록, 없으면 프로젝트의 모든 역할 기록 중 그 키의 가장 늦은 기록"""
     last = record_get(key)
     if last is not NO_REC:
         return last
     t = 0.0
-    for path in sorted(glob.glob(os.path.join(glob.escape(dir_), ".*.check"))):
-        for rec in records(path):
-            if rec.key == key and h.awk_num(rec.at) >= t:
-                t, last = h.awk_num(rec.at), rec
+    for rec in all_records():
+        if rec.key == key and h.awk_num(rec.at) >= t:
+            t, last = h.awk_num(rec.at), rec
     return last
 
 
@@ -180,31 +272,175 @@ def log_check(result, sha, secs, queue=0):
         pass
 
 
-def all_skippable(paths):
-    """경로가 모두 HERDR_CHECK_SKIP_PATHS의 glob 하나에 맞는가(셸 case 패턴. *는 /도 넘는다)"""
-    script = 'set -f; for f; do ok=; for g in $HERDR_CHECK_SKIP_PATHS; do case "$f" in $g) ok=1; break ;; esac; done; [[ -n $ok ]] || exit 1; done'
+def unskippable(paths):
+    """HERDR_CHECK_SKIP_PATHS의 glob에 하나도 맞지 않거나 '!' 제외에 맞는 경로들(셸 case 패턴. *는 /도 넘는다)"""
+    script = ('set -f; for f; do ok=; for g in $HERDR_CHECK_SKIP_PATHS; do case "$g" in "!"*) case "$f" in ${g#?}) ok=; break ;; esac ;; '
+              '*) case "$f" in $g) ok=1 ;; esac ;; esac; done; [[ -n $ok ]] || printf "%s\\0" "$f"; done')
     env = dict(os.environ, HERDR_CHECK_SKIP_PATHS=ENV["HERDR_CHECK_SKIP_PATHS"])
-    return subprocess.run(["bash", "-c", script, "_"] + paths, env=env).returncode == 0
+    try:
+        p = subprocess.run(["bash", "-c", script, "_"] + paths, env=env, stdout=subprocess.PIPE, check=False)
+    except OSError:  # 경로가 너무 많아 넘길 수 없다
+        return paths
+    return p.stdout.decode("utf-8", "surrogateescape").split("\0")[:-1] if p.returncode == 0 else paths
+
+
+DOCS_LIGHT = ENV["HERDR_CHECK_DOCS_LIGHT"] == "1"
+NARROW_CMD = ENV["HERDR_CHECK_NARROW_CMD"]
+SCOPE_CMD = ENV["HERDR_CHECK_SCOPE_CMD"]
+SPANNED = ("SCOPED", "INCOMPLETE")  # 기준부터 그 커밋까지만 본 기록. 기준이 덮인 지점이면 그 커밋도 덮인다
+TREES_TRIED = 20  # 이어받을 트리를 찾아볼 최근 기록 수. 모자라면 검사를 다시 돌 뿐이다
+# 새 설정을 하나도 쓰지 않으면 이어받기는 git이 따옴표 친 이름(한글 등)을 그대로 견준다. 그런 문서는 이어받지 않던 판단을 바꾸지 않는다
+EXACT_NAMES = bool(DOCS_LIGHT or ENV["HERDR_CHECK_COMMENT_ONLY_CMD"]
+                   or any(g.startswith("!") for g in ENV["HERDR_CHECK_SKIP_PATHS"].split()))
+Change = collections.namedtuple("Change", "path deleted content_only")  # content_only: 있던 일반 파일의 내용만 바뀜
+
+
+def changes(base, target):
+    """두 커밋 사이에 바뀐 파일들. 옮긴 파일은 지움과 더함으로, git 설정이 숨기는 하위 모듈도 낸다. 못 읽으면 None"""
+    raw = git("diff", "--no-renames", "--ignore-submodules=none", "--raw", "-z", base, target)
+    if raw is None:
+        return None
+    fields = raw.split("\0")
+    found = []
+    for meta, path in zip(fields[::2], fields[1::2]):
+        old, new, _, _, how = meta.lstrip(":").split(" ")
+        found.append(Change(path, how == "D", how == "M" and old == new and new.startswith("100")))
+    return found
+
+
+def comments_only(base, left):
+    """HEAD의 작업 트리에서, 건너뛸 경로가 아닌 바뀐 파일이 모두 주석만 바뀌었다고 프로젝트 명령이 답했는가.
+    더하거나 지운 파일과 실행 권한·링크·하위 모듈 변경은 묻지 않고 코드로 본다"""
+    cmd = ENV["HERDR_CHECK_COMMENT_ONLY_CMD"]
+    if not (cmd and left and all(c.content_only for c in left)):
+        return False
+    rc = run_limited(with_files(cmd.replace("{base}", base), [c.path for c in left]), sys.stderr)
+    say("주석 판별: 파일 %d개, 끝 코드 %d(%s)" % (len(left), rc, "주석만 바뀜" if rc == 0 else "코드 바뀜으로 본다"))
+    return rc == 0
+
+
+def tier(base):
+    """기준과 갈라진 뒤 바뀐 것이 모두 건너뛸 경로면 DOCS, 나머지가 주석만 바뀌었으면 COMMENTS, 아니면 None"""
+    if not (configured() and (DOCS_LIGHT or ENV["HERDR_CHECK_COMMENT_ONLY_CMD"])):
+        return None
+    _, key = enter_tree()
+    mb = git("merge-base", base, "HEAD")
+    changed = changes(mb, "HEAD") if mb and not key.endswith("+dirty") else None
+    if not changed:
+        return None
+    code = set(unskippable([c.path for c in changed]))
+    if not code:
+        return "DOCS" if DOCS_LIGHT else None
+    return "COMMENTS" if comments_only(mb, [c for c in changed if c.path in code]) else None
+
+
+def passed_ancestor(key, target):
+    """대상 커밋의 조상 중 가장 최근에 깨끗한 트리로 통과한(PASS) 기록의 커밋. 없으면 빈 값"""
+    if key.endswith("+dirty") or not os.path.isfile(record):
+        return ""
+    keys = [rec.key for rec in records(record) if rec.result == "PASS" and not rec.key.endswith("+dirty")]
+    return next((k for k in reversed(keys) if k != key and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", k, target], stderr=subprocess.DEVNULL).returncode == 0), "")
+
+
+def inherit_from(rkey, key, result="PASS", note=NO_NOTE):
+    record_add(result, key, rkey, note)
+    log_check("INHERIT", key, 0)
 
 
 def inherit(key, target):
     """기록된 PASS에서 바뀐 파일이 모두 건너뛸 경로면 지금 HEAD의 PASS로 이어받는다"""
-    if not (ENV["HERDR_CHECK_SKIP_PATHS"] and os.path.isfile(record) and not key.endswith("+dirty")):
-        return False
-    # 대상 커밋의 조상 중 가장 최근에 깨끗한 트리로 통과한 기록
-    keys = [rec.key for rec in records(record) if rec.result == "PASS" and not rec.key.endswith("+dirty")]
-    rkey = next((k for k in reversed(keys) if k != key and subprocess.run(
-        ["git", "merge-base", "--is-ancestor", k, target], stderr=subprocess.DEVNULL).returncode == 0), "")
+    rkey = passed_ancestor(key, target) if ENV["HERDR_CHECK_SKIP_PATHS"] else ""
     if not rkey:
         return False
-    changed = git("diff", "--no-renames", "--name-only", rkey, target)
-    if not changed:
+    if EXACT_NAMES:
+        changed = [c.path for c in changes(rkey, target) or []]
+    else:
+        changed = (git("diff", "--no-renames", "--name-only", rkey, target) or "").split("\n")
+    if not any(changed) or unskippable(changed):
         return False
-    if not all_skippable(changed.split("\n")):
-        return False
-    record_add("PASS", key, rkey)
-    log_check("INHERIT", key, 0)
+    inherit_from(rkey, key)
     return True
+
+
+def standing():
+    """어느 역할이든 깨끗한 트리로 검사한 커밋 → 마지막 실패 뒤의 통과 기록들(PASS와, 범위 검사가 켜졌으면 SPANNED). 실패만 남았으면 빈 목록이다.
+    같은 초의 기록은 차례를 알 수 없어 실패로 본다"""
+    found, failed = {}, {}
+    for rec in all_records():
+        if rec.key.endswith("+dirty"):
+            continue
+        if rec.result == "FAIL":
+            failed[rec.key] = max(failed.get(rec.key, 0.0), h.awk_num(rec.at))
+            found.setdefault(rec.key, [])
+        elif rec.result == "PASS" or (SCOPE_CMD and rec.result in SPANNED):
+            found.setdefault(rec.key, []).append(rec)
+    return {key: [rec for rec in recs if h.awk_num(rec.at) > failed.get(key, -1.0)] for key, recs in found.items()}
+
+
+def same_but_skipped(good, commit, words=("PASS",) + SPANNED):
+    """good에서 그 커밋과 파일이 같거나 건너뛸 경로만 다른 커밋의 기록들. 늦은 것부터"""
+    last = sorted((h.awk_num(rec.at), sha, n) for sha, recs in good.items() for n, rec in enumerate(recs) if rec.result in words)
+    newest = list(dict.fromkeys(sha for _, sha, _ in reversed(last)))[:TREES_TRIED]
+    for sha in newest:
+        changed = changes(sha, commit)
+        if changed is not None and not (changed and unskippable([c.path for c in changed])):
+            yield max((rec for rec in good[sha] if rec.result in words), key=lambda rec: h.awk_num(rec.at))
+
+
+def inherit_tree(key, target, words=("PASS",)):
+    """묶음·범위 검사가 켜져 있으면, 어느 역할이든 깨끗한 트리로 통과한 커밋과 파일이 같거나 건너뛸 경로만 다를 때 words에 든 그 기록을 그대로 이어받는다"""
+    if not (NARROW_CMD or SCOPE_CMD) or key.endswith("+dirty"):
+        return False
+    good = standing()
+    if good.get(key) == []:
+        return False
+    rec = next(same_but_skipped(good, target, words), None)
+    if rec:
+        inherit_from(rec.key, key, rec.result, rec.note)
+    return rec is not None
+
+
+def covered(commit, good):
+    """덮인 지점인가: 전체 검사가 본 커밋이거나, 그런 커밋부터 자기까지 범위 검사로 이어졌다"""
+    todo, seen = [commit], set()
+    while todo:
+        sha = todo.pop()
+        if sha in seen:
+            continue
+        seen.add(sha)
+        recs = good[sha] if sha in good else list(same_but_skipped(good, sha))
+        if any(rec.result == "PASS" or rec.note.base == WHOLE_TREE for rec in recs):
+            return True
+        todo += [rec.note.base for rec in recs]
+    return False
+
+
+def after_merge(commit):
+    """그 커밋이 기본 브랜치에 들었을 때 돌 것: NONE | SCOPE <가장 가까운 덮인 지점> | FULL"""
+    good = standing()
+    if covered(commit, good):
+        return "NONE"
+    history = (git("rev-list", commit) or "").split()
+    return next(("SCOPE " + sha for sha in history if good.get(sha) and covered(sha, good)), "FULL")
+
+
+def pass_before_comments(key):
+    """지금 HEAD가 그 뒤로 건너뛸 경로와 주석만 바꾼, 기록된 PASS의 커밋. 없으면 빈 값. 깨끗한 작업 트리에서만 부른다"""
+    rkey = passed_ancestor(key, "HEAD") if ENV["HERDR_CHECK_COMMENT_ONLY_CMD"] else ""
+    changed = changes(rkey, "HEAD") if rkey else None
+    if not changed:
+        return ""
+    code = set(unskippable([c.path for c in changed]))
+    return rkey if comments_only(rkey, [c for c in changed if c.path in code]) else ""
+
+
+def inherit_comments(key):
+    """지금 HEAD가 기록된 PASS 뒤로 건너뛸 경로와 주석만 바꿨으면 그 PASS를 이어받는다"""
+    rkey = pass_before_comments(key)
+    if rkey:
+        inherit_from(rkey, key)
+    return bool(rkey)
 
 
 def enter_tree():
@@ -218,15 +454,19 @@ def enter_tree():
     return top, tree_key() or ""
 
 
-def record_result(passed_as, rc, key, started, queued=0):
-    """검사 끝 코드를 기록한다. passed_as는 통과했을 때 남길 기록"""
+def record_result(passed_as, rc, key, started, queued=0, note=NO_NOTE):
+    """검사 끝 코드를 기록한다. passed_as는 통과했을 때 남길 기록이다. 못 돌린 것은 통과했을 때만 적는다"""
+    check_room(rc)
     result = passed_as if rc == 0 else "FAIL"
-    record_add(result, key)
+    record_add(result, key, note=note if rc == 0 else note._replace(notrun=""))
     log_check(result, key, int(time.time()) - int(started) - queued, queued)
 
 
-def announce(label, rc, key):
-    """검사 결과를 알리고 이 명령의 끝 코드를 낸다. label은 문구의 앞머리"""
+def announce(label, rc, key, notrun=""):
+    """검사 결과를 알리고 이 명령의 끝 코드를 낸다. label은 문구의 앞머리, notrun은 전체·범위 검사가 못 돌린 것"""
+    if rc == 0 and notrun:
+        say("%s 일부 미실행(통과 아님) %s · 못 돌림: %s" % (label, key[:12], notrun))
+        return NOT_RUN
     if rc == 0:
         say("%s PASS %s" % (label, key[:12]))
         return 0
@@ -235,9 +475,61 @@ def announce(label, rc, key):
     return 1
 
 
+PARTIAL = {"NARROW": "좁은", "LIGHT": "경량", "AFFECTED": "영향", "DOCS": "문서만", "COMMENTS": "주석만"}  # 전체 검사가 아닌 관문 검사의 기록 → 이름
+
+
+def gone(label, rc, key, started, queued=0):
+    """검사가 대기열에서 빠지거나 거둬졌다: 검사 기록 없이 checks.tsv에만 남기고 이 명령의 끝 코드를 낸다"""
+    log_check(QUEUE_GONE[rc], key, int(time.time()) - int(started) - queued, queued)
+    say("%s %s %s (대기열 끝 코드 %d — 실패 아님)" % (label, QUEUE_GONE[rc], key[:12], rc))
+    return EXIT_GONE
+
+
+Told = collections.namedtuple("Told", "rc waited scope why notrun")  # 검사 명령의 끝 코드, 대기열에서 기다린 초, 결과 파일로 알린 글
+
+
+def ask(run, given=(), wait_apart=False):
+    """검사 명령을 harness.env에 적은 약속(HERDR_SCOPE_*)대로 돌린다. run(환경, herdr-timeout 옵션)은 (끝 코드, 대기열에서 기다린 초)를 낸다.
+    wait_apart면 명령 안의 대기열에서 기다린 시간을 시간 제한에서 뺀다"""
+    take_seat()
+    folder = tempfile.mkdtemp(prefix="herdr-scope.", dir=os.environ.get("TMPDIR") or "/tmp")
+    try:
+        result, waits = os.path.join(folder, "result"), os.path.join(folder, "wait")
+        env, limits = dict(os.environ, HERDR_SCOPE_RESULT=result, **dict(given)), ()
+        if wait_apart:
+            os.mkdir(waits)
+            env["HERDR_QUEUE_WAIT_DIR"], limits = waits, ("--wait-dir", waits)
+        rc, waited = run(env, limits)
+        waited, told = waited + int(h.queue_wait(waits, time.time())[0]), h.told_by_check(result)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    for name, title in ("scope", "고른 범위"), ("why", "까닭"), ("notrun", "못 돌림"):
+        if told.get(name):
+            say("%s: %s" % (title, told[name]))
+    scope, why, notrun = told.get("scope", ""), told.get("why", ""), told.get("notrun", "")
+    if rc == NOT_RUN and notrun:
+        return Told(0, waited, scope, why, notrun)
+    if rc == NOT_RUN:
+        say("끝 코드 %d인데 HERDR_SCOPE_RESULT에 notrun 줄이 없다. 무엇을 못 돌렸는지 알 수 없어 실패로 본다" % NOT_RUN)
+    return Told(rc, waited, scope, why, "")
+
+
+def ask_command(cmd, wait_apart, **given):
+    return ask(lambda env, limits: (run_logged(cmd, limits, env), 0), given, wait_apart)
+
+
+def full_step(run):
+    """전체 검사의 한 단계. 범위 검사가 켜졌을 때만 77과 못 돌린 것을 받는다"""
+    return ask(run) if SCOPE_CMD else Told(*run(None, ()), "", "", "")
+
+
+def light_step():
+    return full_step(lambda env, limits: (run_logged(ENV["HERDR_CHECK_CMD"], limits, env), 0))
+
+
 def partial(kind, tmpl, base):
-    """바뀐 파일만 검사하고 끝 코드를 낸다. 영향 검사 명령이 범위를 정할 수 없다고 하면(NO_SCOPE) 기록 없이 None"""
-    name = "경량" if kind == "LIGHT" else "영향"
+    """바뀐 파일만 검사하고 끝 코드를 낸다. 좁은·영향 검사 명령이 범위를 정할 수 없다고 하면(NO_SCOPE) 기록 없이 None"""
+    name = PARTIAL[kind]
     top, key = enter_tree()
     if key.endswith("+dirty"):
         say("커밋 안 된 변경이 있다. 커밋한 뒤 돌린다")
@@ -250,22 +542,44 @@ def partial(kind, tmpl, base):
     if mb is None:
         say("기준 %s 와 갈라진 곳을 찾지 못했다" % base)
         return 1
-    # 경량의 빠른 검사는 있는 파일만 본다. 영향 검사는 지운 파일도 넘긴다(지운 파일에 기대던 코드가 영향을 받는다)
-    diff = git("diff", "--name-only", *(["--diff-filter=d"] if kind == "LIGHT" else []), mb, "HEAD", quiet=False) or ""
-    files = [f for f in diff.split("\n") if f]
+    # 빠른 파일 검사는 있는 파일만 본다. 좁은·영향 검사는 지운 파일도 넘긴다(지운 파일에 기대던 코드가 영향을 받는다)
+    if kind == "NARROW":
+        changed = changes(mb, "HEAD")
+        if changed is None:
+            say("바뀐 파일을 읽지 못해 좁은 검사의 범위를 정할 수 없다")
+            return None
+        files = [c.path for c in changed]
+    elif kind in ("DOCS", "COMMENTS"):
+        files = [c.path for c in changes(mb, "HEAD") or [] if not c.deleted]
+    else:
+        diff = git("diff", "--name-only", *(["--diff-filter=d"] if kind == "LIGHT" else []), mb, "HEAD", quiet=False) or ""
+        files = [f for f in diff.split("\n") if f]
     started = time.time()
     os.makedirs(dir_, exist_ok=True)
     open(log, "wb").close()
-    rc = 0
-    if files:
+    rc, queued, notrun = 0, 0, ""
+    scoped = kind in ("NARROW", "AFFECTED")
+    if kind == "COMMENTS" and ENV["HERDR_CHECK_CMD"]:
+        say("검사: %s (%s)" % (ENV["HERDR_CHECK_CMD"], top))
+        light = light_step()
+        rc, notrun = light.rc, light.notrun
+    if rc == 0 and tmpl and files:
         cmd = with_files(tmpl, files)
         say("%s 검사: 바뀐 파일 %d개 (%s)" % (name, len(files), top))
-        rc = run_logged(cmd)
-    if kind == "AFFECTED" and rc == NO_SCOPE:
-        say("영향 범위를 정할 수 없다고 했다(끝 코드 4). 전체 검사를 돈다")
+        if scoped and (NARROW_CMD or SCOPE_CMD):
+            told = ask_command(cmd, kind == "NARROW", HERDR_SCOPE_BASE=mb)
+            rc, queued, notrun = told.rc, told.waited, told.notrun
+        else:
+            rc = run_logged(cmd)
+    if scoped and rc == NO_SCOPE:
+        say("%s 범위를 정할 수 없다고 했다(끝 코드 4). %s" % (
+            name, "영향 검사로 넘어간다" if kind == "NARROW" else "전체 검사를 돈다"))
         h.tail_file(log, 5)
         return None
-    record_result(kind, rc, key, started)
+    if scoped and rc in QUEUE_GONE:
+        h.tail_file(log, 5)
+        return gone(name + " 검사", rc, key, started, queued)
+    record_result(kind, rc, key, started, queued, NO_NOTE._replace(notrun=notrun))
     return announce(name + " 검사", rc, key)
 
 
@@ -290,8 +604,13 @@ def status(args):
     return 0
 
 
+def told_in(note):
+    """기록의 글을 사람이 읽을 한 줄로 잇는다"""
+    return " · ".join("%s: %s" % pair for pair in (("범위", note.scope), ("못 돌림", note.notrun), ("까닭", note.why)) if pair[1])
+
+
 def recorded(commit):
-    """커밋(None이면 지금 작업 트리)의 기록 한 줄: <결과> <키> [이어받음 <sha>] 또는 NONE"""
+    """커밋(None이면 지금 작업 트리)의 기록 한 줄: <결과> <키> [이어받음 <sha>] [글] 또는 NONE"""
     if commit is None:
         key, target = tree_key(), "HEAD"
     else:
@@ -304,9 +623,11 @@ def recorded(commit):
         rec = record_get(key)
     if rec is NO_REC and commit is not None:
         rec = record_get_any(key)
+    if rec.result not in ("PASS", "FAIL") and inherit_tree(key, target) or rec is NO_REC and inherit_tree(key, target, SPANNED):
+        rec = record_get(key)
     if rec is NO_REC:
         return "NONE"
-    return "%s %s%s" % (rec.result, key, (" 이어받음 " + rec.frm[:12]) if rec.frm else "")
+    return "%s %s%s%s" % (rec.result, key, (" 이어받음 " + rec.frm[:12]) if rec.frm else "", " " + told_in(rec.note) if any(rec.note) else "")
 
 
 def file_groups(data):
@@ -338,6 +659,7 @@ def check_group(top, files, back):
         os.chdir(back)
     if rc == 0:
         return True
+    check_room(rc)
     tail = h.tail_bytes(out.rstrip(b"\n") + b"\n", 40).rstrip(b"\n").decode("utf-8", "surrogateescape")
     sys.stderr.write("빠른 검사 실패: %s\n%s\n" % (cmd, tail))
     return False
@@ -376,21 +698,148 @@ def main(args):
         return status(args)
     if a1 == "--files":
         return files_check(args[1:])
-    if a1 in ("--light", "--affected"):
+    if a1 in ("--merged", "--merged-of"):
+        return merged(args)
+    if a1 in ("--light", "--affected", "--narrow", "--batch"):
         if len(args) < 2 or not args[1]:
-            say("사용법: herdr-check %s <기준 커밋>" % a1)
+            say("사용법: herdr-check %s <%s>" % (a1, "묶음 작업 ID" if a1 == "--batch" else "기준 커밋"))
             return 2
+        if a1 in ("--narrow", "--batch") and not NARROW_CMD:
+            say("묶음 검사를 쓰지 않는 프로젝트다(harness.env의 HERDR_CHECK_NARROW_CMD가 비었다)")
+            return 2
+        if a1 == "--batch":
+            return batch_check(args[1])
         if a1 == "--light":
             if not ENV["HERDR_CHECK_FILE_CMD"]:
                 return EXIT_UNSET
             return partial("LIGHT", ENV["HERDR_CHECK_FILE_CMD"], args[1])
+        kind = tier(args[1])
+        if kind:
+            return partial(kind, ENV["HERDR_CHECK_FILE_CMD"], args[1])
+        if a1 == "--narrow":
+            rc = partial("NARROW", NARROW_CMD, args[1])
+            if rc is not None:
+                return rc
         if ENV["HERDR_CHECK_AFFECTED_CMD"]:
             rc = partial("AFFECTED", ENV["HERDR_CHECK_AFFECTED_CMD"], args[1])
             if rc is not None:
                 return rc
     elif a1 != "":
-        h.show_usage(USAGE)
+        h.show_usage(USAGE + (NARROW_USAGE if NARROW_CMD else "") + (SCOPE_USAGE if SCOPE_CMD else ""))
     return full_check()
+
+
+def batch_check(task):
+    """통합 브랜치가 받은 [배정]의 작업들을 판정받은 그대로 합친 것인지 보고 전체 검사(범위 검사가 켜졌으면 범위 검사)를 돈다"""
+    top, key = enter_tree()
+    if key.endswith("+dirty"):
+        say("커밋 안 된 변경이 있다. 커밋한 뒤 돌린다")
+        return 2
+    tasks = h.assigned_batch(dir_, role, task).tasks
+    if not tasks:
+        say("%s 의 받은 [배정]에 '검사 묶음: <작업 ID> <판정 SHA>' 줄이 없다. 검사를 돌리지 않았다" % task)
+        return 2
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+    whole = h.received_last(dir_, role, task, 8) == "필요"
+    main_head = git("-C", os.path.dirname(common), "rev-parse", "HEAD") or ""
+    trouble, differ, ranges = h.batch_trouble(role, project, tasks, main_head, key)
+    for line in trouble + differ:
+        say("묶음 확인: " + line)
+    if trouble or (differ and not whole):
+        say("검사를 돌리지 않았다. 통합 브랜치나 [배정]을 바로잡은 뒤 다시 돌린다")
+        return 2
+    say("묶음 확인: %s%s" % (" ".join(t for t, _ in tasks),
+                         ". 판정과 달라졌으므로 [완료]에서 합친 것의 독립 검증을 새로 받는다" if differ else " 이 판정받은 패치 그대로 들어 있다"))
+    if not SCOPE_CMD or not configured():
+        return full_check()
+    if record_get(key).result not in ("PASS",) + SPANNED:
+        inherit_tree(key, "HEAD") or inherit_tree(key, "HEAD", SPANNED)
+    rec = record_get(key)
+    if rec.result in SPANNED:
+        say("범위 검사 생략: %s에 이미 %s 기록이 있다" % (key[:12], rec.result))
+        return NOT_RUN if rec.result == "INCOMPLETE" else 0
+    if rec.result == "PASS" or differ:  # 판정과 달라졌으면 작업의 경계를 모른다
+        return full_check()
+    return scope_check(top, key, git("merge-base", "HEAD", main_head), ranges)
+
+
+def merged(args):
+    """병합 뒤 검사(--merged)와 그것이 할 일(--merged-of <SHA>)"""
+    if not SCOPE_CMD:
+        say("범위 검사를 쓰지 않는 프로젝트다(harness.env의 HERDR_CHECK_SCOPE_CMD가 비었다)")
+        return 2
+    if args[0] == "--merged-of":
+        commit = git("rev-parse", "--verify", "--quiet", "%s^{commit}" % (args[1:] or [""])[0])
+        if commit is None:
+            say("사용법: herdr-check --merged-of <SHA>")
+            return 2
+        print(after_merge(commit))
+        return 0
+    if not configured():
+        return full_check()
+    top, key = enter_tree()
+    if key.endswith("+dirty"):
+        say("커밋 안 된 변경이 있다. 커밋한 뒤 돌린다")
+        return 2
+    plan, _, base = after_merge(key).partition(" ")
+    if plan == "NONE":
+        say("병합 뒤 검사 생략: %s는 덮인 지점에서 이어졌다" % key[:12])
+        return 0
+    if plan == "FULL":
+        say("덮인 지점을 찾지 못해 전체 검사를 돈다")
+        return full_check()
+    if pass_before_comments(key):  # 전체 검사가 가벼운 단계만 돌고 그 PASS를 이어받는다
+        return full_check()
+    return scope_check(top, key, base, merged_ranges(base, key))
+
+
+def merged_ranges(base, head):
+    """기본 브랜치의 base..head를 [병합완료]로 보고된 커밋마다 나눈 커밋 범위들. 보고되지 않은 커밋은 그 뒤에 보고된 작업(없으면 끝 범위)에 든다"""
+    commits = (git("rev-list", "--reverse", "--topo-order", "%s..%s" % (base, head)) or "").split()
+    rows = (row.split("\t") for row in h.awk_rows(os.path.join(dir_, "reports.tsv")) or [])
+    reported = {h.col(f, 7) for f in rows if h.col(f, 5) == "병합완료"}
+    ends = [c for c in commits if c in reported or c == head]
+    return ["%s..%s" % pair for pair in zip([base] + ends, ends)]
+
+
+ONE_ARG = 128 * 1024  # Linux가 명령의 인자 하나에 받는 바이트(MAX_ARG_STRLEN)
+
+
+def scope_command(files):
+    """그 파일들을 넣은 범위 검사 명령. 너무 길어 넘길 수 없으면 None"""
+    cmd = with_files(SCOPE_CMD, files)
+    return cmd if len(os.fsencode(cmd)) < ONE_ARG else None
+
+
+def scope_check(top, key, base, ranges):
+    """base부터 HEAD까지를 범위 검사 명령으로 검사한다. 무엇을 봤는지 알 수 없으면 전체 검사를 돈다"""
+    changed = changes(base, "HEAD") if base else None
+    cmd = scope_command([c.path for c in changed]) if changed else None
+    if cmd is None:
+        say("바뀐 파일을 읽지 못했거나 한 명령에 넘기기에 너무 많다. 전체 검사를 돈다")
+        return full_check()
+    os.makedirs(dir_, exist_ok=True)
+    rc = join_same_sha(key, ("PASS",) + SPANNED)
+    if rc is not None:
+        return rc
+    if not disk_guard(top):
+        return EXIT_DISK_LOW
+    started = time.time()
+    open(log, "wb").close()
+    say("범위 검사: %s부터 바뀐 파일 %d개 (%s)" % (base[:12], len(changed), top))
+    told = ask_command(cmd, True, HERDR_SCOPE_BASE=base, HERDR_SCOPE_TASKS=" ".join(ranges))
+    if told.rc in QUEUE_GONE:
+        h.tail_file(log, 5)
+        return gone("범위 검사", told.rc, key, started, told.waited)
+    unknown = {NO_SCOPE: "범위를 정할 수 없거나 전체가 필요하다고 했다(끝 코드 4)", TIMED_OUT: "시간 제한(HERDR_CHECK_TIMEOUT=%ss)을 넘겼다" % TIMEOUT,
+               0: "" if told.scope else "HERDR_SCOPE_RESULT에 scope 줄이 없어 무엇을 돌았는지 알 수 없다"}.get(told.rc)
+    if unknown:
+        say("범위 검사 명령이 %s. 전체 검사를 돈다" % unknown)
+        h.tail_file(log, 5)
+        return run_full(top, key)
+    notrun, scope, why = h.cut_together(told.notrun, told.scope, told.why)
+    record_result("INCOMPLETE" if notrun else "SCOPED", told.rc, key, started, told.waited, Note(base, scope or "알 수 없음", why, notrun))
+    return announce("범위 검사", told.rc, key, notrun)
 
 
 def full_check():
@@ -403,35 +852,47 @@ def full_check():
     if rec.result == "PASS" and not key.endswith("+dirty") and not rec.frm:
         say("검사 PASS %s (이 커밋은 이미 통과했다)" % key[:12])
         return 0
-    if (rec.result == "PASS" and rec.frm) or inherit(key, "HEAD"):
-        say("검사 PASS %s (바뀐 파일이 모두 HERDR_CHECK_SKIP_PATHS라 앞 PASS를 이어받음)" % key[:12])
+    if (rec.result == "PASS" and rec.frm) or inherit(key, "HEAD") or inherit_tree(key, "HEAD"):
+        say("검사 PASS %s (바뀐 파일이 모두 HERDR_CHECK_SKIP_PATHS%s라 앞 PASS를 이어받음)"
+            % (key[:12], "이거나 주석만 바뀐 것이" if ENV["HERDR_CHECK_COMMENT_ONLY_CMD"] else ""))
         return 0
     if not key.endswith("+dirty"):
         rc = join_same_sha(key)
         if rc is not None:
             return rc
+    return run_full(top, key)
+
+
+def run_full(top, key):
+    """전체 검사를 실제로 돌리고 기록한다"""
     if not disk_guard(top):
         return EXIT_DISK_LOW
-    started, rc, queued = time.time(), 0, 0
+    started, rc, queued, notrun = time.time(), 0, 0, ""
     open(log, "wb").close()
     if ENV["HERDR_CHECK_CMD"]:
         say("검사: %s (%s)" % (ENV["HERDR_CHECK_CMD"], top))
-        rc = run_logged(ENV["HERDR_CHECK_CMD"])
+        light = light_step()
+        rc, notrun = light.rc, light.notrun
     if rc == 0 and ENV["HERDR_CHECK_HEAVY_CMD"]:
-        rc, queued = run_heavy(key, started)
+        if not notrun and inherit_comments(key):
+            say("검사 PASS %s (앞 PASS 뒤로 건너뛸 경로와 주석만 바뀌어 무거운 검사 없이 이어받음)" % key[:12])
+            return 0
+        heavy = full_step(lambda env, _: run_heavy(key, started, env))
+        rc, queued, notrun = heavy.rc, heavy.waited, h.cut_text(" ".join(filter(None, (notrun, heavy.notrun))))
         if rc in QUEUE_GONE:
-            log_check(QUEUE_GONE[rc], key, int(time.time()) - int(started) - queued, queued)
-            say("검사 %s %s (대기열 끝 코드 %d — 실패 아님)" % (QUEUE_GONE[rc], key[:12], rc))
-            return EXIT_GONE
+            return gone("검사", rc, key, started, queued)
     # 알리다가 죽어도(닫힌 파이프) 결과는 남도록 기록을 먼저 한다
-    record_result("PASS", rc, key, started, queued)
+    if notrun and rc == 0:
+        record_result("INCOMPLETE", rc, key, started, queued, Note(WHOLE_TREE, "전체", "", notrun))
+    else:
+        record_result("PASS", rc, key, started, queued)
     if rc == TIMED_OUT:
         explain_timeout()
-    return announce("검사", rc, key)
+    return announce("검사", rc, key, notrun)
 
 
-def join_same_sha(key):
-    """같은 역할·같은 SHA의 전체 검사가 이미 돌거나 대기열에서 기다리면 끝나기를 기다려 그 결과(끝 코드)를 낸다.
+def join_same_sha(key, words=("PASS",)):
+    """같은 역할·같은 SHA의 전체·범위 검사가 이미 돌거나 대기열에서 기다리면 끝나기를 기다려 words에 든 결과나 실패(끝 코드)를 낸다.
     이 프로세스가 돌려야 하면 None"""
     # 대기열에 같은 SHA가 두 번 들어가면 뒤 검사가 앞 검사의 통과 뒤에도 부하로 실패해 헛된 [검사 FAIL]을 낸다(ohmystock 2026-11-13).
     # 잠금은 herdr_lib.lock(mkdir 잠금)이고 이 프로세스가 끝나면 푼다(죽어도 다음 쪽이 버려진 잠금으로 걷는다).
@@ -447,10 +908,20 @@ def join_same_sha(key):
         if rec.result == "PASS" and h.awk_num(rec.at) >= entered:
             say("검사 PASS %s (앞서 돈 같은 SHA의 검사 결과를 씀)" % key[:12])
             return 0
+        if rec.result in words + (("INCOMPLETE",) if rec.note.base == WHOLE_TREE else ()) and h.awk_num(rec.at) >= entered:
+            return announce("범위 검사(앞서 돈 같은 SHA의 결과)" if rec.result == "SCOPED" else "검사(앞서 돈 같은 SHA의 결과)", 0, key, rec.note.notrun)
         if rec.result == "FAIL" and h.awk_num(rec.at) >= entered:
             say("검사 FAIL (앞서 돈 같은 SHA의 검사 결과를 씀). 전체는 %s" % log)
             return 1
     return None
+
+
+USER_CLEANS = "하네스 캐시 정리(herdr-clean) 뒤에도 모자라다. 그 밖의 정리(Docker 캐시, 빌드 산출물 등)는 사용자 승인 대상이므로 [차단]으로 올린다."
+USER_FREES = "그 파일 시스템이나 사용자 한도를 비운 뒤 다시 돌린다. 하네스 캐시(herdr-clean) 밖의 정리는 사용자 승인 대상이므로 [차단]으로 올린다."
+
+
+def clean_caches():
+    h.Children.run([os.path.join(BIN, "herdr-clean")], env=dict(os.environ, HERDR_PROJECT=project), stdout=sys.stderr)
 
 
 def disk_guard(top):
@@ -464,13 +935,12 @@ def disk_guard(top):
     if free >= min_disk:
         return True
     say("디스크 여유 %dGB < HERDR_MIN_DISK_GB %sGB. 하네스 캐시를 정리한다" % (free, ENV["HERDR_MIN_DISK_GB"]))
-    h.Children.run([os.path.join(BIN, "herdr-clean")], env=dict(os.environ, HERDR_PROJECT=project), stdout=sys.stderr)
+    clean_caches()
     free = disk_free_gb([top, cache])
     if free >= min_disk:
         return True
     msg = ("디스크 여유 %dGB < HERDR_MIN_DISK_GB %sGB라 검사를 돌리지 않았다. 코드 문제가 아니다.\n"
-           "하네스 캐시 정리(herdr-clean) 뒤에도 모자라다. 그 밖의 정리(Docker 캐시, 빌드 산출물 등)는 사용자 승인 대상이므로 [차단]으로 올린다.\n"
-           % (free, ENV["HERDR_MIN_DISK_GB"])).encode("utf-8")
+           "%s\n" % (free, ENV["HERDR_MIN_DISK_GB"], USER_CLEANS)).encode("utf-8")
     msg += subprocess.run(["df", "-h", top, cache], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
     with open(log, "wb") as f:
         f.write(msg)
@@ -479,8 +949,12 @@ def disk_guard(top):
     return False
 
 
-def run_heavy(key, started):
+def run_heavy(key, started, env=None):
     """무거운 단계를 공용 대기열 아래서 돌린다. (끝 코드, 대기열에서 기다린 초)를 낸다. 시간 제한은 가벼운 단계가 쓰고 남은 만큼이다"""
+    take_seat()
+    trouble = h.no_space_left(seat) if seat else None
+    if trouble:
+        raise NoRoom("%s 무거운 검사를 돌리지 않았다. 코드 문제가 아니다.\n%s" % (seat_trouble(trouble), USER_FREES))
     left = max(int(h.awk_num(TIMEOUT)) - (int(time.time()) - int(started)), 1)
     say("무거운 검사: %s (공용 대기열, 순서는 herdr-queue로 본다)" % ENV["HERDR_CHECK_HEAVY_CMD"])
     fd, wait_file = tempfile.mkstemp(prefix="tmp.", dir=os.environ.get("TMPDIR") or "/tmp")
@@ -489,7 +963,7 @@ def run_heavy(key, started):
     try:
         rc = h.rc_of(h.Children.run([os.path.join(BIN, "herdr-queue"), "run", "--project", project, "--role", role, "--sha", key]
                                     + sup + ["--timeout", str(left), "--log", log, "--wait-file", wait_file,
-                                             "--", "bash", "-c", ENV["HERDR_CHECK_HEAVY_CMD"]]))
+                                             "--", "bash", "-c", ENV["HERDR_CHECK_HEAVY_CMD"]], env=env))
         return rc, int(h.awk_num(h.cat(wait_file) or "0"))
     finally:
         try:
@@ -509,4 +983,8 @@ def explain_timeout():
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        code = main(sys.argv[1:])
+    except NoRoom as trouble:
+        code = held(trouble, sys.argv[1:])
+    sys.exit(code)

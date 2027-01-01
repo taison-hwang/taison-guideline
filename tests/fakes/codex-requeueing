@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# 도구의 시간 제한에 걸릴 때마다 대기열 줄을 다시 넣어 이어 기다리는 검증자. 자리를 얻으면 PASS를 쓴다
+cat >/dev/null
+while :; do
+  "@PROJECT@/.agents/bin/herdr-queue" run --role worker-13-verify -- touch "@DIR@/got-slot" >/dev/null 2>&1 & q=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.1; kill -0 $q 2>/dev/null || break; done
+  [ -e "@DIR@/got-slot" ] && break
+  kill $q; wait $q
+done
+printf '판정: PASS\n' >"$HERDR_VERIFY_RECORD"

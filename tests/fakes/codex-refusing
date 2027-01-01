@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+echo x >>"@LOG@"
+echo "codex: not logged in" >&2
+exit 1

@@ -7,6 +7,8 @@
 - hook 입력: 셸 판이 jq -r 로 읽어 $()로 받은 값과 같게 푼다
 """
 import atexit
+import collections
+import errno
 import io
 import json
 import locale
@@ -17,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 # 셸 판은 로캘과 무관하게 바이트를 그대로 다뤄 한글을 UTF-8로 읽고 썼다. ISO8859-1 같은 로캘에서는 UTF-8 모드로 다시 띄운다
@@ -939,6 +942,96 @@ def lock_busy(path):
     return bool(holder) and alive(holder)
 
 
+# --- 실행별 임시 자리(harness.env의 HERDR_RUN_TMP=1)
+
+NO_SPACE = (errno.ENOSPC, errno.EDQUOT)
+SEAT_NAME = re.compile(r".+\.([1-9][0-9]*)\.[a-z0-9_]{8}")  # <역할>.<pid>.<mkdtemp가 붙이는 무작위 글자>
+
+
+def seats_dir(project):
+    """이 프로젝트의 자리를 모으는 폴더. 다른 폴더를 가리킬 수 있으면(상대 경로, 폴더 이름이 아닌 프로젝트 이름, 링크) OSError"""
+    root = os.path.join(cache_home(), "herdr", "run-tmp")
+    name = safe(project)
+    folder = os.path.join(root, name)
+    if not os.path.isabs(root) or name in ("", ".", "..") or os.path.islink(root) or os.path.islink(folder):
+        raise OSError(errno.EINVAL, "임시 자리로 쓸 수 없는 경로(상대 경로나 링크)", folder)
+    return folder
+
+
+def dead_seats(project):
+    """만든 프로세스가 강제 종료돼 남은 이 프로젝트의 자리들"""
+    try:
+        folder = seats_dir(project)
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    found = [(os.path.join(folder, name), SEAT_NAME.fullmatch(name)) for name in names]
+    return [path for path, m in found if m and not alive(m.group(1)) and os.path.isdir(path) and not os.path.islink(path)]
+
+
+def remove_seat(path):
+    """자리를 지운다. 링크는 따라가지 않는다"""
+    if os.path.islink(path):
+        rm(path)
+        return
+    # TERM을 무시하는 검사가 이 경로에 계속 쓰면 지우는 것이 끝나지 않는다. 먼저 이름을 바꾼다. 지우다 죽어도 다음 실행이 알아보는 이름이다
+    aside = path[:-8] + os.urandom(4).hex()
+    try:
+        os.rename(path, aside)
+        path = aside
+    except OSError:
+        pass
+    shutil.rmtree(path, ignore_errors=True)
+    if not os.path.lexists(path):
+        return
+    # 쓰기 권한을 뺀 폴더(Go 모듈 캐시 등) 안의 것은 그대로는 지워지지 않는다
+    _unlock_folder(path)
+    for folder, names, _ in os.walk(path):
+        for name in names:
+            _unlock_folder(os.path.join(folder, name))
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _unlock_folder(path):
+    try:
+        if not os.path.islink(path):
+            os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
+def try_write(folder):
+    """폴더에 1MiB를 실제로 써 본다. 쓸 수 없으면 OSError. 사용자 한도로 막힌 곳도 df에는 여유가 보인다"""
+    fd, path = tempfile.mkstemp(prefix=".probe.", dir=folder)
+    try:
+        with open(fd, "wb") as f:
+            f.write(bytes(1 << 20))
+    finally:
+        rm(path)
+
+
+def no_space_left(folder):
+    """폴더에 자리(디스크·사용자 한도)가 없어 더 쓸 수 없으면 그 OSError, 아니면 None"""
+    try:
+        try_write(folder)
+    except OSError as e:
+        return e if e.errno in NO_SPACE else None
+    return None
+
+
+def open_seat(project, role):
+    """이 실행의 자리를 만들어 이 프로세스와 자식의 TMPDIR·GOTMPDIR으로 삼고, 끝날 때(atexit) 지운다. 쓸 수 없으면 OSError"""
+    folder = seats_dir(project)
+    os.makedirs(folder, exist_ok=True)
+    for path in dead_seats(project):
+        remove_seat(path)
+    seat = tempfile.mkdtemp(prefix="%s.%d." % (safe(role) or "solo", os.getpid()), dir=folder)
+    atexit.register(remove_seat, seat)
+    try_write(seat)
+    os.environ.update(TMPDIR=seat, GOTMPDIR=seat)
+    return seat
+
+
 # --- hc
 
 
@@ -1427,3 +1520,195 @@ def shell_quote_q(args):
         return ""
     return subprocess.run(["bash", "-c", 'printf "%q " "$@"', "_"] + list(args), stdout=subprocess.PIPE,
                           check=True).stdout.decode("utf-8", "surrogateescape")
+
+
+# --- 독립 검증이 공용 대기열에서 기다린 시간(herdr-queue가 적은 것을 herdr-verify·verify-agent.py가 읽는다)
+
+QUEUE_WAIT = ".herdr-queue-wait"  # 내장 Agent 검증의 대기 기록 폴더(검증 worktree 안). herdr-queue가 같은 이름을 찾는다
+_EPOCH = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
+def _epoch(text):
+    return float(text) if _EPOCH.fullmatch(text) else None
+
+
+def _wait_span(path, now):
+    """구간 파일("시작 [끝]") → (시작, 끝). 읽을 수 없으면 None"""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            words = f.readline().split()
+        start = _epoch(words[0]) if words else None
+        if start is None:
+            return None
+        if len(words) > 1:
+            end = _epoch(words[1]) or 0.0
+        else:  # 아직 기다리는 중. 그 프로세스가 죽었으면 마지막으로 적은 때 끝난 것으로 본다
+            end = now if alive(os.path.basename(path).split("-")[0]) else os.stat(path).st_mtime
+    except OSError:
+        return None
+    return start, max(start, end)  # 끝이 시작보다 앞서면(정밀도 차) 0초로 본다
+
+
+def queue_wait(folder, now):
+    """대기 기록 폴더, 지금 → (기다린 초, 그 가운데 대기열이 한 번도 움직이지 않은 채 가장 오래 기다린 초). 겹친 구간은 한 번만 센다.
+    멈춘 시간은 구간이 끊겨도(줄을 다시 넣음) 다음 움직임까지 이어서 센다. 기록이 없거나 읽을 수 없으면 움직이지 않은 것으로 본다"""
+    try:
+        names = [n for n in os.listdir(folder) if not n.startswith(".")]
+    except OSError:
+        return 0.0, 0.0
+    spans, end = [], 0.0
+    for a, b in sorted(filter(None, (_wait_span(os.path.join(folder, n), now) for n in names))):
+        if b > end:
+            spans.append((max(a, end), b))
+            end = b
+    try:
+        with open(os.path.join(folder, ".moved"), encoding="utf-8", errors="replace") as f:
+            moved = sorted(filter(None, (_epoch(line.split(" ")[0]) for line in f)))
+    except OSError:
+        moved = []
+    edges = [0.0] + moved + [float("inf")]
+    still = [sum(max(0.0, min(b, until) - max(a, since)) for a, b in spans) for since, until in zip(edges, edges[1:])]
+    return sum(b - a for a, b in spans), max(still)
+
+
+def request_alive(r):
+    """내장 Agent 검증 요청이 수명 안인가. 대기열이 움직이는 동안 기다린 시간은 수명에 세지 않는다"""
+    now = time.time()
+    waited, still = queue_wait(os.path.join(r["wt"], QUEUE_WAIT), now) if r.get("wt") else (0.0, 0.0)
+    return now - (waited - still) <= r.get("created", 0) + r.get("max_age", 0)
+
+
+# --- 검사 묶음(harness.env의 HERDR_CHECK_NARROW_CMD)
+
+Batch = collections.namedtuple("Batch", "left_out tasks")  # [배정]의 '검사 묶음:' 줄: 제외인가, 합칠 작업들((작업 ID, 판정 SHA), …)
+_BATCH_LINE = re.compile(r"^[ \t]*(?:-[ \t]+)?검사[ \t]*묶음[ \t]*:([^\n]*)", re.M)
+_ORDER_WRAP = re.compile(r"</?(?:hc|pasted_content)\b[^>]*>")
+_LATER_ORDER = re.compile(r"^--- 보완 배정 \(.*\) ---$", re.M)
+_SHA = re.compile(r"[0-9a-f]{7,40}")
+
+
+def assigned_batch(folder, role, task):
+    """그 역할이 받은 그 작업의 [배정] 원문 → Batch. 보완 배정이 있으면 그 줄이 있는 마지막 것이 정한다"""
+    text = re.sub(r"[`*]", "", _ORDER_WRAP.sub("", cat(os.path.join(folder, "assign", role, safe(task) + ".txt"))))
+    for part in reversed(_LATER_ORDER.split(text)):
+        given = [words for words in (line.split() for line in _BATCH_LINE.findall(part)) if words]
+        if given:
+            tasks = tuple(tuple((words + [""])[:2]) for words in given if not words[0].startswith("제외"))
+            return Batch(not tasks, tasks)
+    return Batch(False, ())
+
+
+def received_last(folder, role, task, n):
+    """그 역할이 받은 그 작업의 마지막 [배정]의 n번째 칸(LC_ALL=C awk: 한글을 바이트로 비교한다)"""
+    v = ""
+    r_, t = awk_v(role), awk_v(task)
+    for r in awk_rows(folder + "/received.tsv") or []:
+        f = r.split("\t")
+        if awk_eq(col(f, 3), r_) and col(f, 5) == "배정" and awk_eq(col(f, 6), t):
+            v = col(f, n)
+    return v
+
+
+def patch_id(base, sha):
+    """두 커밋 사이의 패치 값. 독립 검증의 판정이 묶이는 값(herdr-verify)과 같다. 바뀐 것이 없으면 빈 값"""
+    with subprocess.Popen(["git", "diff-tree", "-p", base, sha], stdout=subprocess.PIPE) as diff:
+        found = subprocess.run(["git", "patch-id", "--verbatim"], stdin=diff.stdout, stdout=subprocess.PIPE)
+    return found.stdout.decode().split(" ")[0]
+
+
+def judged_patches(role, project, tasks, main_head):
+    """검사 묶음의 작업들 → ([(작업, 판정받은 패치, 판정 SHA)], [독립 검증 PASS가 없는 작업과 까닭])"""
+    env, patches, trouble = dict(os.environ, HERDR_ROLE=role, HERDR_PROJECT=project), [], []
+    for task, given in tasks:
+        sha = _SHA.fullmatch(given) and capture_git("rev-parse", "--verify", "--quiet", given + "^{commit}")
+        if not sha:
+            trouble.append("%s: '검사 묶음:' 줄의 판정 SHA(%s)를 커밋으로 읽지 못했다" % (task, given or "없음"))
+            continue
+        state = capture([os.path.join(BIN, "herdr-verify"), "--status", "--sha", sha, task], quiet_err=True, env=env)[1]
+        patch = patch_id(capture_git("merge-base", sha, main_head), sha) if state.startswith("PASS ") else ""
+        if patch:
+            patches.append((task, patch, sha))
+        else:
+            trouble.append("%s: %s 의 독립 검증 PASS가 없다(%s)" % (task, sha[:12], state.split(" ")[0]))
+    return patches, trouble
+
+
+def unlike_judged(patches, main_head, sha):
+    """통합 브랜치(기본 브랜치와 갈라진 곳..sha)가 판정받은 패치들을 적힌 차례로 이은 것과 다른 점들(같으면 빈 목록)과, 작업마다의 커밋 범위.
+    앞 작업 위에 쌓아 받은 판정은 앞 작업까지 품은 패치이므로 그 작업들의 앞에서 시작해도 된다. 품지 않은 작업의 앞에서
+    시작하면 그 작업이 사라진 것을 놓친다"""
+    base = capture_git("merge-base", sha, main_head)
+    if base is None:
+        return ["기본 브랜치와 갈라진 곳을 찾지 못했다"], []
+    commits = [base] + (capture_git("rev-list", "--reverse", "--topo-order", "%s..%s" % (base, sha)) or "").split()
+    known = {}
+
+    def patch(i, j):
+        if (i, j) not in known:
+            known[i, j] = patch_id(commits[i], commits[j])
+        return known[i, j]
+
+    def strangers(i, j):
+        return "적히지 않은 변경이 있다: %s" % " ".join(c[:12] for c in commits[i + 1:j + 1])
+
+    def holds(sha, others):
+        return all(capture_git("merge-base", "--is-ancestor", other, sha) is not None for other in others)
+    ends, before, trouble = [0], [], []  # before[n]: ends[n]과 ends[n + 1] 사이에 든 작업의 판정 SHA
+    for task, want, judged in patches:
+        after = range(ends[-1] + 1, len(commits))
+        starts = [i for n, i in enumerate(ends) if holds(judged, before[n:])]
+        found = next(((i, j) for j in after for i in starts if patch(i, j) == want), None)
+        if not found:  # 알릴 말을 고르는 데만 쓴다: 앞에 적히지 않은 변경이 끼었는지, 이 작업이 빠졌는지
+            found = next(((i, j) for i in after for j in range(i + 1, len(commits)) if patch(i, j) == want), None)
+            if not found:
+                trouble.append("%s: 판정받은 패치 그대로 들어 있지 않다(빠졌거나, 고쳤거나, 적힌 차례와 다르다)" % task)
+                continue
+            trouble.append(strangers(ends[-1], found[0]))
+            ends, before = [found[0]], []
+        ends.append(found[1])
+        before.append(judged)
+    if capture_git("rev-parse", commits[ends[-1]] + "^{tree}") != capture_git("rev-parse", sha + "^{tree}"):
+        trouble.append(strangers(ends[-1], len(commits) - 1))
+    return trouble, ["%s..%s" % (commits[i], commits[j]) for i, j in zip(ends, ends[1:])]
+
+
+def batch_trouble(role, project, tasks, main_head, sha):
+    """검사 묶음의 작업들과 통합 브랜치의 끝 → (판정이 없어 막는 까닭들, 판정받은 패치와 다른 점들, 작업마다의 커밋 범위(다른 점이 있으면 쓰지 않는다))"""
+    patches, trouble = judged_patches(role, project, tasks, main_head)
+    if trouble:
+        return trouble, [], []
+    return ([],) + unlike_judged(patches, main_head, sha)
+
+
+# --- 프로젝트 검사 명령이 알리는 글(HERDR_SCOPE_RESULT가 가리키는 파일)
+
+TOLD_MAX = 400
+
+
+def told_by_check(path):
+    """결과 파일 → {이름: 한 줄 글}. 깨진 바이트는 버리고 탭·줄바꿈 같은 제어 글자는 공백으로 바꾼다. 같은 이름의 줄은 잇는다"""
+    try:
+        with open(path, "rb") as f:
+            rows = [line.partition(b"\t") for line in f.read().split(b"\n")]
+    except OSError:
+        return {}
+    told = {}
+    for name, _, value in rows:
+        text = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", value.decode("utf-8", "ignore")).split())
+        if text:
+            told.setdefault(name.decode("utf-8", "ignore"), []).append(text)
+    return {name: cut_text(" ".join(texts)) for name, texts in told.items()}
+
+
+def cut_text(text, room=TOLD_MAX):
+    """room 글자를 넘으면 글자 경계에서 자른다. 바이트로 자른 한글은 보고가 거부된다"""
+    return text if len(text) <= room else text[:room] + "…"
+
+
+def cut_together(*texts):
+    """합쳐 TOLD_MAX 글자가 되게 자른 글들. 앞의 글부터 자리를 준다"""
+    room, cut = TOLD_MAX, []
+    for text in texts:
+        cut.append(cut_text(text, room))
+        room = max(room - len(text), 0)
+    return cut

@@ -27,7 +27,9 @@
 #   설치: codex 명령이 없으면 바꾼다.
 #   실행: codex가 판정 줄 없이 끝나면(로그인·모델 거절 등) 같은 검증을 대체 도구로 한 번 더 돌린다. 시간 초과는 제외한다.
 # 검증 세션은 자기 systemd scope에서 돈다(herdr-scope, 메모리 상한 HERDR_HEAVY_MEM_MAX).
-# 헤드리스 세션을 돌리고 시간을 재고 판정 줄을 읽는 일은 herdr_agent.py가 한다(herdr-review와 함께 쓴다). 시간 초과는 ERROR로 적는다.
+# 헤드리스 세션을 돌리고 시간(실행·대기 상한)을 재고 판정 줄을 읽는 일은 herdr_agent.py가 한다(herdr-review와 함께 쓴다). 시간 초과는 ERROR로 적는다.
+# 임시 자리(HERDR_RUN_TMP=1): 헤드리스 검증 세션은 이 실행의 자리를 TMPDIR·GOTMPDIR으로 받는다. 자리에 쓸 수 없으면 띄우지 않는다(끝 코드 7).
+#   내장 Agent는 워커 프로세스 안에서 돌아 그 환경을 그대로 쓰므로, 검증 worktree 안의 폴더를 지시문으로 알린다(worktree와 함께 지워진다).
 import collections
 import glob
 import hashlib
@@ -303,7 +305,7 @@ E = h.source_env(BIN + "/../harness.env", {
     "HERDR_VERIFIER_TOOL": "", "HERDR_VERIFIER_MODEL": "", "HERDR_VERIFIER_EFFORT": "",
     **herdr_agent.LIMITS, "HERDR_AUTONOMOUS": "1",
     "HERDR_VERIFIER_LIMIT_PCT": "95", "HERDR_VERIFIER_FALLBACK_TOOL": "", "HERDR_VERIFIER_FALLBACK_MODEL": "",
-    "HERDR_VERIFIER_FALLBACK_EFFORT": ""},
+    "HERDR_VERIFIER_FALLBACK_EFFORT": "", "HERDR_RUN_TMP": ""},
     names=("HERDR_TOOL", "HC_TERMINAL_ID", "HERDR_VERIFY_NOTIFY", "HERDR_VERIFY_DETACHED", "PATH"), flags="-uo pipefail")
 h.ExitTrap.install()
 
@@ -551,7 +553,7 @@ def open_request():
             continue
         try:
             if (r.get("role"), r.get("task"), r.get("patch"), r.get("spec_sha256", "")) == (ROLE, task, patch, spec_sha) \
-                    and r.get("status") in ("pending", "running") and time.time() <= r.get("created", 0) + r.get("max_age", 0):
+                    and r.get("status") in ("pending", "running") and h.request_alive(r):
                 return True
         except Exception:  # noqa: B902 — 셸 판의 python3 -c 는 여기서 오류로 끝나 other였다
             return False
@@ -624,9 +626,13 @@ def agent_create(prior=""):
         # 요청을 만들어 보내지 않는다. 전경에서 다시 부르게 한다. 검증 worktree는 이 실행이 끝날 때 지운다
         hold("codex를 쓰지 못해 대체 claude, 곧 Claude Code 내장 Agent로 검증해야 하는데 뒤에서는 Agent를 부를 수 없다(횟수·오류에 세지 않음). 전경에서 herdr-verify %s 를 부르고 안내대로 Agent를 부른다.%s"
              % (SAME_PATCH, " codex 기록: " + prior if prior else ""))
+    os.makedirs(os.path.join(wt, h.QUEUE_WAIT), exist_ok=True)
+    h.write(os.path.join(wt, h.QUEUE_WAIT, ".queue"), herdr_agent.queue_base() + "\n")
     rid = h.safe("hv.%s.%s.%s.%s.%d.%d" % (ROLE, safe, sha[:12], n, int(time.time()), os.getpid()))
     f = "%s/%s.json" % (areq, rid)
     os.makedirs(areq, exist_ok=True)
+    if E["HERDR_RUN_TMP"] == "1":
+        os.makedirs(agent_tmp, exist_ok=True)
     h.write(wt + "/.herdr-owner", "agent:%s\n" % rid)  # 이 실행이 끝나도 검증 worktree를 지우지 않는다(요청이 끝나면 hook이 지운다)
     d = {"id": jq_arg(rid), "project": jq_arg(PROJECT), "role": jq_arg(ROLE), "task": jq_arg(task), "sha": sha, "base": base,
          "patch": patch, "round": n, "record": jq_arg(record), "wt": jq_arg(wt), "out_file": jq_arg(pinned.out_file),
@@ -661,7 +667,7 @@ def agent_stage(rid):
         say("%s. 판정은 하네스가 검증 에이전트의 마지막 메시지로 기록한다. 끝나면 herdr-verify --status %s 로 보거나 herdr-report로 보낸다." % (how, SAME_PATCH))
         qrc, ahead = h.capture([BIN + "/herdr-queue", "ahead"], quiet_err=True)
         if qrc == 0 and ahead.isdigit() and int(ahead) > 0:
-            say("무거운 검사 대기열에 %s건이 있다. 검증자가 넣는 무거운 명령은 자리가 날 때까지 기다릴 수 있고, 기다린 시간도 이 요청의 수명에 든다(대기열은 herdr-queue 로 본다)." % ahead)
+            say("무거운 검사 대기열에 %s건이 있다. 검증자가 넣는 무거운 명령은 자리가 날 때까지 기다릴 수 있고, 대기열이 움직이는 동안 기다린 시간은 이 요청의 수명에 세지 않는다(대기열은 herdr-queue 로 본다)." % ahead)
         sys.exit(8)
     if st == "running":  # 이미 부른 요청: 다시 부르라고 안내하지 않는다(hook이 거부한다)
         say("독립 검증(내장 Agent): %s %s · 요청 %s 은 이미 돌고 있다. Agent를 다시 부르지 않는다. 끝나면 herdr-verify --status %s 로 판정을 본다."
@@ -726,16 +732,24 @@ n = h.bash_int(rounds or "0") + 1
 record = herdr_agent.unused("%s/verify/%s-%s-%d.md" % (dir_, safe, sha[:12], n))
 wt = "%s/herdr/verify/%s/%s-%s" % (h.cache_home(), PROJECT, ROLE, safe)
 os.makedirs(os.path.dirname(wt), exist_ok=True)
-# 잠금: 같은 역할·같은 작업의 검증은 한 번에 하나만 돈다. 뒤 것은 앞 것이 끝날 때까지 기다리고 앞 것의 폴더를 지우지 않는다.
-# herdr-report가 잠금 폴더(<worktree>.lockd)의 pid로 실행과 차례 대기를 가른다.
-h.lock(wt)
 
 
 def release():
     h.unlock(wt)
 
 
+CANCELLED = "독립 검증을 취소했다"
+
+
+def cancelled(*_):
+    herdr_agent.cancelled(CANCELLED)
+
+
+# herdr-report가 잠금 폴더(<worktree>.lockd)의 pid로 실행과 차례 대기를 가른다.
+# unlock은 자기 PID일 때만 푼다. PID가 보이는 순간부터 취소할 수 있다.
 h.ExitTrap.set(release)
+signal.signal(signal.SIGTERM, cancelled)
+h.lock(wt)
 # 기다리는 동안 앞 검증이 같은 패치의 판정을 냈을 수 있다. 잠금을 쥔 뒤 다시 본다(같은 패치를 두 번 검증하지 않게)
 reuse_verdict()
 read_spec()
@@ -747,26 +761,37 @@ if agent or worker_tool == "claude":
 record = herdr_agent.unused(record)  # 기다리는 동안 앞 시도가 같은 번호로 ERROR 기록을 남겼을 수 있다
 
 
-pinned = herdr_agent.Pinned(wt, sha)
-if not pinned.create():
-    err("검증용 worktree를 만들지 못했다: %s" % wt)
-    sys.exit(2)
-
-
 def cleanup():
     pinned.cleanup()
     release()
 
 
-h.ExitTrap.set(cleanup)
+pinned = herdr_agent.Pinned(wt, sha)
+with herdr_agent.term_held():
+    if not pinned.create():
+        err("검증용 worktree를 만들지 못했다: %s" % wt)
+        sys.exit(2)
+    h.ExitTrap.set(cleanup)
+
+
+agent_tmp = wt + "/.herdr-tmp"
+
+
+def tmp_note():
+    """검증자에게 임시 파일을 둘 자리를 알리는 줄. 쓰지 않으면 빈 값"""
+    if E["HERDR_RUN_TMP"] != "1":
+        return ""
+    if agent:
+        return "- 임시 파일은 %s 에만 만들고 /tmp를 직접 적지 않는다. 임시 파일을 만들 수 있는 명령은 export TMPDIR=%s GOTMPDIR=%s && … 로 실행한다.\n" % ((agent_tmp,) * 3)
+    return "- 임시 파일은 %s (이 세션의 TMPDIR)에만 만들고 /tmp를 직접 적지 않는다. 검증이 끝나면 지워진다.\n" % os.environ["TMPDIR"]
 
 
 def make_prompt():
     """지금 agent 기준의 검증 프롬프트(내장 Agent로 바뀌면 다시 만든다: 시간 안내, 위치 안내, 메모)"""
     if agent:
-        limit = "이 검증 요청은 만든 때부터 판정까지 합쳐 %d초 안에 끝나야 한다(대기열 대기 포함. 넘기면 판정을 채택하지 않는다)." % herdr_agent.max_age(E)
+        limit = "이 검증 요청은 만든 때부터 판정까지 합쳐 %d초 안에 끝나야 한다(넘기면 판정을 채택하지 않는다. 대기열이 멈춰 있는 동안의 대기는 여기에 든다)." % herdr_agent.max_age(E)
     else:
-        limit = "대기열에서 기다린 시간은 이 검증의 실행 시간 제한(%s초)에 세지 않는다(대기 상한 %s초)." % (E["HERDR_VERIFY_TIMEOUT"], E["HERDR_VERIFY_WAIT_MAX"])
+        limit = "대기열에서 기다린 시간은 이 검증의 실행 시간 제한(%s초)에 세지 않는다(대기열이 멈춘 채 %s초를 기다리면 끊는다)." % (E["HERDR_VERIFY_TIMEOUT"], E["HERDR_VERIFY_WAIT_MAX"])
     out = """너는 독립 검증자다. 다른 세션이 만든 변경을 검증하고 판정만 한다. 제품 코드를 고치거나 커밋하지 않는다.
 
 - 위치: {wt} (커밋 {sha} 에 고정한 검증 전용 worktree). 여기서만 실행한다. 재현에 필요한 파일은 여기에 임시로 만든다.
@@ -774,11 +799,11 @@ def make_prompt():
 - 커밋 메시지, 주석, 문서의 설명은 근거가 아니다. 아래 [배정]의 수용 기준마다 실제로 실행하거나 코드를 읽어 확인한다.
 - 사용자가 쓰는 경로를 실행한다. 테스트 통과만으로 기능이 동작한다고 판정하지 않는다.
 - [배정]에 "독립 검증" 항목이 있으면 그 항목을 적힌 순서(위험이 큰 것부터)대로 본다. 수용 기준 전체를 다시 하지 않는다.
-- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 {bin}/herdr-queue run --role {role}-verify -- <명령> 으로 돌리고 전경에서 끝까지 기다린다. 백그라운드로 넣고 응답을 끝내지 않는다(한 번의 실행이 도구의 시간 제한에 걸리면 다시 불러 이어 기다린다). {limit} 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
+- 전체 테스트·전체 e2e·전체 빌드는 돌리지 않는다(하네스가 따로 돌린다). 바뀐 코드와 그 의존 범위만 본다. 무거운 명령은 {bin}/herdr-queue run --role {role}-verify -- <명령> 으로 돌리고 전경에서 끝까지 기다린다. 백그라운드로 넣고 응답을 끝내지 않는다(한 번의 실행이 도구의 시간 제한에 걸리면 다시 불러 이어 기다린다). 무거워서 대기열에 넣은 줄은 오래 기다린다는 이유로 빼고 대기열 밖에서 돌리지 않는다. 대기열이 움직이는 동안의 대기는 한도에 세지 않는다. {limit} 이 위치 안의 .agents/bin 사본(옛 판일 수 있다)은 쓰지 않는다.
 - {blocking}
 - 기록: {out_file} 에 쓴다. 첫 줄은 정확히 "판정: PASS", "판정: ISSUES", "판정: BLOCKED" 중 하나다. 이어서 항목별 결과, 실행한 명령과 출력, 차단 결함(재현 명령과 출력), 후속 제안을 적는다. BLOCKED는 실행할 수 없었던 이유를 적는다.
 - 끝나면 최종 보고(마지막 메시지)의 마지막 줄에 판정 줄을 한 번 더 쓴다.
-""".format(wt=wt, sha=sha, base=base, bin=BIN, role=ROLE, limit=limit, out_file=pinned.out_file, blocking=herdr_agent.BLOCKING_RULE)
+""".format(wt=wt, sha=sha, base=base, bin=BIN, role=ROLE, limit=limit, out_file=pinned.out_file, blocking=herdr_agent.BLOCKING_RULE) + tmp_note()
     out += herdr_agent.project_guides(main, "instructions.md", "verifier.md")
     out += herdr_gate.carried_note(base, sha)
     if agent:
@@ -792,9 +817,15 @@ def make_prompt():
     return h.chomp(h.utf8_clean(out))
 
 
+if E["HERDR_RUN_TMP"] == "1" and not agent:
+    try:
+        h.open_seat(PROJECT, ROLE)
+    except OSError as e:
+        hold("임시 자리(HERDR_RUN_TMP) %s/herdr/run-tmp/%s 에 쓸 수 없다(%s). 검증을 띄우지 않았다(횟수·오류에 세지 않음). 풀 수 없으면 herdr-report \"[차단] %s 임시 자리 부족 …\"로 올린다."
+             % (h.cache_home(), PROJECT, e.strerror, task))
 prompt = make_prompt()
 
-session = herdr_agent.Session(pinned, E, "%s-%s-verify" % (PROJECT, ROLE), "검증", "독립 검증을 취소했다", ("PASS", "ISSUES", "BLOCKED"))
+session = herdr_agent.Session(pinned, E, "%s-%s-verify" % (PROJECT, ROLE), "검증", CANCELLED, ("PASS", "ISSUES", "BLOCKED"))
 
 
 def session_argv():
@@ -852,6 +883,14 @@ while outcome.result == "ERROR" and tool == "claude" and outcome.rc != 124:
     outcome = run_agent()
     herdr_agent.wrap_record(record, after=("\n--- 앞서 %s의 사용 한도로 판정 없이 끝나 %s로 다시 돌렸다. 앞 기록:\n  %s\n"
                        % (limited, model, failed.replace("\n", "\n  "))).encode("utf-8", "surrogateescape"))
+# 판정을 적기 전까지 온 취소는 판정 없이 끝내고, 그 뒤에 온 취소는 받지 않는다(판정 줄과 143이 함께 남지 않게).
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+pinned.cleanup()
+h.ExitTrap.set(release)
+if signal.SIGTERM in signal.sigpending():
+    cancelled()
 h.ledger_append(dir_, "verdicts", [str(int(time.time())), h.now_iso(), ROLE, task, base, sha, patch, outcome.result, record, tool, model, effort,
                                    outcome.secs])
+release()
+h.ExitTrap.set(None)
 finish(outcome)

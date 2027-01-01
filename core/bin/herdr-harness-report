@@ -13,6 +13,7 @@ import herdr_lib as h  # noqa: E402
 
 USAGE = """\
 herdr-harness-report <출처> "<요약>"   자세한 내용(오류 추적, 입력 앞부분)은 표준 입력으로 준다
+herdr-harness-report --notice <출처> "<요약>"   고장이 아니라 하네스 원본이 알아야 할 일. 파일 제목과 사용자 알림이 "하네스 알림"이다
 """
 
 h.shell_stdio()
@@ -23,6 +24,9 @@ def enc(s):
 
 
 def main(argv):
+    kind = "하네스 알림" if argv[:1] == ["--notice"] else "하네스 고장"
+    if kind == "하네스 알림":
+        argv = argv[1:]
     if len(argv) != 2 or not argv[0] or not argv[1]:
         h.show_usage(USAGE)
     source, summary = argv[0], argv[1].replace("\n", " ")
@@ -54,14 +58,14 @@ def main(argv):
     version = h.read(os.path.join(h.BIN, "..", "harness.version"), None)
     if version is None:
         version = h.git("rev-parse", "--short", "HEAD", cwd=h.BIN)
-    head = ("# 하네스 고장: %s\n\n- 프로젝트: %s\n- 위치: %s\n- 하네스 판: %s\n- 역할·도구: %s · %s\n- 처음 남긴 시각: %s\n"
+    head = ("# %s: %s\n\n- 프로젝트: %s\n- 위치: %s\n- 하네스 판: %s\n- 역할·도구: %s · %s\n- 처음 남긴 시각: %s\n"
             "- 요약: %s\n- 처리: 접수 전\n\n## 자세한 내용\n\n```\n") % (
-        source, project, os.path.abspath(os.path.join(h.BIN, "..", "..")), "모름" if version is None else version,
+        kind, source, project, os.path.abspath(os.path.join(h.BIN, "..", "..")), "모름" if version is None else version,
         os.environ.get("HERDR_ROLE") or "없음", os.environ.get("HERDR_TOOL") or "모름", now, summary)
     with open(f, "wb") as out:
         out.write(enc(head) + details + enc("\n```\n\n## 다시 남은 시각\n\n"))
     try:
-        subprocess.run([os.path.join(h.BIN, "herdr-notify"), "[하네스 고장]", "%s %s: %s" % (project, source, summary[:200])],
+        subprocess.run([os.path.join(h.BIN, "herdr-notify"), "[%s]" % kind, "%s %s: %s" % (project, source, summary[:200])],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass

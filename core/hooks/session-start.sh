@@ -3,6 +3,7 @@
 # 전역 지침이 다른 스킬을 가리켜도 모델의 기억이나 탐색에 맡기지 않고 프로젝트 규칙으로 시작하게 한다.
 # compact 직후에는 작업 상태 파일과 스냅샷도 함께 주입한다. 이후 모든 턴이 다시 읽으므로 길이를 제한한다.
 # JSON으로 낸다. Codex 0.166은 이 시점의 평문 출력을 컨텍스트에 넣지 않는다(실측 2026-11-06).
+# session-start.sh report-model <표식 파일> <모델>: 이 hook이 herdr-detach로 떼어 부르는 꼴. 점검 기록에 없는 모델을 보고함에 남긴다.
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
 import os
 import re
@@ -63,6 +64,37 @@ def log_session(dirp, role, source, data):
             f.write(sid + "\n")
     except OSError:
         pass
+
+
+MODEL_NAME = re.compile(r"[\w.:@/\[\]-]{1,100}")
+
+
+def report_unreviewed_model(dirp, model):
+    """점검 기록(config/reviewed-models.tsv)에 없는 모델은 규칙의 전제를 그 모델로 확인한 적이 없다. 하네스 원본이 알도록
+    보고함에 프로젝트·모델마다 한 번 남긴다. 보고 명령은 사용자 알림까지 보내 hook의 시간 제한(10초)을 넘길 수 있어 떼어 돌린다."""
+    listed = h.read(os.path.join(h.BIN, "..", "config", "reviewed-models.tsv"), None)
+    if listed is None or not MODEL_NAME.fullmatch(model):
+        return
+    reviewed = [line.split("\t")[0] for line in listed.split("\n")[1:] if line and not line.startswith("#")]
+    marker = os.path.join(dirp, ".model-review.%s" % h.safe(model))
+    # 같은 모델은 공급자(us.anthropic.)·날짜(-20261101, -2026-11-01)·판(-v1:0)·창 크기([1m]) 표기를 달고 온다. 이름이 더 이어지면 다른 모델이다
+    same = r"(?<![\w-])%s(-\d{8}|-\d{4}-\d\d-\d\d)?(-v\d+(:\d+)?)?(?![\w.-])"
+    if any(re.search(same % re.escape(name), model) for name in reviewed) or os.path.exists(marker):
+        return
+    h.run([os.path.join(h.BIN, "herdr-detach"), "--append", os.path.join(dirp, "model-review.log"),
+           os.path.abspath(__file__), "report-model", marker, model])
+
+
+def report_model(marker, model):
+    """떼어 낸 쪽. 보고를 남긴 뒤에만 표식을 둔다: 남기지 못한 모델은 다음 시작에 다시 남긴다"""
+    rc, path = h.run([os.path.join(h.BIN, "herdr-harness-report"), "--notice", "model-review",
+                      "규칙 전제를 점검한 기록이 없는 모델: %s" % model], stderr=None)
+    if rc in (0, 3):
+        try:
+            h.write(marker, "")
+        except OSError:
+            pass
+    sys.stdout.write(path)
 
 
 def commander_notes(dirp):
@@ -139,7 +171,12 @@ def main():
         body += recovery_notes(role, dirp)
     with h.external():
         print(h.jq_json({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": body}}))
+    h.flush()
+    report_unreviewed_model(dirp, h.jq_text(data.get("model")))
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["report-model"]:
+        report_model(*sys.argv[2:4])
+    else:
+        main()

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+echo "$*" >>"$WLOG"
+all=0; case "$*" in *--all*) all=1 ;; esac
+case "$1" in
+  run) echo '{"address":"t60"}' ;;
+  keys) printf '%s\tt\torchestrator\tclaude\tm\ts9\tclear\t\t%s\n' "$(date +%s)" "$2" >>"$HOME/.claude/herdr/handoff/demo/sessions.tsv" ;; # /clear가 적용되면 SessionStart hook이 남기는 줄
+  # 실제 hc처럼 ls는 시각·라벨을 주지 않고 get이 준다. get은 시험 파일의 그 터미널 줄에 get.json을 더한다
+  get) cat "$WD/orch.all" "$WD/orch.live" "$WD/cmd.all" "$WD/cmd.live" "$WD/all" 2>/dev/null |
+         jq -c --arg a "$2" '.terminals[] | select(.address == $a)' | jq -s -c --slurpfile x "$WD/get.json" 'add + $x[0]' ;;
+  ls) case "$*" in
+        *role=orchestrator*) [ $all = 1 ] && cat "$WD/orch.all" || cat "$WD/orch.live" ;;
+        *role=commander*) [ $all = 1 ] && cat "$WD/cmd.all" || cat "$WD/cmd.live" ;;
+        *) [ $all = 1 ] && cat "$WD/all" || echo '{"terminals":[]}' ;;
+      esac ;;
+esac

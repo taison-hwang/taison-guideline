@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import time
@@ -36,6 +37,7 @@ class GateCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.addCleanup(self.finish_requeue)
         self.handoff = self.root / ".claude/herdr/handoff/demo"
         self.handoff.mkdir(parents=True)
         agents = self.root / "demo/.agents"
@@ -72,6 +74,20 @@ class GateCase(unittest.TestCase):
                 return read()
             time.sleep(0.02)
         self.fail("기다린 일이 일어나지 않았다")
+
+    def running(self):
+        """이 시험의 임시 폴더를 부르는, 살아 있는 프로세스"""
+        listed = subprocess.run(["ps", "-axww", "-o", "pid=,args="], stdout=subprocess.PIPE, encoding="utf-8", errors="replace", check=True)
+        return [int(line.split(None, 1)[0]) for line in listed.stdout.splitlines() if str(self.root) in line]
+
+    def finish_requeue(self):
+        """떼어 놓은 herdr-requeue가 끝난 뒤에 임시 폴더를 지운다. 먼저 지우면 가짜 hc가 사라져 진짜 hc를 부르거나, 잠글 자리가 없어 끝없이 기다린다"""
+        try:
+            self.wait_for(lambda: not self.running())
+        except AssertionError:
+            for pid in self.running():
+                os.kill(pid, signal.SIGKILL)
+            raise
 
     def sent(self, target="t1"):
         return [c[2] for c in self.calls("hc") if c[0] == "send" and c[1] == target]

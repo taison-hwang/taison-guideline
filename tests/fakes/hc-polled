@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+case "$1" in
+  ls) case "$*" in
+        *role=commander*) echo '{"terminals":[{"address":"t7","state":"live"}]}' ;;
+        *role=*) echo '{"terminals":[]}' ;;
+        *) echo '{"terminals":[{"address":"t7","state":"live"},{"address":"t9","state":"live"}]}' ;;
+      esac ;;
+  get) case "$2" in
+         t7) jq -nc --arg s "$(cat "$PD/t7")" '{address:"t7",state:"live",created_ms:1,labels:{role:"commander"},status:{app:"codex",state:$s}}' ;;
+         t9) jq -nc --arg s "$(cat "$PD/t9")" '{address:"t9",state:"live",created_ms:2,labels:{role:"worker-1"},status:{app:"claude-code",state:$s}}' ;;
+       esac ;;
+  send) printf '%s\t%s\n' "$2" "$3" >>"$PLOG" ;;
+esac

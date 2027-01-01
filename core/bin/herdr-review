@@ -373,9 +373,10 @@ class Review:
         turn = len(self.reviews.rows(self.task, results=("APPROVE", "REJECT"))) + 1
         record = herdr_agent.unused("%s/review/%s-%s-%d.md" % (self.folder, h.safe(self.task), self.head[:12], turn))
         pinned = herdr_agent.Pinned(self.worktree, self.head)
-        if not pinned.create():
-            self.stop(UNUSABLE, "리뷰용 worktree를 만들지 못했다: %s" % self.worktree)
-        h.ExitTrap.set(lambda: (pinned.cleanup(), h.unlock(self.worktree)))
+        with herdr_agent.term_held():
+            if not pinned.create():
+                self.stop(UNUSABLE, "리뷰용 worktree를 만들지 못했다: %s" % self.worktree)
+            h.ExitTrap.set(lambda: (pinned.cleanup(), h.unlock(self.worktree)))
         h.say("PR 리뷰: %s %s · %s %s/%s · 범위 %s..%s" % (self.task, self.where, self.tool, self.model, self.effort, base[:12], self.head[:12]))
         session = herdr_agent.Session(pinned, self.env, "%s-%s-review" % (self.project, self.role), "리뷰", "PR 리뷰를 취소했다", ("APPROVE", "REJECT"), SECRETS)
         # --ignore-user-config: 사용자 전역 설정의 effort·네트워크 허용·MCP가 섞이지 않게 한다(로그인은 그대로 쓴다)

@@ -8,6 +8,7 @@
 #   - 하루 넘게 손대지 않은 Go 빌드 임시 폴더(/tmp/go-build*, ~/.cache/herdr/tmp/go/go-build*). go는 끝날 때 지우지만
 #     강제 종료되면 남는다. /tmp가 tmpfs면 그대로 메모리를 차지한다. 안의 파일이 하루 안에 바뀌었으면 쓰는 중으로 보고 둔다.
 #     찾는 곳은 HERDR_CLEAN_TMP(공백으로 구분, 기본 /tmp)와 ~/.cache/herdr/tmp/go다
+#   - 강제 종료로 남은 이 프로젝트의 실행별 임시 자리(~/.cache/herdr/run-tmp/<프로젝트>/<역할>.<pid>.<무작위>) 중 그 pid가 죽은 것
 # 지우지 않는 것: 작업 worktree(docs/.worktrees), 기록(tsv, md), Docker·패키지 캐시. 그 밖의 정리는 사용자 승인 대상이다.
 # 크기는 du, 날짜로 고르는 것은 find로 잰다: find -mtime의 날수 셈이 GNU와 BSD에서 다르므로 셸 판과 같은 결과를 내려고 그대로 부른다.
 import glob
@@ -129,6 +130,16 @@ def clean_go_builds(cache, dry):
     return sizes
 
 
+def clean_seats(cache, project, dry):
+    sizes = []
+    for seat in h.dead_seats(project):
+        sizes.append(size_kb(seat))
+        print("지움: %s (%dMB)" % (os.path.relpath(seat, cache), sizes[-1] // 1024))
+        if not dry:
+            h.remove_seat(seat)
+    return sizes
+
+
 def main(argv):
     if argv == ["--dry-run"]:
         dry = True
@@ -140,7 +151,8 @@ def main(argv):
     project = os.environ.get("HERDR_PROJECT") or os.path.basename(root)
     cache = os.path.join(h.cache_home(), "herdr")
     hand = h.handoff(project)
-    sizes = clean_worktrees(cache, project, hand, root, dry) + clean_old_logs(hand, dry) + clean_go_builds(cache, dry)
+    sizes = (clean_worktrees(cache, project, hand, root, dry) + clean_old_logs(hand, dry) + clean_go_builds(cache, dry)
+             + clean_seats(cache, project, dry))
     summary = "지울 것: %d개, 약 %dMB (--dry-run)" if dry else "정리함: %d개, 약 %dMB"
     return 0 if h.say(summary % (len(sizes), sum(sizes) // 1024)) else 1
 

@@ -36,7 +36,8 @@ class GuardKillTest(unittest.TestCase):
         self.inbox = Path(tmp.name) / "inbox"
 
     def run_hook(self, text, role="worker-1"):
-        env = dict(os.environ, HERDR_ROLE=role, HERDR_PROJECT="demo", HERDR_HARNESS_INBOX=str(self.inbox))
+        env = dict(os.environ, HOME=str(self.inbox.parent), HERDR_NOTIFY="0", HERDR_ROLE=role, HERDR_PROJECT="demo",
+                   HERDR_HARNESS_INBOX=str(self.inbox))
         if not role:
             del env["HERDR_ROLE"]
         return subprocess.run([str(installed.project / ".agents/hooks/guard-kill.py")], input=text, env=env,

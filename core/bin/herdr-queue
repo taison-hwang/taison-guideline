@@ -13,6 +13,7 @@
                                                자리를 얻으면 명령을 돌리고 끝나면 자리를 내놓는다(herdr-check가 쓴다)
                                                --supersede: 같은 프로젝트·역할의 앞선 줄 가운데 이 SHA 가 품는(조상인) 커밋의 줄을
                                                거둔다(대기 줄은 빼고, 실행 중인 줄은 그 프로세스에만 신호). 거둔 쪽은 끝 코드 76.
+                                               거두는 것은 자기도 --supersede 로 넣은 줄뿐이다. 다른 길로 넣은 줄은 남는다.
                                                병합 뒤 기본 브랜치 전체 검사(역할 merged)가 쓴다
 
 자리: HERDR_HEAVY_SLOTS(기본 1)개가 동시에 돈다. 순서는 급함, 들어온 순이다.
@@ -21,7 +22,12 @@
 메모리 상한: 명령은 자기 systemd scope에서 HERDR_HEAVY_MEM_MAX(기본 50%) 상한으로 돈다(herdr-scope). 넘으면 이 검사만 끝난다.
 시간 제한은 명령의 실행 시간에만 건다. 대기열과 가드에서 기다린 시간은 세지 않고, 기다리는 동안 순번을 알린다.
 HERDR_QUEUE_WAIT_DIR이 있으면 그 폴더에 기다린 구간("시작 [끝]" epoch, 파일 이름 <pid>-<표>)을 적는다. herdr-verify가
-검증 세션의 실행 시간에서 대기 시간을 빼는 데 쓴다(기다리는 중에는 끝이 없다).
+검증 세션의 실행 시간에서 대기 시간을 빼는 데 쓴다(기다리는 중에는 끝이 없다). 없으면 지금 폴더를 품는 검증 worktree의
+.herdr-queue-wait 에 적는다(내장 Agent 검증에는 환경 변수를 넘길 수 없어 herdr-verify가 이 폴더를 만들어 둔다).
+폴더 안의 .queue 가 가리키는 기록 위치의 줄만 적는다: 검증자가 시험하느라 따로 둔 대기열의 움직임이 섞이지 않게 한다.
+받은 폴더에 .queue 가 없으면 적는다. 그 움직임을 믿을지는 읽는 쪽이 정한다(herdr-verify는 믿지 않는다).
+같은 폴더의 .moved 에는 기다리는 동안 대기열이 움직인 때를 "때 앞줄수 실행중인표,…"로 덧붙인다. 움직임은 실행 중인 줄이
+바뀌었거나, 앞에 선 줄이 그 뒤로 가장 적어진 것이다. 줄을 다시 넣은 것은 움직임이 아니다.
 명령은 새 프로세스 묶음으로 돌리고, 시간 초과나 중단 때 묶음째 끝낸다(고아 검사가 남지 않는다).
 기록 위치: HERDR_HEAVY_DIR(기본 ~/.claude/herdr/heavy). 프로세스가 죽은 표는 다음 사람이 치운다.
 
@@ -273,13 +279,57 @@ def enqueue(me, supersede_older):
             supersede(me["project"], me["role"], me["sha"], me["id"])
 
 
-def note_wait(me, entered, end=None):
-    """HERDR_QUEUE_WAIT_DIR이 있으면 이 줄이 기다린 구간을 적는다. end가 없으면 기다리는 중이다"""
-    wait_dir = os.environ.get("HERDR_QUEUE_WAIT_DIR")
+def records_here(folder):
+    try:
+        with open(os.path.join(folder, ".queue"), encoding="utf-8", errors="surrogateescape") as f:
+            return os.path.realpath(f.read().rstrip("\n")) == os.path.realpath(BASE)
+    except (OSError, ValueError):
+        return False
+
+
+def wait_folder():
+    """이 줄이 기다린 것을 적을 폴더(머리 주석). 검증이 넣은 줄이 아니면 None"""
+    given = os.environ.get("HERDR_QUEUE_WAIT_DIR")
+    if given:
+        return given if records_here(given) or not os.path.lexists(os.path.join(given, ".queue")) else None
+    try:
+        here = os.getcwd()
+    except OSError:
+        return None
+    while True:
+        folder = os.path.join(here, ".herdr-queue-wait")
+        if os.path.isdir(folder):
+            return folder if records_here(folder) else None
+        if os.path.dirname(here) == here:
+            return None
+        here = os.path.dirname(here)
+
+
+def note_moved(wait_dir, running, ahead):
+    """대기열이 움직였으면 그때를 적는다(머리 주석, 뮤텍스 안에서 부른다). 앞서 넣었던 줄이 적은 것에 이어 견준다:
+    다시 넣을 때마다 새로 재면 멈춘 대기열에서 끝없이 기다린다"""
+    if not wait_dir:
+        return
+    path, now_running = os.path.join(wait_dir, ".moved"), ",".join(sorted(t["id"] for t in running)) or "-"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            last = f.read().splitlines()[-1].split(" ")
+    except (OSError, IndexError):
+        last = []
+    if len(last) == 3 and last[1].isdecimal() and last[2] == now_running and ahead >= int(last[1]):
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{time.time():.3f} {ahead} {now_running}\n")
+    except OSError:
+        pass
+
+
+def note_wait(wait_dir, me, entered, end=None):
+    """wait_dir이 있으면 이 줄이 기다린 구간을 적는다. end가 없으면 기다리는 중이다"""
     if not wait_dir:
         return
     try:
-        os.makedirs(wait_dir, exist_ok=True)
         with open(os.path.join(wait_dir, f"{os.getpid()}-{me['id']}"), "w") as f:
             f.write(f"{entered:.3f}" + (f" {end:.3f}" if end else "") + "\n")
     except OSError:
@@ -298,7 +348,7 @@ def notifier():
     return notice
 
 
-def wait_for_slot(me, entered, notice):
+def wait_for_slot(me, entered, notice, wait_dir):
     """자리를 얻을 때까지 기다려 표를 실행 중으로 바꾼다. 그사이 줄이 빠지거나 거둬졌으면 그 끝 코드를 낸다"""
     while True:
         with Mutex():
@@ -311,6 +361,7 @@ def wait_for_slot(me, entered, notice):
             mine = next((t for t in waiting if t["id"] == me["id"]), None)
             me["prio"] = mine["prio"] if mine else me["prio"]
             pos = waiting.index(mine) if mine else 0
+            note_moved(wait_dir, running, len(running) + pos)
             # 기다리는 동안 설정이 바뀌면 다음 차례부터 새 자리 수를 따른다
             if pos < slots(settings()) - len(running):
                 me["state"], me["started"] = "run", time.time()
@@ -366,8 +417,8 @@ def cmd_run(a):
         sys.exit("돌릴 명령이 없다: herdr-queue run … -- <명령>")
     project = project_of(a)
     me = {"id": f"{time.time_ns()}-{uuid.uuid4().hex[:6]}", "project": project, "role": a.role, "sha": a.sha,
-          "pid": os.getpid(), "prio": PRIO_NORMAL, "created": time.time(), "state": "wait"}
-    child = None
+          "pid": os.getpid(), "prio": PRIO_NORMAL, "created": time.time(), "state": "wait", "supersede": a.supersede}
+    child, wait_dir = None, wait_folder()
 
     def stop(signum, _frame):
         gone = GONE.get(ticket_state(me))  # --supersede·drop --running 이 보낸 신호면 실패가 아닌 끝 코드로 끝난다
@@ -387,14 +438,14 @@ def cmd_run(a):
 
     enqueue(me, a.supersede)
     entered, notice, wait_open = time.time(), notifier(), True
-    note_wait(me, entered)
+    note_wait(wait_dir, me, entered)
     try:
-        gone = wait_for_slot(me, entered, notice)
+        gone = wait_for_slot(me, entered, notice, wait_dir)
         if gone:
             return gone
         wait_for_guard(entered, notice)
         waited = int(time.time() - entered)
-        note_wait(me, entered, time.time())
+        note_wait(wait_dir, me, entered, time.time())
         wait_open = False
         if a.wait_file:
             with open(a.wait_file, "w") as f:
@@ -405,7 +456,7 @@ def cmd_run(a):
         return wait_limited(child, a.timeout)
     finally:
         if wait_open:  # 기다리다 빠졌거나(drop·supersede·신호) 실패해도 구간을 닫는다
-            note_wait(me, entered, time.time())
+            note_wait(wait_dir, me, entered, time.time())
         remove_ticket(me)
 
 
@@ -419,12 +470,15 @@ def is_ancestor(old, new):
 
 
 def supersede(project, role, sha, my_id):
-    """같은 프로젝트·역할의 앞선 줄 가운데 sha 가 품는 커밋의 줄을 거둔다(뮤텍스 안에서 부른다)."""
+    """같은 프로젝트·역할의 --supersede로 넣은 앞선 줄 가운데 sha 가 품는 커밋의 줄을 거둔다(뮤텍스 안에서 부른다)."""
     for t in load():
         if t["id"] == my_id or not matches(t, project, role) or t["state"] not in ("wait", "run"):
             continue
         if not t.get("sha") or t["sha"] == sha or not is_ancestor(t["sha"], sha):
             say(f"거두지 않음: {who(t)} {t.get('sha', '')[:12]}({'같은 커밋' if t.get('sha') == sha else '이 커밋이 품지 않음'})")
+            continue
+        if not t.get("supersede"):
+            say(f"거두지 않음: {who(t)} {t['sha'][:12]}(--supersede로 넣은 줄이 아님)")
             continue
         was, t["state"] = t["state"], "superseded"
         write(t)

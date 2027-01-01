@@ -208,8 +208,10 @@ def print_verify_summary(verdicts):
 
 
 def print_roles(by_role):
-    head = ["역할", "검사", "PASS", "FAIL", "이어받음", "경량", "합계", "평균", "최대", "대기열"]
-    table = [[role, str(s["n"]), str(s["PASS"]), str(s["FAIL"]), str(s["INHERIT"]), str(s["LIGHT"]), dur(s["total"]),
+    extra = [(word, name) for word, name in (("NARROW", "좁은"), ("SCOPED", "범위"), ("INCOMPLETE", "일부 미실행"), ("DOCS", "문서만"), ("COMMENTS", "주석만")) if any(word in s for s in by_role.values())]
+    head = ["역할", "검사", "PASS", "FAIL", "이어받음", "경량", *(name for _, name in extra), "합계", "평균", "최대", "대기열"]
+    table = [[role, str(s["n"]), str(s["PASS"]), str(s["FAIL"]), str(s["INHERIT"]), str(s["LIGHT"]),
+              *(str(s.get(word, 0)) for word, _ in extra), dur(s["total"]),
               dur(s["total"] / max(s["n"] - s["INHERIT"], 1)), dur(s["max"]), dur(s["queue"])]
              for role, s in sorted(by_role.items())]
     if table:

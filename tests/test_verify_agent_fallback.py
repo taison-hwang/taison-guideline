@@ -60,7 +60,7 @@ class ReassignedTest(installed.FellBackCase):
         """codex가 도는 사이 재배정되면 대체 요청은 새 원문으로(프롬프트에 옛 원문 없음)"""
         self.criteria = self.write("crit83.txt", "[배정] V-83 x\n수용 기준: OLD-83\n")
         self.commit(self.work, {"ag23.txt": "ag23\n"})
-        swapping = self.codex_first("swapbin", 'printf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\n%s' % (self.criteria, self.REFUSED))
+        swapping = self.fake_codex_first("codex-swapping-order", "swapbin", ORDER=self.criteria)
         prompt = self.request(self.fell_back("V-83", PATH=swapping)[0])["prompt"]
         self.assertIn("NEW-83", prompt)
         self.assertNotIn("OLD-83", prompt)

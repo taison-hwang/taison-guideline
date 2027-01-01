@@ -436,7 +436,7 @@ def sync_managed():
         run(["rsync", "-a", "--delete", "--exclude", "__pycache__", "%s/core/skills/%s/" % (HARNESS, s), "%s/.agents/skills/%s/" % (TARGET, s)])
     run(["rsync", "-a", "--delete", "--exclude", "__pycache__", "--delete-excluded", HARNESS + "/core/bin/", TARGET + "/.agents/bin/"])
     run(["rsync", "-a", "--delete", "--exclude", "__pycache__", "--delete-excluded", HARNESS + "/core/hooks/", TARGET + "/.agents/hooks/"])
-    for f in ("claude-slim-settings.json", "usage-prices.tsv"):
+    for f in ("claude-slim-settings.json", "usage-prices.tsv", "reviewed-models.tsv"):
         cp(HARNESS + "/core/config/" + f, TARGET + "/.agents/config/")
     chmod_x(TARGET + "/.agents/bin")
     chmod_x(TARGET + "/.agents/hooks")

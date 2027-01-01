@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +39,7 @@ def setUpModule():
     project = Path(tmp.name) / "demo"
     subprocess.run([sys.executable, "-B", str(ROOT / "bin/harness"), "init", str(project)], check=True,
                    stdout=subprocess.DEVNULL)
+    set_setting(project, "HERDR_MERGE_MODE", "")  # smoke가 주는 설치본과 같게. 새 프로젝트의 기본값(pr)은 메인 체크아웃의 보고를 받지 않는다
 
 
 class HarnessCase(unittest.TestCase):
@@ -161,8 +163,9 @@ class LauncherCase(HarnessCase):
         return [line for line in lines(log) if line.startswith("run ")] if log.exists() else []
 
     def session(self, *args, program=None, cwd=None, **env):
-        return subprocess.run([str(program or self.project / ".agents/bin/herdr-session"), *args], cwd=str(cwd or self.tmp),
-                              env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        folder = str(cwd or self.tmp)  # 셸의 cd처럼 PWD도 맞춰야 herdr_lib.pwd()가 실제로 쓰일 때의 길로 간다
+        return subprocess.run([str(program or self.project / ".agents/bin/herdr-session"), *args], cwd=folder,
+                              env=dict(self.env, PWD=folder, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
 
     def dry_run(self, *args, **options):
         """성공해야 하는 --dry-run이 낸 명령 줄과 알린 글"""
@@ -277,8 +280,9 @@ class CheckCase(HarnessCase):
 
     def spawn(self, *command, cwd=None, stdin="", **env):
         """명령을 뒤에서 띄운다. 시험이 끝날 때 남아 있으면 끝낸다"""
-        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(word) for word in command], stdin, cwd=str(cwd or self.repo),
-                      env=dict(self.env, **{k: str(v) for k, v in env.items()}))
+        folder = str(cwd or self.repo)  # 셸의 cd처럼 PWD도 맞춘다(LauncherCase.session과 같다)
+        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(word) for word in command], stdin, cwd=folder,
+                      env=dict(self.env, PWD=folder, **{k: str(v) for k, v in env.items()}))
         self.runs.append(run)
         return run
 
@@ -831,7 +835,6 @@ class FellBackCase(AgentCase):
     받았고, EARLIER의 작업들이 앞서 요청을 만들었다. 판정 없이 곧바로 끝나는 codex는 refusing을 PATH로 줄 때만 쓴다"""
     # 시작 전(codex 명령 없음), 도는 중, 시작 전(codex가 판정 없이 끝남). 더 올 수 있는 것(검증 도구가 claude): V-74 시작 전에 만료, V-73 수명을 넘겨 ERROR
     EARLIER = ("V-64", "V-65", "V-77")
-    REFUSED = 'echo "codex: not logged in" >&2\nexit 1\n'
     REPORTED = False  # V-62가 앞서 [완료]를 보내 검사용 worktree와 검사 기록이 남아 있는지. 검사·정리 명령이 읽는다
 
     def setUp(self):
@@ -843,7 +846,7 @@ class FellBackCase(AgentCase):
         self.work = mine
         self.settings(HERDR_VERIFIER_TOOL="codex", HERDR_VERIFIER_FALLBACK_TOOL="claude")
         self.refusals = self.write("failbin.log", "")
-        self.refusing = self.codex_first("failbin", 'echo x >>"%s"\n%s' % (self.refusals, self.REFUSED))
+        self.refusing = self.fake_codex_first("codex-refusing", "failbin", LOG=self.refusals)
         self.without_codex = path_without(self.tmp / "mask-codex-agent", "codex", path=self.env["PATH"])
         for task in self.EARLIER:
             self.commit(self.work, {task + ".txt": "earlier\n"})
@@ -886,11 +889,10 @@ class FellBackCase(AgentCase):
         self.take("V-80 등급: 경량 — 문구\n수용 기준: x\nworktree: %s\n독립 검증: x" % light)
         self.commit(light, {"l80.txt": "l80\n"})
 
-    def codex_first(self, name, script):
-        """그 bash 글을 codex로 앞세운 PATH"""
-        codex = self.write(name + "/codex", "#!/usr/bin/env bash\n" + script)
-        codex.chmod(0o755)
-        return "%s:%s" % (codex.parent, self.env["PATH"])
+    def fake_codex_first(self, source, name, **marks):
+        """tests/fakes/<source>를 codex로 앞세운 PATH"""
+        fake(source, self.tmp / name / "codex", **marks)
+        return "%s:%s" % (self.tmp / name, self.env["PATH"])
 
     def refused(self):
         """판정 없이 끝나는 codex를 띄운 횟수"""
@@ -1030,7 +1032,7 @@ class RequestTableCase(FellBackCase):
             self.assertEqual(code, 7, out + err)
         elif task == "V-83":
             criteria = self.write("crit83.txt", "[배정] V-83 x\n수용 기준: OLD-83\n")
-            swapping = self.codex_first("swapbin", 'printf "[배정] V-83 x\\n수용 기준: NEW-83\\n" >"%s"\n%s' % (criteria, self.REFUSED))
+            swapping = self.fake_codex_first("codex-swapping-order", "swapbin", ORDER=criteria)
             code, out, err = self.verify("--criteria", criteria, task, PATH=swapping)
             self.assertEqual(code, 8, out + err)
         elif task in ("V-67", "V-76"):
@@ -1142,12 +1144,929 @@ class RequestTableCase(FellBackCase):
         self.assertEqual(([row[7] for row in self.verdicts(task)], statuses), self.PASSED[task], task)
 
 
+class ErroredCallCase(RequestTableCase):
+    """실패 이벤트 없이 Agent 호출이 끝나 도는 채로 남은 요청(표 S-M)과, 그 뒤에 이어지는 겹친 호출을 보는 시험. 표의 앞쪽 칸(TABLE)은 모두
+    지나갔다. 호출의 결과는 주 세션 기록(main_transcript)에만 남는다"""
+    TABLE = ("S-01", "S-02", "S-03", "S-17", "S-04", "S-08", "S-20", "S-21", "S-22", "S-23", "S-30", "S-31", "S-32", "S-33")
+    BEFORE = TABLE
+    PASSED = dict(RequestTableCase.PASSED, **{
+        "S-33": (["PASS"], ["done"]), "S-24": (["ERROR"], ["done", "pending"]), "S-25": (["ERROR"], ["done", "pending"]),
+        "S-26": (["ERROR", "ERROR"], ["done", "done"]), "S-27": (["ERROR"], ["done", "pending"])})
+
+    def main_transcript(self, task):
+        return self.tmp / ("main%s.jsonl" % task[2:])
+
+    def called_in_session(self, task, rid, tool_use_id):
+        """그 기록을 쓰는 주 세션이 안내대로 Agent를 불렀다"""
+        answer = self.before_tool("Agent", {"description": "d", "prompt": "herdr-verify " + rid, "subagent_type": "herdr-verifier"},
+                                  tool_use_id=tool_use_id, session_id="s1", transcript_path=str(self.main_transcript(task)))
+        self.assertEqual(self.decision(answer), "allow")
+
+    def agent_running(self, task):
+        """그 작업의 파일을 고쳐 커밋하고 만든 요청으로 Agent를 불렀다. 요청 ID를 낸다"""
+        rid = self.opened(task)
+        self.called_in_session(task, rid, "toolu_s" + task[2:])
+        return rid
+
+    def tool_result(self, task, tool_use_id, content, **is_error):
+        """주 세션 기록에 그 호출의 결과 한 줄이 남았다"""
+        block = dict({"type": "tool_result", "tool_use_id": tool_use_id, "content": content}, **is_error)
+        self.noted(task, json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}, ensure_ascii=False, separators=(",", ":")))
+
+    def noted(self, task, line):
+        with open(str(self.main_transcript(task)), "a", encoding="utf-8") as main:
+            main.write(line + "\n")
+
+    def judged_by(self, hook, task):
+        """설치본의 verify-agent.py 자리에 tests/fakes/<hook>을 두고 부른 judge. 원래 것은 .real로 옆에 있다"""
+        installed_hook = self.project / ".agents/hooks/verify-agent.py"
+        real = installed_hook.with_name(installed_hook.name + ".real")
+        installed_hook.rename(real)
+        try:
+            fake(hook, installed_hook)
+            return self.judge(task)
+        finally:
+            real.replace(installed_hook)
+
+    def only_request(self, task, *besides):
+        """그 작업의 요청 가운데 besides를 뺀 하나뿐인 것의 ID"""
+        rids = set(self.request_ids(task)) - set(besides)
+        self.assertEqual(len(rids), 1, rids)
+        return rids.pop()
+
+    def judged_without_here_strings(self, task):
+        """here-string의 임시 파일만 만들 수 없는 샌드박스에서 띄운 judge"""
+        return self.spawn("sandbox-exec", "-p", NO_HERE_STRING_FILES, self.project / ".agents/bin/herdr-verify", *self.order(task), cwd=self.work)
+
+    def open_check_disturbed(self, task):
+        """열린 요청을 확인하는 자리가 다른 환경에서 두 번 불렸다: 그 샌드박스(만들 수 있는 기계에서만)와, 읽을 수 없는 답을 내는 hook. 끝 코드들을 낸다"""
+        codes = [self.judged_without_here_strings(task).finish()] if sandboxed() else []
+        return codes + [self.judged_by("verify-agent-what.py", task)[0]]
+
+    def judged_beside_broken(self, task):
+        """요청 폴더에 읽을 수 없는 요청이 있는 채로 부른 judge"""
+        broken = self.request_file("broken")
+        broken.write_text("[1]\n")
+        try:
+            return self.judge(task)
+        finally:
+            broken.unlink()
+
+    def results_unlike_error(self, task="S-24"):
+        """그 호출의 오류로 읽으면 안 되는 줄들이 주 세션 기록에 남았다"""
+        self.noted(task, '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_s24","name":"Agent","input":{}}]}}')
+        self.noted(task, '{"깨진 줄 toolu_s24')
+        self.tool_result(task, "toolu_other", "요청의 tool_use_id toolu_s24 를 조회했다", is_error=True)
+        self.tool_result(task, "toolu_s24", "Async agent is waiting on its own background work; the result below may be interim", is_error=False)
+
+    def limit_reached(self, task="S-24"):
+        """그 호출이 모델의 사용 한도로 끝났다"""
+        self.tool_result(task, "toolu_s24", "You've hit your Fable limit · resets Dec 6, 4pm (error type rate_limit, HTTP 429)", is_error=True)
+
+    def terminated_early(self, task="S-25"):
+        """그 호출이 API 오류로 끝났다. 결과의 내용은 목록이고 is_error가 없다"""
+        self.tool_result(task, "toolu_s25", [{"type": "text", "text": "Agent terminated early due to an API error: 429"}])
+
+    def model_limits(self):
+        """한도에 닿은 모델을 적어 두는 폴더"""
+        return self.tmp / "home/.claude/herdr/model-limits"
+
+    def go_through(self, task):
+        if task in RequestTableCase.PASSED:
+            super().go_through(task)
+            return
+        if task == "S-33":
+            rid = self.called(task, "toolu_s33")
+            self.agent_stopped(rid, "toolu_s33", "WAITING")
+            self.agent_handed_back(rid, "toolu_s33", "DONE-AFTER-WAIT\n판정: PASS", before="WAITING")
+        else:
+            rid, codes = self.agent_running(task), []
+        if task == "S-24":
+            codes.append(self.judge(task)[0])
+            self.results_unlike_error()
+            codes.append(self.judge(task)[0])
+            self.limit_reached()
+            codes.append(self.judge(task)[0])
+            shutil.rmtree(str(self.model_limits()))
+            self.assertEqual(codes, [8, 8, 8])
+        elif task == "S-25":
+            self.terminated_early()
+            self.changed(task, "b")
+            self.assertEqual(self.judge(task)[0], 8)
+        elif task == "S-26":
+            codes.append(self.judged_beside_broken(task)[0])
+            self.tool_result(task, "toolu_s26", [{"type": "text", "text": None}], is_error=True)
+            codes.append(self.judge(task)[0])
+            again = self.only_request(task, rid)
+            self.called_in_session(task, again, "toolu_s26b")
+            self.tool_result(task, "toolu_s26b", "HTTP 429", is_error=True)
+            codes.append(self.judge(task)[0])
+            self.assertEqual(codes, [2, 8, 7])
+        elif task == "S-27":
+            codes += self.open_check_disturbed(task)
+            self.noted(task, SURROGATE_RESULT)
+            codes.append(self.judge(task)[0])
+            self.assertEqual(codes[-2:], [2, 8])
+        statuses = sorted(self.request(rid)["status"] for rid in self.request_ids(task))
+        self.assertEqual(([row[7] for row in self.verdicts(task)], statuses), self.PASSED[task], task)
+
+
+# 단독 대리 문자는 UTF-8로 쓸 수 없어 JSON 이스케이프 그대로 적힌다
+SURROGATE_RESULT = r'''{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s27","is_error":true,"content":"\ud800 quota"}]}}'''
+# bash 3.2의 here-string은 임시 파일(sh-thd-…)을 쓴다. 그것만 막는다(bash 5.1부터는 작은 here-string에 임시 파일을 쓰지 않는다)
+NO_HERE_STRING_FILES = '(version 1)(allow default)(deny file-write* (regex #"/sh-thd-[^/]*$"))'
+
+
+def sandboxed():
+    """그 임시 파일만 막는 샌드박스를 만들 수 있는 기계인지. macOS뿐이다"""
+    return bool(shutil.which("sandbox-exec")) and subprocess.run(["sandbox-exec", "-p", NO_HERE_STRING_FILES, "/usr/bin/true"],
+                                                                 stderr=subprocess.DEVNULL).returncode == 0
+
+
 def tearDownModule():
     if RequestTableCase.strayed:
         raise AssertionError("준비가 다르다:\n" + "\n".join(RequestTableCase.strayed))
 
 
 needs_proc =unittest.skipUnless(os.access("/proc/self/task", os.R_OK), "/proc가 없는 기계에서는 자손을 환경 표지로 찾지 못한다")
+
+
+class Moment(NamedTuple):
+    """감시자 이야기(Watching)의 한 걸음이 끝난 때. 글은 모두 푼 값이 아니라 적힌 그대로다"""
+    hc: str  # 이 걸음에서 가짜 hc가 받은 인자
+    notified: str  # 이야기가 시작된 뒤 불린 사용자 알림 명령(herdr, notify-send)
+    files: dict  # 인계 폴더의 파일(경로 → 글)
+    runs: list  # 이 걸음에서 부른 명령의 (끝 코드, 표준 출력, 표준 오류)
+    loop: str  # pid 파일이 가리키는 프로세스의 명령 줄. 그런 프로세스가 없으면 빈 글
+    old_loop: str  # 앞 걸음의 pid 파일이 가리키던 프로세스의 명령 줄
+
+
+class Watching:
+    """프로젝트 demo를 한 감시자가 지키는 이야기 하나. 걸음마다 가짜 hc(tests/fakes/hc-watched)가 답할 세션을 바꾸고 감시자를 부른다.
+    재기동 횟수, 처리한 종료의 표시, 알림 기록이 앞 걸음에서 뒤 걸음으로 이어지므로 걸음의 차례를 바꾸지 않는다"""
+    background, stop_background = CheckCase.background, CheckCase.stop_background
+    TIMES_OUT = 5  # --ensure가 돌아올 때까지 기다리는 초
+
+    def __init__(self, folder):
+        self.tmp, self.runs, self.calls, self.moments = Path(folder), [], [], {}
+        self.project, self.stub, self.world = self.tmp / "demo", self.tmp / "stub", self.tmp / "world"
+        self.hc_log, self.notified, self.codex = self.tmp / "hc.log", self.tmp / "notified.log", self.tmp / "codex"
+        self.handoff = self.tmp / "home/.claude/herdr/handoff/demo"
+        # 명령은 늘 tmp에서 부른다. 셸의 cd처럼 PWD도 맞춰야 herdr_lib.pwd()가 실제로 쓰일 때의 길로 간다
+        self.env = isolated_env(self.tmp / "home", WD=self.world, WLOG=self.hc_log, WNL=self.notified, PWD=self.tmp)
+        self.env.pop("CODEX_HOME", None)
+        self.released, self.stuck = False, None
+        self.prepare()
+        self.steps = self.story()
+
+    def prepare(self):
+        """역할 설정이 비어 있고 커밋·worktree 뒤에 검증 도구도 비운 프로젝트, 앞서 끝난 세션·보고·검사가 적힌 장부, 비어 있는 가짜들"""
+        shutil.copytree(str(project), str(self.project), symlinks=True, ignore=shutil.ignore_patterns(".git", ".worktrees"))
+        env = self.project / ".agents/harness.env"
+        env.write_text(re.sub(r"(?m)^(HERDR_[A-Z_]*_(?:TOOL|MODEL|EFFORT))=.*$", r"\1=", read(env)), encoding="utf-8")
+        for name, value in ("HERDR_VERIFIER_TOOL", "claude"), ("HERDR_VERIFY_CODE", "0"):
+            set_setting(self.project, name, value)
+        git(self.tmp, "init", "-q", "-b", "main", str(self.project))
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-q", "-m", "init")
+        git(self.project, "worktree", "add", "-q", "docs/.worktrees/w", "-b", "w")
+        set_setting(self.project, "HERDR_VERIFIER_TOOL", "")
+        for source, name in ("herdr-noted", "herdr"), ("notify-send-noted", "notify-send"), ("hc-watched", "hc"):
+            fake(source, self.stub / name)
+        self.world.mkdir()
+        self.handoff.mkdir(parents=True)
+        self.notified.write_text("")
+        then = int(time.time()) - 60
+        self.note("sessions.tsv", "epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\tterminal\n" + "".join(
+            "\t".join((str(then), time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(then)), *row)) + "\n" for row in (
+                ("worker-1", "claude", "m", "s-claude", "startup", "%s/cl/s-claude.jsonl" % self.tmp, "t5"),
+                ("worker-1", "claude", "m", "s-claude", "compact", "%s/cl/s-claude.jsonl" % self.tmp, "t5"),
+                ("verifier-1", "codex", "m", "cx1", "startup", "", ""),
+                ("orchestrator", "claude", "m", "s-gone", "startup", "%s/none.jsonl" % self.tmp, "t5"))))
+        for role, session in ("worker-1", "s-claude"), ("verifier-1", "cx1"), ("orchestrator", "s-gone"):
+            self.note(".%s.session" % role, session + "\n")
+        self.note(".worker-1.compacts", "1\n")
+        self.note("reports.tsv", "epoch\ttime\trole\tsession_id\ttag\ttask\tsha\n1794189600\tx\tworker-1\ts-claude\t완료\tA-01\t\n")
+        self.note("checks.tsv", "epoch\ttime\trole\tsession_id\tsha\tresult\tseconds\tqueue_s\n1794189600\tx\tworker-9\t\t%040d\tPASS\t1\t0\n" % 0)
+
+    def note(self, name, text, add=False):
+        """인계 폴더의 파일을 쓴다. watch 폴더는 감시자가 만들어야 하므로 없으면 실패한다"""
+        with open(str(self.handoff / name), "a" if add else "w", encoding="utf-8") as file:
+            file.write(text)
+
+    def forget(self, *names):
+        """인계 폴더의 파일·폴더를 지운다. 없어도 된다"""
+        for name in names:
+            path = self.handoff / name
+            if path.is_dir():
+                shutil.rmtree(str(path))
+            elif path.exists():
+                path.unlink()
+
+    def answer(self, name, text):
+        """가짜 hc가 답할 글: <역할>.all·<역할>.live는 ls가, get.json은 get이 더해 내는 것"""
+        (self.world / name).write_text(text + "\n", encoding="utf-8")
+
+    def ended(self, address, created, how, argv=None):
+        """마지막 Orchestrator가 이 이야기가 시작된 때 그렇게 끝났다. argv를 주면 그 명령으로 뜬 세션이다"""
+        self.answer("orch.all", '{"terminals":[{"address":"%s","state":"finished",%s,"created_ms":%d,"finished_ms":%d}]}' % (address, how, created, self.now_ms))
+        if argv:
+            self.answer("get.json", json.dumps({"argv": ["env", *argv]}, separators=(",", ":")))
+
+    def codex_used(self, percent, resets_at):
+        """codex가 마지막으로 남긴 한도 기록"""
+        path = self.codex / "sessions/2026/12/03/rollout-o.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":%d,'
+                        '"window_minutes":10080,"resets_at":%d},"secondary":null,"credits":{"has_credits":false,"balance":"0"}}}}\n' % (percent, resets_at))
+
+    def with_fakes(self, **env):
+        """가짜 명령을 앞세우고 감시자를 켠 환경"""
+        return dict({"PATH": "%s:%s" % (self.stub, self.env["PATH"]), "HERDR_WATCH": "1", "HERDR_PROJECT": "demo"}, **env)
+
+    def call(self, command, *args, stdin="", **env):
+        """설치본의 명령(.agents 아래 경로)이 끝나기를 기다린다"""
+        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(self.project / ".agents" / command), *args], stdin, cwd=str(self.tmp),
+                      env=dict(self.env, **env))
+        self.runs.append(run)
+        self.calls.append((run.finish(), run.out, run.err))
+
+    def once(self, **env):
+        """감시자가 한 번 살핀다"""
+        self.call("bin/herdr-watch", "--once", **self.with_fakes(**env))
+
+    def ensure(self):
+        """감시자가 없으면 띄운다. systemd는 없는 기계로 본다"""
+        self.call("bin/herdr-watch", "--ensure", **self.with_fakes(XDG_RUNTIME_DIR="/nonexistent"))
+
+    def ensure_piped(self):
+        """--ensure의 출력을 파이프로 읽는다. released는 읽는 쪽이 TIMES_OUT초 안에 끝을 보았는지다"""
+        command = [str(self.project / ".agents/bin/herdr-watch"), "--ensure"]
+        piped = subprocess.Popen(command, cwd=str(self.tmp), env=dict(self.env, **self.with_fakes(XDG_RUNTIME_DIR="/nonexistent")),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        said = []
+
+        def read_all():
+            with piped.stdout:
+                said.append(piped.stdout.read())
+
+        reader = threading.Thread(target=read_all, daemon=True)
+        reader.start()
+        reader.join(self.TIMES_OUT)
+        self.released = not reader.is_alive()
+        try:
+            code = piped.wait(timeout=WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            code = None
+        self.calls.append((code, said[0].decode("utf-8", "replace") if said else "", ""))
+
+    def pid(self):
+        """감시자의 pid 파일에 적힌 것"""
+        path = self.handoff / "watch/pid"
+        return read(path).strip() if path.exists() else ""
+
+    def written(self):
+        """인계 폴더의 모든 파일(경로 → 글). 감시 루프가 도는 동안에도 부르므로, 훑는 사이에 사라진 파일은 없는 것으로 본다"""
+        files = {}
+        for folder, _, names in os.walk(str(self.handoff)):
+            for name in names:
+                path = Path(folder) / name
+                try:
+                    files[path.relative_to(self.handoff).as_posix()] = path.read_bytes().decode("utf-8", "surrogateescape")
+                except FileNotFoundError:
+                    pass
+        return files
+
+    def until(self, step):
+        """그 걸음까지 지나가 그때의 Moment를 낸다. 가다가 막혔으면 그 뒤의 걸음은 모두 같은 까닭으로 실패한다"""
+        while step not in self.moments:
+            if self.stuck:
+                raise AssertionError("앞 걸음에서 막혔다: %s" % self.stuck)
+            self.hc_log.write_text("")
+            self.calls, old = [], self.pid()
+            try:
+                passed = next(self.steps)
+            except Exception as error:
+                self.stuck = error
+                raise
+            self.moments[passed] = Moment(self.hc_log.read_bytes().decode("utf-8", "surrogateescape"), read(self.notified), self.written(),
+                                          self.calls, command_line(self.pid()), command_line(old))
+        return self.moments[step]
+
+    def story(self):
+        """걸음을 하나씩 지나가며 그 이름을 낸다"""
+        nobody = '{"terminals":[]}'
+        self.call("bin/herdr-notify", "격리 시험", "실제 알림 없음", HERDR_NOTIFY="1", PATH="%s:%s" % (self.stub, self.env["PATH"]))
+        yield "notify"
+
+        self.now_ms = int(time.time()) * 1000
+        for name in "orch.live", "cmd.live", "cmd.all":
+            self.answer(name, nobody)
+        # 두 시간 전에 끝난 t49와 방금 끝난 t50. 같은 때 worker-1(t51)도 끝났다
+        self.answer("orch.all", '{"terminals":[{"address":"t49","state":"finished","reason":"holder_lost","created_ms":1,"finished_ms":%d},'
+                    '{"address":"t50","state":"finished","reason":"holder_lost","created_ms":2,"finished_ms":%d}]}' % (self.now_ms - 7200000, self.now_ms))
+        self.answer("all", '{"terminals":[{"address":"t50","state":"finished","reason":"holder_lost","finished_ms":%d,"labels":{"role":"orchestrator"}},'
+                    '{"address":"t51","state":"finished","reason":"holder_lost","finished_ms":%d,"labels":{"role":"worker-1"}}]}' % (self.now_ms, self.now_ms))
+        self.answer("get.json", '{"argv":["env","HERDR_TOOL=claude","claude"]}')
+        self.forget("watch", "watch.log", "pending-decisions.md", ".orchestrator.clear-request", "notify.log")
+        self.notified.write_text("")
+        self.note(".orchestrator.clear-request", "%d\n" % time.time())  # 죽은 Orchestrator가 남긴 정리 요청
+        self.once()
+        yield "holder_lost"
+
+        self.ended("t55", 3, '"reason":"holder_lost"', ["HERDR_TOOL=codex", "codex", "-m", "gpt-6.2-astra", "-c", 'model_reasoning_effort="xhigh"'])
+        self.once()
+        yield "codex"
+
+        kept = read(self.handoff / "watch/restarts") if (self.handoff / "watch/restarts").exists() else ""
+        self.note("watch/restarts", "")  # 아래 두 재기동이 시간당 상한에 걸리지 않게
+        default = ["HERDR_TOOL=codex", "HERDR_REQUESTED_MODEL=", "HERDR_REQUESTED_EFFORT=", "codex"]
+        self.ended("t58", 4, '"reason":"holder_lost"', [*default, "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="high"'])
+        self.once(CODEX_HOME=str(self.tmp / "none"))
+        yield "limit over"
+
+        self.ended("t59", 4, '"reason":"holder_lost"', [*default, "-m", "gpt-6.2-astra", "-c", 'model_reasoning_effort="medium"'])
+        self.codex_used(97, int(time.time()) + 3600)
+        self.once(CODEX_HOME=str(self.codex))
+        yield "limit reached"
+
+        self.note("watch/restarts", kept)
+        self.ended("t56", 4, '"reason":"holder_lost"', ["HERDR_TOOL=codex", "codex", "-m", "gpt-6.1-terra", "-c", 'model_reasoning_effort="medium"'])
+        self.once()
+        yield "weak model"
+
+        self.forget("pending-decisions.md", "watch/notified")
+        self.ended("t57", 5, '"reason":"exited","exit_code":7')
+        self.once()
+        yield "failed start"
+
+        self.forget("pending-decisions.md", "watch/notified")
+        self.once()
+        yield "failed start again"
+
+        self.ended("t52", 3, '"reason":"killed","signal":9')
+        self.once()
+        yield "killed"
+
+        self.answer("orch.all", '{"terminals":[{"address":"t54","state":"live","created_ms":5}]}')
+        self.once()
+        yield "live"
+
+        self.note("watch/restarts", "%d\n" % time.time() * 3, add=True)
+        self.ended("t53", 4, '"reason":"exited","signal":9')
+        self.once()
+        yield "too many"
+
+        self.forget("watch/notified")
+        self.note("pending-decisions.md", "- 11-13 10:00 [승인요청] D-09 배포 승인 필요 (orchestrator)\n")
+        self.once()
+        yield "approval"
+
+        self.once()
+        yield "approval again"
+
+        self.answer("orch.live", '{"terminals":[{"address":"t61","state":"live","status":"done","created_ms":9}]}')
+        self.answer("get.json", '{"status":{"app":"claude-code","state":"done"}}')
+        asked = int(time.time()) - 4000
+        self.note(".orchestrator.clear-request", "%d\n" % asked)
+        # 요청 앞의 clear, 요청 뒤의 compact, 다른 역할의 clear는 처리로 세지 않는다
+        self.note("sessions.tsv", "epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n"
+                  "%d\tt\torchestrator\tclaude\tm\ts1\tclear\t\n%d\tt\torchestrator\tclaude\tm\ts1\tcompact\t\n"
+                  "%d\tt\tworker-1\tclaude\tm\ts2\tclear\t\n" % (asked - 60, asked + 60, asked + 60))
+        self.once()
+        yield "clear request"
+
+        # Commander가 herdr-clear 없이 직접 /clear를 쳐 표시만 남았다
+        self.note(".orchestrator.clear-request", "%d\n" % asked)
+        self.note("sessions.tsv", "%d\tt\torchestrator\tclaude\tm\ts3\tclear\t\n" % (asked + 30), add=True)
+        self.once()
+        yield "already cleared"
+
+        self.forget("sessions.tsv")
+        self.note(".orchestrator.clear-request", "%d\n" % time.time())
+        self.answer("cmd.live", '{"terminals":[{"address":"t7","state":"live"}]}')
+        self.once()
+        yield "commander in time"
+
+        self.call("bin/herdr-watch", "--ensure", HERDR_WATCH="0")
+        yield "off"
+
+        self.call("hooks/session-start.sh", stdin='{"source":"startup"}\n', HERDR_ROLE="commander", HERDR_PROJECT="demo")
+        yield "commander starts"
+
+        self.ensure_piped()
+        yield "ensure"
+
+        version, deadline = self.handoff / "watch/loop.version", time.monotonic() + 30
+        while not (version.exists() and read(version).strip()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        yield "loop"
+
+        self.ensure()
+        yield "ensure again"
+
+        self.note("watch/loop.version", "0\n")
+        self.ensure()
+        yield "ensure new code"
+
+        self.call("bin/herdr-watch", "--stop", XDG_RUNTIME_DIR="/nonexistent", HERDR_WATCH="1", HERDR_PROJECT="demo")
+        yield "stop"
+
+
+class WatchedCase(unittest.TestCase):
+    """감시자 이야기의 한 걸음을 보는 시험. 이야기는 시험 파일마다 하나이고, 시험은 떠 둔 Moment만 읽어 서로 영향을 주지 않는다.
+    쓰는 쪽은 `setUpModule, tearDownModule = installed.setUpModule, installed.tearDownModule`을 둔다. Python 3.9는 tearDownModule이 있는
+    모듈에서만 addModuleCleanup에 넣은 정리(감시 루프 끝내기)를 부른다"""
+    TRIES = 3
+    _watching = []  # 지금 이야기(없으면 빈 목록)
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if not hasattr(sys.modules[cls.__module__], "tearDownModule"):
+            raise AssertionError("tearDownModule이 없으면 감시 루프가 남는다: %s" % cls.__module__)
+
+    @classmethod
+    def told(cls):
+        if not cls._watching:
+            folder = tempfile.TemporaryDirectory()
+            unittest.addModuleCleanup(folder.cleanup)
+            watching = Watching(folder.name)
+            unittest.addModuleCleanup(watching.stop_background)
+            unittest.addModuleCleanup(cls._watching.clear)
+            cls._watching.append(watching)
+        return cls._watching[0]
+
+    def after(self, step):
+        """그 걸음이 끝난 때"""
+        return self.told().until(step)
+
+    def after_in_time(self, step, in_time):
+        """몇 초 안에 되어 있어야 하는 걸음. 기계가 느린 순간일 수 있어, 늦었으면 이야기를 처음부터 다시 한다. 늘 늦으면 늦은 대로 낸다"""
+        for left in reversed(range(self.TRIES)):
+            moment = self.after(step)
+            if in_time(self.told()) or not left:
+                return moment
+            print("늦어서 처음부터 다시 본다: %s" % self.id(), file=sys.stderr)
+            self._watching.pop().stop_background()
+
+    def assert_ran(self, moment, *outputs):
+        """그 걸음의 명령이 모두 성공했고 오류를 내지 않았다. outputs는 명령마다의 표준 출력이다(감시자의 --once는 아무것도 내지 않는다)"""
+        self.assertEqual(moment.runs, [(0, out, "") for out in outputs or [""]])
+
+    def assert_not_launched(self, moment, address):
+        """그 터미널이 어떻게 끝났는지 읽고도 세션을 띄우지 않았다"""
+        self.assert_ran(moment)
+        self.assertRegex(moment.hc, "(?m)^get %s --json$" % address)
+        self.assertNotRegex(moment.hc, "(?m)^run")
+
+
+class Polling(Watching):
+    """감시자가 지키는 프로젝트 demo에서 상태 주기 조회(--poll)를 켜고 끝낼 때까지의 이야기 하나. Commander(t7)와 worker-1(t9)이 떠 있고
+    가짜 hc(tests/fakes/hc-polled)는 보낸 메시지만 적는다. 마지막 입력·조회의 시각과 보낸 수가 앞 걸음에서 뒤 걸음으로 이어진다"""
+
+    def prepare(self):
+        super().prepare()
+        fake("hc-polled", self.stub / "hc")
+        self.env.update(PD=str(self.world), PLOG=str(self.hc_log))
+        self.forget("sessions.tsv", "reports.tsv")
+        self.answer("t7", "done")
+        self.answer("t9", "working")
+
+    def call(self, command, *args, stdin="", **env):
+        """설치본의 명령을 저장소 루트에서 부른다(session-start.sh는 지금 폴더의 프로젝트 지침도 알린다). 낸 글은 깨졌어도 그대로 읽는다"""
+        run = Running(self.tmp / "runs" / str(len(self.runs)), [str(self.project / ".agents" / command), *args], stdin, cwd=str(ROOT),
+                      env=dict(self.env, PWD=str(ROOT), **env))
+        self.runs.append(run)
+        self.calls.append((run.finish(), *(path.read_bytes().decode("utf-8", "surrogateescape") for path in (run._out, run._err))))
+
+    def poll(self, *args, **env):
+        self.call("bin/herdr-watch", "--poll", *args, **self.with_fakes(**env))
+
+    def turn_on(self, *args):
+        """감시 루프는 띄우지 않는다"""
+        self.poll("on", *args, HERDR_WATCH="0")
+
+    def prompted(self, role, text):
+        """그 역할의 세션에 글이 들어왔다"""
+        self.call("hooks/commander-input.sh", stdin=json.dumps({"prompt": text}, ensure_ascii=False, separators=(",", ":")) + "\n",
+                  HERDR_ROLE=role, HERDR_PROJECT="demo")
+
+    def typed(self, ago):
+        """Commander의 마지막 사용자 입력이 그 초만큼 앞이라고 적는다"""
+        self.note(".commander.input", "%d\n" % (time.time() - ago))
+
+    def transcript(self, tool, *records):
+        """Commander가 그 도구로 떠 있고 대화 기록은 records다"""
+        path = self.tmp / "cmd-transcript.jsonl"
+        self.note("sessions.tsv", "epoch\ttime\trole\ttool\tmodel\tsession_id\tsource\ttranscript\n1\tt\tcommander\t%s\tm\ts\tstartup\t%s\n" % (tool, path))
+        path.write_text("".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n" for record in records), encoding="utf-8")
+
+    def story(self):
+        """걸음을 하나씩 지나가며 그 이름을 낸다"""
+        def at(epoch):
+            return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(epoch))
+
+        def claude(epoch, content):
+            return {"type": "user", "timestamp": at(epoch), "message": {"content": content}}
+
+        def codex(epoch, text):
+            return {"type": "response_item", "timestamp": at(epoch),
+                    "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
+
+        self.poll("status")
+        yield "off"
+
+        self.turn_on("--idle", "600", "--every", "0", "목표 A 전체")
+        self.turn_on("--idle", "600", "--every", "0", "목표 A 전체")
+        self.poll("status")
+        yield "on"
+
+        self.turn_on("--every", "5m")
+        yield "bad interval"
+
+        settings = self.handoff / "watch/poll"
+        text, changed = re.subn("(?m)^p_started=.*", "p_started=%d" % (time.time() - 4000), read(settings))
+        if changed != 1:
+            raise AssertionError("p_started가 %d줄이다" % changed)
+        settings.write_text(text, encoding="utf-8")
+        self.prompted("commander", "이제 B도 해 주세요")
+        yield "typed"
+
+        self.note(".commander.input", "1\n")
+        for role, text in (("commander", '<hc from="t101">[완료] A-1 끝 (orchestrator t101 · 11-22 10:00)'), ("commander", "[상태 조회] 사용자 입력 없이 5분"),
+                           ("worker-1", "아무 글"), ("commander", "[차단] B-1 결정 필요 (orchestrator  · compact 0 · 11-22 10:00)"),
+                           ("commander", "이전 결정은 A (commander 2026-11-22 10:00 보냄)")):
+            self.prompted(role, text)
+        yield "relayed"
+
+        self.typed(0)
+        self.once()
+        yield "just typed"
+
+        self.typed(700)
+        self.once()
+        yield "idle"
+
+        self.once()
+        yield "unchanged"
+
+        self.note("reports.tsv", "epoch\ttime\trole\tsession_id\ttag\ttask\tsha\tresult\n1\tt\tworker-1\ts\t완료\tA-1\tabc\t\n")
+        self.answer("t9", "done")
+        self.once()
+        yield "changed"
+
+        self.answer("t7", "working")
+        self.note("reports.tsv", "2\tt\torchestrator\ts\t차단\tB-1\t\t\n", add=True)
+        self.once()
+        self.once()
+        yield "commander busy"
+
+        self.answer("t7", "done")
+        self.once()
+        yield "commander rests"
+
+        self.typed(0)
+        self.note("reports.tsv", "3\tt\tworker-1\ts\t완료\tA-2\tabd\t\n", add=True)
+        self.once()
+        yield "typed again"
+
+        self.typed(4000)
+        self.once()
+        self.note("watch/poll.last", "%d\n" % (time.time() - 2000))
+        self.once()
+        yield "stalled"
+
+        self.answer("t9", "working")
+        self.note("pending-decisions.md", "")
+        self.once()
+        yield "decision waits"
+
+        self.forget("pending-decisions.md")
+        for locale in {}, {"LC_ALL": "en_US.ISO8859-1"}:
+            self.call("hooks/session-start.sh", stdin='{"source":"clear"}\n', HERDR_ROLE="commander", HERDR_PROJECT="demo", **locale)
+        yield "cleared"
+
+        now = int(time.time())
+        self.note(".commander.input", "%d\n" % (now - 9000))
+        self.note("reports.tsv", "9\tt\tworker-1\ts\t완료\tA-3\tabe\t\n", add=True)
+        self.transcript("claude", claude(now - 10, "그거 말고 C부터"), claude(now - 5, '<hc from="t101">[완료] A-3'),
+                        claude(now - 3, [{"type": "tool_result", "content": "x"}]))
+        self.once()
+        yield "claude typed"
+
+        self.transcript("claude", claude(now - 700, "그거 말고 C부터"), claude(now - 5, "[상태 조회] 사용자 입력 없이 5분"))
+        self.once()
+        yield "claude idle"
+
+        self.transcript("codex", codex(now - 20, "진행상황은?"), codex(now - 5, "[차단] B-2 결정 (orchestrator t101 · compact 0 · 11-22 10:00)"))
+        self.note("reports.tsv", "10\tt\tworker-1\ts\t완료\tA-4\tabf\t\n", add=True)
+        self.once()
+        yield "codex typed"
+
+        self.forget("sessions.tsv")
+        self.poll("done")
+        yield "no reason"
+
+        self.poll("done", "최종 [완료] 확인: 조건 3/3, main 1a2b3c PASS")
+        self.typed(9000)
+        self.answer("t9", "working")
+        self.once()
+        self.poll("status")
+        yield "done"
+
+
+class PolledCase(WatchedCase):
+    """상태 주기 조회 이야기(Polling)의 한 걸음을 보는 시험"""
+    _watching = []
+
+    @classmethod
+    def told(cls):
+        if not cls._watching:
+            folder = tempfile.TemporaryDirectory()
+            unittest.addModuleCleanup(folder.cleanup)
+            polling = Polling(folder.name)
+            unittest.addModuleCleanup(polling.stop_background)
+            unittest.addModuleCleanup(cls._watching.clear)
+            cls._watching.append(polling)
+        return cls._watching[0]
+
+    def sent(self, step):
+        """이야기가 시작된 뒤 그 걸음까지 hc로 보낸 메시지("받는 터미널<탭>글", 적힌 그대로)"""
+        self.after(step)
+        steps = list(self.told().moments)
+        return "".join(self.told().moments[name].hc for name in steps[:steps.index(step) + 1]).split("\n")[:-1]
+
+
+class Look(NamedTuple):
+    """보기 패널 장면(Viewing)의 한 걸음이 끝난 때의 herdr 화면"""
+    runs: list  # 이 걸음에서 본 herdr-view의 (끝 코드, 표준 출력, 표준 오류)
+    unprepared: list  # 이 걸음의 준비로 부른 것 가운데 실패한 것
+    forbidden: str  # 이 걸음에서 쓰지 말아야 할 명령(pane move·pane close·tab)을 부른 줄
+    log: str  # 비운 뒤로 가짜 herdr·kill이 받은 줄, 적힌 그대로
+    state: dict  # 가짜 herdr의 상태. run은 패널마다의 앞쪽 프로세스다
+    panes: list  # pane list
+    layout: list  # 기준 탭의 pane layout. 패널마다 자리·크기와 포커스
+
+    def labelled(self, prefix):
+        return [p for p in self.panes if p.get("label", "").startswith(prefix)]
+
+    def rect(self, pane):
+        (found,) = [p["rect"] for p in self.layout if p["pane_id"] == pane]
+        return found
+
+    def outside(self):
+        """모든 탭에서 보기 패널(hc:w-…)이 아닌 패널과, 기준 탭에 있는 그것의 자리·크기·포커스"""
+        views = [p["pane_id"] for p in self.labelled("hc:w-")]
+        return [p for p in self.panes if p["pane_id"] not in views], self.beside()
+
+    def beside(self):
+        """기준 탭에서 보기 패널(hc:w-…)이 아닌 패널의 자리·크기·포커스"""
+        views = [p["pane_id"] for p in self.labelled("hc:w-")]
+        return [p for p in self.layout if p["pane_id"] not in views]
+
+    def grid(self):
+        """기준 탭의 보기 패널을 행별 칸 수로 적은 것("2 2 1"). 크기나 자리가 바둑판이 아니면 bad"""
+        ids = [p["pane_id"] for p in self.labelled("hc:") if p["tab_id"] == "w1:t1"]
+        rows = {}
+        for r in sorted((p["rect"] for p in self.layout if p["pane_id"] in ids), key=lambda r: (r["y"], r["x"])):
+            rows.setdefault(r["y"], []).append(r)
+        ends = [top + row[0]["height"] for top, row in rows.items()]
+        heights = [row[0]["height"] for row in rows.values()]
+        fits = (list(rows)[1:] == ends[:-1]
+                and all(len({r["height"] for r in row}) == 1 for row in rows.values())
+                and all(a["x"] + a["width"] == b["x"] for row in rows.values() for a, b in zip(row, row[1:]))
+                and all(max(r["width"] for r in row) - min(r["width"] for r in row) <= 2 for row in rows.values())
+                and (not rows or max(heights) - min(heights) <= 2)
+                and len({(row[0]["x"], row[-1]["x"] + row[-1]["width"]) for row in rows.values()}) <= 1)
+        return " ".join(str(len(row)) for row in rows.values()) if fits else "bad"
+
+
+class Viewing:
+    """가짜 herdr(tests/fakes/herdr-panes) 화면에서 herdr-view로 보기 패널을 여는 장면들. 기준 패널은 탭 w1:t1의 w1:p1이고, 다른 탭 w1:t2에
+    남의 hc:worker-9가 있으며, 새 패널은 w1:p9부터다. 장면마다 화면을 새로 시작하고, HOME(시작 파일과 잠금이 있는 곳)은 첫 보기를 연 뒤의 것을 이어 쓴다"""
+    ANCHOR = "w1:p1"
+
+    def __init__(self, folder):
+        before = Polling(folder)  # 상태 주기 조회까지 지나온 프로젝트
+        self.project, self.tmp = before.project, before.tmp
+        self.env = isolated_env(self.tmp / "home", PWD=ROOT)
+        self.screen, self.numbered = self.tmp / "hstub", self.tmp / "hcall2"
+        for name in "herdr", "ps", "kill":
+            fake(name + "-panes", self.screen / name)
+        fake("hc-numbered", self.numbered / "hc")
+        self.log, self.state, self.bad = (self.tmp / name for name in ("herdr.log", "herdr.json", "herdr.bad"))
+        self.screen_env = dict(self.env, HLOG=str(self.log), HSTATE=str(self.state), HBAD=str(self.bad), HOME=str(self.tmp / "view-home"))
+        self.runs, self.unprepared = [], []
+        self.looks, self.stuck = {}, {}
+
+    def run(self, command, env):
+        """끝나기를 기다려 (끝 코드, 표준 출력, 표준 오류)를 낸다. 한도를 넘기면 그 프로세스를 끝내고 실패한다"""
+        done = subprocess.run([str(part) for part in command], cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=WAIT_SECONDS)
+        return (done.returncode, *(text.decode("utf-8", "surrogateescape") for text in (done.stdout, done.stderr)))
+
+    def launch(self, *args, **env):
+        """설치본의 herdr-session --dry-run"""
+        return self.run([self.project / ".agents/bin/herdr-session", "--dry-run", *args], dict(self.env, **env))
+
+    def view(self, *args, hc=None, **env):
+        """설치본의 herdr-view. hc를 주면 그 폴더의 가짜 hc도 앞세운다"""
+        path = ":".join(str(place) for place in (hc, self.screen, self.env["PATH"]) if place)
+        return self.run([self.project / ".agents/bin/herdr-view", *args], dict(self.screen_env, PATH=path, **env))
+
+    def seen(self, *args, **options):
+        self.runs.append(self.view(*args, **options))
+
+    def prepared(self, what, done):
+        """준비로 부른 것의 표준 출력. 실패하면 적어 둬 그 걸음을 보는 시험이 실패하게 한다"""
+        if done[0]:
+            self.unprepared.append((what, done))
+        return done[1]
+
+    def herdr(self, *args):
+        """시험이 herdr 화면을 직접 읽거나 바꾼다. 기록에 남지 않고, 이름을 붙인 패널은 hc attach가 돈다. 실패하면 None"""
+        out = self.prepared(args, self.run([self.screen / "herdr", "pane", *args], dict(self.screen_env, HLOG="/dev/null", HATT="1", HFAIL="")))
+        return json.loads(out)["result"] if out else None
+
+    def new_screen(self):
+        self.state.write_text("")
+        self.clear_log()
+
+    def clear_log(self):
+        self.log.write_text("")
+
+    def open_views(self, count):
+        """w-1부터 차례로 연다. 하나라도 실패하면 거기서 멈춘다"""
+        for n in range(1, count + 1):
+            done = self.view(self.ANCHOR, "t%d" % n, "w-%d" % n)
+            self.prepared("w-%d 열기" % n, done)
+            if done[0]:
+                break
+
+    def pane_of(self, role):
+        """그 역할의 보기 패널. 없으면 빈 글"""
+        listed = self.herdr("list")
+        return "\n".join(p["pane_id"] for p in listed["panes"] if p.get("label") == "hc:" + role) if listed else ""
+
+    def split(self, pane, direction):
+        done = self.herdr("split", pane, "--direction", direction)
+        return done["pane"]["pane_id"] if done else ""
+
+    def add_view(self, pane, direction, role):
+        """그 패널을 나눠, 실행기가 연 것과 같은 표지로 붙은 보기 패널을 둔다"""
+        new = self.split(pane, direction)
+        self.herdr("rename", new, "hc:" + role)
+        state = json.loads(read(self.state))
+        state["np"] = state.get("np", 5000) + 1
+        state["run"][new] = ["herdr-view:%s/hc" % role, "attach", "t" + role[len("w-"):]]
+        state.setdefault("pid", {})[new] = state["np"]
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        return new
+
+    def look(self):
+        listed, laid = self.herdr("list"), self.herdr("layout", "--pane", self.ANCHOR)
+        forbidden = read(self.bad) if self.bad.exists() else ""
+        self.bad.write_text("")
+        runs, unprepared, self.runs, self.unprepared = self.runs, self.unprepared, [], []
+        return Look(runs, unprepared, forbidden, self.log.read_bytes().decode("utf-8", "surrogateescape"),
+                    json.loads(read(self.state) or "{}"), listed["panes"] if listed else [], laid["layout"]["panes"] if laid else [])
+
+    def play(self, scene):
+        """장면을 끝까지 지나가며 걸음마다의 Look을 남긴다. 가다가 막히면 그 장면의 남은 걸음만 없다"""
+        looks = self.looks[scene] = {}
+        try:
+            for step in getattr(self, "scene_" + scene)():
+                looks[step] = self.look()
+        except Exception as error:
+            self.stuck[scene] = error
+
+    def until(self, step):
+        """(장면, 걸음)이 끝난 때의 Look"""
+        scene, step = step
+        for needed in "first", scene:
+            if needed not in self.looks:
+                self.play(needed)
+        if step not in self.looks[scene]:
+            raise AssertionError("%s 장면이 막혔다: %r" % (scene, self.stuck[scene]))
+        return self.looks[scene][step]
+
+    def scene_first(self):
+        self.new_screen()
+        self.seen(self.ANCHOR, "t7", "orchestrator")
+        yield "opened"
+
+    def scene_grid(self):
+        self.new_screen()
+        for n in range(1, 10):
+            self.seen(self.ANCHOR, "t%d" % n, "w-%d" % n)
+            yield n
+
+    def scene_same_role(self):
+        self.new_screen()
+        self.open_views(4)
+        self.clear_log()
+        self.seen(self.ANCHOR, "t3", "w-3")
+        yield "asked again"
+
+    def scene_reopened(self):
+        """2x2에서 하나를 닫고 다섯째를 연다"""
+        for n in range(1, 5):
+            self.new_screen()
+            self.open_views(4)
+            self.herdr("close", self.pane_of("w-%d" % n))
+            self.seen(self.ANCHOR, "t5", "w-5")
+            yield n
+
+    def scene_shell_outside(self):
+        """보기 넷 밖에 일반 셸이 있다"""
+        self.new_screen()
+        self.open_views(4)
+        self.split(self.ANCHOR, "down")
+        yield "before"
+        self.seen(self.ANCHOR, "t5", "w-5")
+        yield "after"
+
+    def scene_shell_between(self):
+        """보기 넷 사이에 일반 셸이 끼어 있다"""
+        self.new_screen()
+        self.open_views(4)
+        self.split(self.pane_of("w-2"), "down")
+        self.clear_log()
+        yield "before"
+        self.seen(self.ANCHOR, "t5", "w-5")
+        yield "after"
+
+    def scene_shells_interleaved(self):
+        """세로로 놓인 보기 셋의 오른쪽을 일반 셸들이 채워 나누기가 섞여 있다"""
+        self.new_screen()
+        self.open_views(1)
+        below = self.add_view(self.pane_of("w-1"), "down", "w-2")
+        self.split(self.pane_of("w-1"), "right")
+        self.split(below, "right")
+        self.add_view(below, "down", "w-3")
+        yield "before"
+        self.seen(self.ANCHOR, "t4", "w-4")
+        yield "after"
+
+    def scene_labelled_anchor(self):
+        """보기 패널 w-2를 기준으로 삼는다"""
+        self.new_screen()
+        self.open_views(4)
+        anchor = self.pane_of("w-2")
+        self.clear_log()
+        yield "before"
+        self.seen(anchor, "t9", "w-9")
+        self.seen(anchor, "t8", "w-8")
+        yield "others opened"
+        self.clear_log()
+        self.seen(anchor, "t2", "w-2")
+        yield "own role"
+
+    def scene_stacked(self):
+        """세로로만 쌓인 보기 넷. 다섯째를 열려면 닫고 다시 나눠야 한다. 기준이 아닌 herdr 패널 안에서 부를 때도 본다"""
+        for place, inherited in ("", {}), (" in another pane", {"HERDR_PANE_ID": "w5:p5"}):
+            self.new_screen()
+            self.open_views(1)
+            for role in "w-2", "w-3", "w-4":
+                self.add_view(self.pane_of("w-1"), "down", role)
+            self.clear_log()
+            yield "before" + place
+            self.seen("--all", hc=self.numbered, HCN="5", HERDR_PROJECT="demo", HERDR_VIEW_ANCHOR=self.ANCHOR, **inherited)
+            yield "after" + place
+
+
+class ViewedCase(WatchedCase):
+    """보기 패널 장면(Viewing)의 한 걸음을 보는 시험. 걸음은 (장면, 걸음)으로 적는다"""
+    _watching = []
+
+    @classmethod
+    def told(cls):
+        if not cls._watching:
+            folder = tempfile.TemporaryDirectory()
+            unittest.addModuleCleanup(folder.cleanup)
+            unittest.addModuleCleanup(cls._watching.clear)
+            cls._watching.append(Viewing(folder.name))
+        return cls._watching[0]
+
+    def after(self, step):
+        """그 걸음이 끝난 때. 준비가 모두 되었고, 쓰지 말아야 할 herdr 명령을 부르지 않았다"""
+        look = super().after(step)
+        self.assertEqual((look.unprepared, look.forbidden), ([], ""))
+        return look
+
+    def viewed(self, step):
+        """herdr-view가 모두 성공한 걸음"""
+        look = self.after(step)
+        self.assertEqual([(code, out) for code, out, _ in look.runs], [(0, "")] * len(look.runs), look.runs)
+        self.assertTrue(look.runs)
+        return look
+
+
+def command_line(pid):
+    """그 번호로 도는 프로세스의 명령 줄. 없으면 빈 글"""
+    return subprocess.run(["ps", "-o", "command=", "-p", pid], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
+                          errors="replace").stdout if pid else ""
 
 
 def wait_until(what, condition):

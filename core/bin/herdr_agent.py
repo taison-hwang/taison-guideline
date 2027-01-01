@@ -3,11 +3,12 @@
 herdr-verify(독립 검증)와 herdr-review(PR 리뷰)가 함께 쓴다. 세션은 자기 systemd scope(herdr-scope)와 자기 프로세스 묶음에서 돌고,
 끝날 때 묶음째 거둔다. 세션 실행기와 감시 프로세스는 부른 명령의 자식 프로세스(fork)다.
 시간 제한: HERDR_VERIFY_TIMEOUT은 실행 시간이다. 세션이 herdr-queue로 넣은 명령이 대기열·시작 가드에서 기다린 시간(겹치면 한 번)은
-세지 않는다. 기다린 시간이 HERDR_VERIFY_WAIT_MAX를 넘어도 끊는다. 둘 다 끝 코드 124로 본다. timeout 명령은 있으면 바깥 안전판으로 쓴다.
-없어도(macOS 기본) 감시 프로세스가 상한을 재어 묶음째 끊는다.
+세지 않는다. 대기열이 움직이지 않은 채(herdr-queue 머리 주석) 기다린 시간이 HERDR_VERIFY_WAIT_MAX를 넘어도 끊는다. 움직이는 동안은
+대기 합계가 길어도 끊지 않는다. 둘 다 끝 코드 124로 본다. 감시 프로세스가 상한을 재어 묶음째 끊는다. 감시 프로세스가 죽으면 상한 없이
+돌지 않게 세션도 끝낸다.
 """
 import collections
-import glob
+import contextlib
 import os
 import re
 import shutil
@@ -58,8 +59,28 @@ def which(name):
 
 
 def max_age(env):
-    """세션 하나의 수명(초): 실행 제한 + 대기 상한"""
+    """내장 Agent 요청의 수명(초): 실행 제한 + 대기 상한. 대기열이 움직이는 동안 기다린 시간은 빼고 잰다(herdr_lib.request_alive)"""
     return h.bash_int(env["HERDR_VERIFY_TIMEOUT"]) + h.bash_int(env["HERDR_VERIFY_WAIT_MAX"])
+
+
+def queue_base():
+    """세션이 부르는 herdr-queue의 기록 위치. 대기 기록 폴더의 .queue에 적는다(herdr-queue 머리 주석)"""
+    return os.environ.get("HERDR_HEAVY_DIR") or os.path.expanduser("~/.claude/herdr/heavy")
+
+
+def cancelled(text):
+    h.say(text)
+    sys.exit(143)
+
+
+@contextlib.contextmanager
+def term_held():
+    """이 안에서 온 취소(TERM)는 나올 때 받는다: 반쯤 만든 worktree가 거두는 사람 없이 남지 않게"""
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
 # --- 무엇을 보는가: 패치, [배정] 원문, 회차
@@ -188,7 +209,7 @@ class Pinned:
             rm_rf(self.path)
 
     def create(self):
-        """만들었으면 참. 잠금을 쥐었으니 남은 폴더는 끝난 실행의 것이다"""
+        """만들었으면 참. 잠금을 쥐었으니 남은 폴더는 끝난 실행의 것이다. 정리(ExitTrap)를 걸 때까지 term_held 안에서 부른다"""
         h.call(["git", "worktree", "prune"], quiet_err=True)
         if os.path.exists(self.path):
             self.remove()
@@ -201,7 +222,9 @@ class Pinned:
         h.write(self.path + "/.herdr-owner", self.owner + "\n")
 
     def cleanup(self):
-        """이 실행이 만든 폴더만 지운다. 같은 경로에 다른 실행이 새로 만든 폴더면 남긴다"""
+        """끝낼 때 부른다. 이 실행이 만든 폴더만 지운다. 같은 경로에 다른 실행이 새로 만든 폴더면 남긴다.
+        취소가 또 와도 뒤이은 잠금 풀기까지 마치게 TERM을 막은 채로 둔다"""
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         if h.cat(self.path + "/.herdr-owner") == self.owner:
             self.remove()
             rm_rf(self.waitdir)
@@ -209,9 +232,10 @@ class Pinned:
 
     def restore(self):
         """앞 실행이 남긴 변경을 지운다. clean이 지운 소유 표를 다시 넣는다: 보류로 끝나도 이 실행이 worktree를 거둔다"""
-        h.call(["git", "-C", self.path, "reset", "-q", "--hard", self.sha], quiet_err=True)
-        h.call(["git", "-C", self.path, "clean", "-qfdx"], quiet_err=True)
-        self.mark()
+        with term_held():
+            h.call(["git", "-C", self.path, "reset", "-q", "--hard", self.sha], quiet_err=True)
+            h.call(["git", "-C", self.path, "clean", "-qfdx"], quiet_err=True)
+            self.mark()
 
 
 # --- 자식 프로세스
@@ -240,22 +264,18 @@ def fork(body):
 def wait_rc(pid):
     """wait pid 의 $? (신호로 죽으면 128+신호). 이미 거둔 것이면 127"""
     try:
-        _, status = os.waitpid(pid, 0)
+        return exit_code(os.waitpid(pid, 0)[1])
     except ChildProcessError:
         return 127
+
+
+def exit_code(status):
     return os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") else \
         (os.WEXITSTATUS(status) if os.WIFEXITED(status) else -os.WTERMSIG(status))
 
 
 def wait_sh(pid):
     return h.rc_of(wait_rc(pid))
-
-
-def mtime_of(f):
-    try:
-        return repr(os.stat(f).st_mtime)
-    except OSError:
-        return ""
 
 
 Ran = collections.namedtuple("Ran", "result rc secs wait_s why")
@@ -271,65 +291,42 @@ class Session:
         self.unsets = UNSETS + list(unsets)
 
     def queue_waited(self, now):
-        """지금(epoch) → 이 세션의 herdr-queue가 기다린 초(소수). 구간이 겹치면 한 번만 센다"""
-        spans = []
-        for f in sorted(glob.glob(glob.escape(self.at.waitdir) + "/*")):
-            if not os.path.isfile(f):
-                continue
-            try:
-                with open(f, "rb") as fh:
-                    first = fh.readline().decode("utf-8", "surrogateescape").rstrip("\n")
-            except OSError:
-                continue
-            parts = re.split(r"[ \t]+", first.strip(" \t"), 1)
-            s = parts[0] if parts else ""
-            e = parts[1].rstrip(" \t") if len(parts) > 1 else ""
-            if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", s):
-                continue
-            if not e:  # 아직 기다리는 중. 그 프로세스가 죽었으면 마지막으로 적은 때 끝난 것으로 본다
-                pid = os.path.basename(f).split("-")[0]
-                e = now if h.alive(pid) else mtime_of(f)
-            sv, ev = float(s), h.awk_num(e)
-            spans.append((sv, max(ev, sv)))  # 끝이 시작보다 앞서면(정밀도 차) 0초로 본다
-        t = cs = ce = 0.0
-        for a, b in sorted(spans):
-            if a > ce:
-                t += ce - cs
-                cs, ce = a, b
-            elif b > ce:
-                ce = b
-        return "%.3f" % (t + ce - cs)
+        """지금(epoch) → 이 세션의 herdr-queue가 (기다린 초, 대기열이 움직이지 않은 채 가장 오래 기다린 초).
+        .queue가 적은 그대로가 아니면 다른 대기열의 움직임이 섞였을 수 있어 모두 움직이지 않은 것으로 본다"""
+        waited, still = h.queue_wait(self.at.waitdir, float(now))
+        return "%.3f" % waited, "%.3f" % (still if h.cat(self.at.waitdir + "/.queue") == queue_base() else waited)
 
-    def over(self, used, waited):
-        """실행 초, 대기 초 → 넘은 상한(run|wait). 넘지 않았으면 빈 값"""
+    def over(self, used, still):
+        """실행 초, 대기열이 움직이지 않은 채 기다린 초 → 넘은 상한(run|wait). 넘지 않았으면 빈 값"""
         if h.awk_num(used) >= h.awk_num(self.env["HERDR_VERIFY_TIMEOUT"]):
             return "run"
-        if h.awk_num(waited) >= h.awk_num(self.env["HERDR_VERIFY_WAIT_MAX"]):
+        if h.awk_num(still) >= h.awk_num(self.env["HERDR_VERIFY_WAIT_MAX"]):
             return "wait"
         return ""
 
-    def watchdog(self, apid, start):
-        """세션 실행기 PID, 세션을 띄운 때. 실행 시간(경과 - 대기)이나 대기가 상한을 넘으면 끊고 이유를 남긴다"""
-        signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    def watchdog(self, apid, start, mask):
+        """세션 실행기 PID, 세션을 띄운 때, fork 전의 신호 마스크. 실행 시간(경과 - 대기)이나 움직이지 않은 대기가 상한을 넘으면 끊고 이유를 남긴다"""
+        signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         waitdir = self.at.waitdir
-        waited, used = "0", "0"
+        still, used = "0", "0"
         while h.alive(apid) and not os.path.exists(waitdir + "/.end"):  # 세션이 끝났으면(정리·회수 중) 더 재지 않는다
             # 감시 주기와 남은 실행·대기 예산 중 짧은 만큼 잔다(상한을 넘긴 채 주기만큼 더 돌지 않게)
             m = h.awk_num(self.env["HERDR_VERIFY_POLL"])
-            m = min(m, h.bash_int(self.env["HERDR_VERIFY_TIMEOUT"]) - h.awk_num(used), h.awk_num(self.env["HERDR_VERIFY_WAIT_MAX"]) - h.awk_num(waited))
+            m = min(m, h.bash_int(self.env["HERDR_VERIFY_TIMEOUT"]) - h.awk_num(used), h.awk_num(self.env["HERDR_VERIFY_WAIT_MAX"]) - h.awk_num(still))
             nap(float("%.2f" % max(m, 0.2)))
             if os.path.exists(waitdir + "/.end"):
                 return 0
             now = now_f()
-            waited = self.queue_waited(now)
+            waited, still = self.queue_waited(now)
             used = "%.3f" % (float(now) - float(start) - float(waited))
-            why = self.over(used, waited)
+            why = self.over(used, still)
             if not why:
                 continue
             # 잰 때(now)를 함께 적는다. 끝난 뒤에 잰 사유는 stopped_by가 버린다
             h.write(waitdir + "/.reason", "%s %s %s %s\n" % (why, used, waited, now))
             try:
-                os.kill(apid, signal.SIGTERM)  # timeout이 받아 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
+                os.kill(apid, signal.SIGTERM)  # 실행기가 세션 묶음에 넘기고, 30초 뒤에도 남으면 KILL한다
             except OSError:
                 pass
             for _ in range(40):
@@ -345,7 +342,7 @@ class Session:
             return 0
         return 0
 
-    def runner(self, agent_argv):
+    def runner(self, agent_argv, mask):
         """세션 실행기(따로 도는 자식 프로세스): 세션을 자기 프로세스 묶음에서 띄우고, 끝난 때를 적고, 남은 묶음을 거둔다"""
         wt, waitdir = self.at.path, self.at.waitdir
         try:
@@ -354,57 +351,57 @@ class Session:
             err("%s: cd: %s: %s" % (sys.argv[0], wt, e.strerror))
             return 2
         os.environ["PWD"] = wt
-        # 바깥 timeout은 마지막 안전판이다(실행 제한 + 대기 상한). 실행 시간은 감시 프로세스가 잰다
-        outer = ["timeout", "-k", "30", str(max_age(self.env))] if which("timeout") else []
         args = [h.BIN + "/herdr-scope", self.scope, self.env["HERDR_HEAVY_MEM_MAX"], "--", "env"] + \
             [a for v in self.unsets for a in ("-u", v)] + \
-            ["ENABLE_CLAUDEAI_MCP_SERVERS=false", "HERDR_VERIFY_RECORD=" + self.at.out_file, "HERDR_QUEUE_WAIT_DIR=" + waitdir] + outer + agent_argv
+            ["ENABLE_CLAUDEAI_MCP_SERVERS=false", "HERDR_VERIFY_RECORD=" + self.at.out_file, "HERDR_QUEUE_WAIT_DIR=" + waitdir] + agent_argv
+
+        def prepare_tool():
+            os.setpgid(0, 0)
+            for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):
+                signal.signal(sig, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
         try:
             fin = open(wt + "/.herdr-prompt.md", "rb")
             fout = open(wt + "/.herdr-stdout", "wb")
             ferr = open(wt + "/.herdr-stderr", "wb")
-            p = subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr,
-                                 preexec_fn=lambda: (os.setpgid(0, 0), signal.signal(signal.SIGINT, signal.SIG_DFL),
-                                                     signal.signal(signal.SIGQUIT, signal.SIG_DFL)))
+            p = subprocess.Popen(args, stdin=fin, stdout=fout, stderr=ferr, preexec_fn=prepare_tool)
         except OSError as e:
             err("%s: %s" % (args[0], e.strerror))
             h.write(waitdir + "/.end", now_f() + "\n")
             return 126 if isinstance(e, PermissionError) else 127
         c = p.pid
-        try:
-            os.setpgid(c, c)  # 부모도 묶음을 정한다: 자식이 정하기 전에 묶음째 끊어도 빠지지 않게
-        except OSError:
-            pass
         h.write(waitdir + "/.child", "%d\n" % c)
 
-        def pass_term(*_):
+        def signal_group(sig):
             try:
-                p.send_signal(signal.SIGTERM)
+                os.killpg(c, sig)
             except OSError:
                 pass
+
+        def pass_term(*_):
+            signal_group(signal.SIGTERM)
+            signal.alarm(30)
         signal.signal(signal.SIGTERM, pass_term)
         signal.signal(signal.SIGINT, pass_term)
+        signal.signal(signal.SIGALRM, lambda *_: signal_group(signal.SIGKILL))
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         r = h.rc_of(p.wait())
+        signal.alarm(0)
         h.write(waitdir + "/.end", now_f() + "\n")
 
-        # timeout이 만든 프로세스 묶음(그 PID)에 아직 산 것이 있으면(세션이 띄운 대기열 명령 등) 끝내고 빌 때까지 기다린다
+        # 세션의 프로세스 묶음(그 PID)에 아직 산 것이 있으면(세션이 띄운 대기열 명령 등) 끝내고 빌 때까지 기다린다
         def group_alive():
             _rc, o = h.capture(["ps", "-eo", "pgid=,stat="], quiet_err=True)
             return any(len(x.split()) >= 2 and x.split()[0] == str(c) and not x.split()[1].startswith("Z") for x in o.split("\n"))
         if group_alive():
-            try:
-                os.killpg(c, signal.SIGTERM)
-            except OSError:
-                pass
+            signal_group(signal.SIGTERM)
             for _ in range(50):
                 if not group_alive():
                     break
                 nap(0.1)
             if group_alive():
-                try:
-                    os.killpg(c, signal.SIGKILL)
-                except OSError:
-                    pass
+                signal_group(signal.SIGKILL)
         return r
 
     def launch(self, agent_argv, start):
@@ -415,39 +412,53 @@ class Session:
         waitdir = self.at.waitdir
         rm_rf(waitdir)
         os.makedirs(waitdir, exist_ok=True)
+        h.write(waitdir + "/.queue", queue_base() + "\n")
+
+        def stop(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            wait_rc(pid)
 
         def cancel(*_):
-            for k in ("w", "a"):
-                if pids[k]:
-                    try:
-                        os.kill(pids[k], signal.SIGTERM)
-                    except OSError:
-                        pass
-                    wait_rc(pids[k])
-            h.say(self.cancelled)
-            sys.exit(143)
+            signal.pthread_sigmask(signal.SIG_BLOCK, old)
+            if pids["w"]:
+                stop(pids["w"])
+            stop(pids["a"])
+            cancelled(self.cancelled)
+
         old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+        # fork 직후 Python이 자식의 신호 상태를 초기화한다. 각 프로세스가 PID와
+        # 처리기를 갖출 때까지 커널에 신호를 보류한다.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, old)
+        pids["a"] = fork(lambda: self.runner(agent_argv, mask))
+        pids["w"] = fork(lambda: self.watchdog(pids["a"], start, mask))
         for s in old:
             if old[s] is not signal.SIG_IGN:
                 signal.signal(s, cancel)
-        pids["a"] = fork(lambda: self.runner(agent_argv))
-        pids["w"] = fork(lambda: self.watchdog(pids["a"], start))
-        rc = wait_sh(pids["a"])
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        ended, status = os.waitpid(-1, 0)
+        if ended == pids["w"]:
+            pids["w"] = 0
+            if status:  # 감시 프로세스가 끊는 일을 마치지 못하고 죽었다
+                h.write(waitdir + "/.reason", "watch 0 0 %s\n" % now_f())
+                os.kill(pids["a"], signal.SIGTERM)
+            rc = wait_sh(pids["a"])
+        else:
+            rc = h.rc_of(exit_code(status))
         end = h.cat(waitdir + "/.end")
         if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", end):
             end = now_f()
-        try:
-            os.kill(pids["w"], signal.SIGTERM)
-        except OSError:
-            pass
-        wait_rc(pids["w"])
+        if pids["w"]:
+            stop(pids["w"])
         for s in old:
             if old[s] is not signal.SIG_IGN:
                 signal.signal(s, old[s])
         return rc, end
 
-    def stopped_by(self, end, used, waited):
-        """끝난 때, 실행 초, 대기 초 → 시간 초과로 끝났으면 넘긴 상한(run|wait), 아니면 빈 값"""
+    def stopped_by(self, end, used, still):
+        """끝난 때, 실행 초, 움직이지 않은 대기 초 → 시간 초과로 끝났으면 넘긴 상한(run|wait)이나 감시 프로세스를 잃음(watch), 아니면 빈 값"""
         # 감시 프로세스가 세션이 끝나기 전에 상한을 넘었다고 잰 사유, 아니면 끝난 때 잰 실행·대기.
         # (감시 프로세스의 사유는 대기열 프로세스가 끝 시각을 남기지 못하고 죽어 끝난 때 대기를 덜 세는 경우를 막는다)
         path = self.at.waitdir + "/.reason"
@@ -457,7 +468,7 @@ class Session:
             r_why, r_at = (f[0] if f else ""), (f[3].rstrip(" \t") if len(f) > 3 else "")
             if r_why and re.fullmatch(r"[0-9]+(\.[0-9]+)?", r_at) and float(r_at) <= float(end):
                 return r_why
-        return self.over(used, waited)
+        return self.over(used, still)
 
     def keep_record(self, record, timed_out, spent):
         """세션이 남긴 것을 기록 파일로 옮기고 그 판정을 낸다. 채택할 판정이 없으면 기록 앞에 ERROR 머리(spent: 끝 코드와 걸린 시간)를 붙이고 ERROR"""
@@ -469,7 +480,7 @@ class Session:
         except OSError:
             h.write(record, "")
         result = verdict_in(record, self.words)
-        # 시간 초과(실행·대기 상한, 바깥 timeout)로 끝났으면 기록에 판정 줄이 있어도 채택하지 않는다.
+        # 시간 초과(실행·대기 상한)로 끝났으면 기록에 판정 줄이 있어도 채택하지 않는다.
         # 상한 뒤에 쓴 판정이거나, 먼저 써 두고 확인을 끝내지 못한 판정이다
         if result and not timed_out:
             return result
@@ -496,19 +507,21 @@ class Session:
         h.write(self.at.path + "/.herdr-prompt.md", prompt + "\n")
         rc, end = self.launch(agent_argv, start)
         # 끝난 때로 다시 잰다. 감시 프로세스가 자는 사이에 상한을 넘기고 끝났어도 시간 초과다
-        waited = self.queue_waited(end)
+        waited, still = self.queue_waited(end)
         used = "%.3f" % (float(end) - float(start) - float(waited))
         secs = "%d" % (float(end) - float(start) + 0.5)
         wait_s, run_s = "%d" % (float(waited) + 0.5), "%d" % (float(used) + 0.5)
-        stopped = self.stopped_by(end, used, waited)
+        stopped = self.stopped_by(end, used, still)
         if stopped:
             rc = 124
         if stopped == "run":
             why = "실행 시간 제한 HERDR_VERIFY_TIMEOUT=%s초를 넘었다(실행 %s초, 대기열 대기 %s초는 세지 않음)" % (E["HERDR_VERIFY_TIMEOUT"], used, waited)
         elif stopped == "wait":
-            why = "대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=%s초를 넘었다(대기 %s초, 실행 %s초)" % (E["HERDR_VERIFY_WAIT_MAX"], waited, used)
+            why = "대기열 대기가 상한 HERDR_VERIFY_WAIT_MAX=%s초를 넘었다(대기열이 움직이지 않은 채 %s초, 대기 합계 %s초, 실행 %s초)" % (E["HERDR_VERIFY_WAIT_MAX"], still, waited, used)
+        elif stopped == "watch":
+            why = "상한을 재는 감시 프로세스가 죽어 세션을 끝냈다"
         elif rc == 124:
-            why = "끝 코드 124: 바깥 시간 제한(실행 %s초 + 대기 %s초)이 끝났거나 도구가 124로 끝났다" % (E["HERDR_VERIFY_TIMEOUT"], E["HERDR_VERIFY_WAIT_MAX"])
+            why = "끝 코드 124: 도구가 124로 끝났다"
         else:
             why = ""
         result = self.keep_record(record, rc == 124, "끝 코드 %s, %s초 중 대기열 대기 %s초·실행 %s초%s" % (rc, secs, wait_s, run_s, ". " + why if why else ""))

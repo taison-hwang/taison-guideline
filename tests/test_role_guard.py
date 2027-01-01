@@ -101,7 +101,7 @@ class RoleGuardTest(unittest.TestCase):
     def test_unreadable_input(self):
         """역할 경계 고장(입력을 못 읽음): 편집은 막고 조회는 통과, 하네스 보고함에 남김"""
         with tempfile.TemporaryDirectory() as inbox:
-            env = {"HERDR_PROJECT": "demo", "HERDR_HARNESS_INBOX": inbox}
+            env = {"HERDR_PROJECT": "demo", "HERDR_HARNESS_INBOX": inbox, "HOME": inbox, "HERDR_NOTIFY": "0"}
             edit = run_guard("orchestrator", '{"tool_name":"Edit",', **env)
             self.assertEqual(edit.returncode, 2, edit.stderr)
             self.assertIn("role-guard: hook이 고장", edit.stderr)
