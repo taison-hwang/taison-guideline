@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+# 병합 방식 pr에서 Orchestrator가 메인 체크아웃에서 고친 상태 문서(herdr_gate.STATE_DOCS)를 작업 PR에 싣고, 병합 뒤 메인 체크아웃을 맞춘다.
+#   carry: 그 변경을 지금 작업 브랜치에 따로 한 커밋으로 옮긴다. 메인 체크아웃은 읽기만 한다. [완료]를 보내기 직전에 부른다
+#   sync:  메인 체크아웃을 원격 기본 브랜치로 옮긴다(빨리 감기). 그사이 더 고친 상태 문서는 고친 채로 남긴다
+# 메인 체크아웃의 상태 문서가 늘 최신본이다. 두 쪽의 내용은 세 방향으로 합치고, 이미 실은 문서의 기준은 실을 때의 메인 체크아웃 내용이다.
+# HEAD를 기준으로 하면 실은 뒤 취소한 줄이 상대의 새 변경으로 보여 되살아난다. 작업도 고친 문서는 실은 커밋에 두 변경이 섞이므로 그때의
+# 메인 체크아웃 내용을 커밋 꼬리(LATEST_KEY)에 blob으로 적는다. 같은 줄이 겹치면 아무것도 바꾸지 않고 멈춘다(충돌 표시나 stash를 남기지 않는다).
+# 끝 코드: 0 옮겼거나 맞춤(할 것이 없음 포함), 1 멈춤(까닭을 알린다), 2 사용법
+import contextlib
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_gate  # noqa: E402
+import herdr_lib as h  # noqa: E402
+
+USAGE = """\
+herdr-state-docs carry   작업 worktree에서: 메인 체크아웃의 상태 문서 변경을 이 브랜치에 한 커밋으로 싣는다
+herdr-state-docs sync    PR 병합 뒤: 메인 체크아웃을 원격 기본 브랜치에 맞춘다. 그사이 고친 상태 문서는 남는다
+"""
+MESSAGE = "상태: 메인 체크아웃의 상태 문서를 싣는다\n\n%s: %s\n" % (herdr_gate.CARRIED_KEY, herdr_gate.CARRIED_VALUE)
+LATEST_KEY = "Herdr-State-Docs-Latest"  # "<blob> <이름>"
+
+
+class Stop(Exception):
+    """바꾸기 전에 멈춘 까닭"""
+
+
+class Conflict(Exception):
+    pass
+
+
+class Checkout:
+    """작업 폴더 하나"""
+
+    def __init__(self, path):
+        self.path = path
+
+    def argv(self, *args):
+        """이 작업 폴더에서 할 git 명령. 글롭처럼 생긴 파일 이름도 그 파일만 가리킨다"""
+        literal = ["--literal-pathspecs"] if "--" in args else []  # commit과 merge에 주면 사용자의 hook 안의 git까지 물려받는다
+        return ["git", "-C", self.path, *literal, *args]
+
+    def advice(self, *args):
+        """사용자가 어느 폴더에서든 셸에 그대로 붙여 넣을 git 명령 한 줄. 안내하는 명령은 모두 여기서 만든다"""
+        return "\n  " + shlex.join(self.argv(*args))
+
+    def git(self, *args, given=b""):
+        """표준 출력의 바이트. given은 표준 입력으로 줄 글. 실패하면 Stop"""
+        done = subprocess.run(self.argv(*args), input=given, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if done.returncode:
+            raise Stop("git %s: %s" % (args[0], h.utf8_clean(done.stderr).strip()))
+        return done.stdout
+
+    def line(self, *args):
+        return os.fsdecode(self.git(*args)).rstrip("\n")
+
+    def names(self, *args):
+        """-z로 낸 경로들"""
+        return {os.fsdecode(x) for x in self.git(*args).split(b"\0") if x}
+
+    def holds(self, old, new):
+        """old가 new의 조상인가"""
+        return subprocess.run(self.argv("merge-base", "--is-ancestor", old, new), stderr=subprocess.DEVNULL).returncode == 0
+
+    def changed(self, *paths):
+        """HEAD와 다른 파일(새 파일과 지운 파일 포함)"""
+        return self.names("diff", "--name-only", "--no-renames", "-z", "HEAD", "--", *paths) | \
+            self.names("ls-files", "--others", "--exclude-standard", "-z", "--", *paths)
+
+    def half_staged(self):
+        """stage한 뒤 더 고쳐, 색인의 내용이 HEAD와도 작업 파일과도 다른 파일"""
+        return self.names("diff", "--cached", "--name-only", "--no-renames", "-z") & self.names("diff", "--name-only", "--no-renames", "-z")
+
+    def changed_docs(self):
+        return self.changed(*herdr_gate.STATE_DOCS)
+
+    def committed(self, commit, name):
+        """그 커밋의 파일 내용. 없으면 None"""
+        if not self.git("ls-tree", "-z", commit, "--", name):
+            return None
+        return self.git("cat-file", "blob", "%s:%s" % (commit, name))
+
+    def store(self, data):
+        """그 내용을 저장소에 넣은 blob"""
+        return os.fsdecode(self.git("hash-object", "-w", "--stdin", given=data)).strip()
+
+    def working(self, name):
+        try:
+            with open(os.path.join(self.path, name), "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def put(self, name, data):
+        """쓰다가 실패하면 있던 파일은 그대로다"""
+        path = os.path.join(self.path, name)
+        if data is None:
+            if os.path.exists(path):
+                os.unlink(path)
+            return
+        path = os.path.realpath(path)  # 링크를 파일로 바꾸지 않고 링크가 가리키는 파일에 쓴다
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".herdr-sync-", dir=os.path.dirname(path)) as folder:
+            made = os.path.join(folder, os.path.basename(path))
+            with open(made, "wb") as f:
+                f.write(data)
+            if os.path.exists(path):
+                shutil.copymode(path, made)
+            os.replace(made, path)
+
+
+def shown(names):
+    """안내에 적는 이름들. 빈칸이 든 이름도 어디까지인지 보인다"""
+    return ", ".join(map(shlex.quote, names))
+
+
+def merged(ours, read_base, theirs):
+    """세 방향 합치기. 같은 곳이 겹치면 Conflict. 두 쪽이 같으면 기준을 읽지 않는다(기준을 잃었어도 손으로 맞추면 풀린다)"""
+    if ours == theirs:
+        return ours
+    base = read_base()
+    if theirs == base:
+        return ours
+    if ours == base:
+        return theirs
+    if None in (ours, base, theirs):
+        raise Conflict
+    with tempfile.TemporaryDirectory() as folder:
+        names = []
+        for name, data in (("ours", ours), ("base", base), ("theirs", theirs)):
+            names.append(os.path.join(folder, name))
+            with open(names[-1], "wb") as f:
+                f.write(data)
+        done = subprocess.run(["git", "merge-file", "-p", *names], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if done.returncode:
+        raise Conflict
+    return done.stdout
+
+
+def merge_all(names, one):
+    """이름 → 합친 내용. 겹친 것이 하나라도 있으면 Stop"""
+    results, clashes = {}, []
+    for name in sorted(names):
+        try:
+            results[name] = one(name)
+        except Conflict:
+            clashes.append(name)
+    if clashes:
+        raise Stop("메인 체크아웃과 작업이 같은 곳을 다르게 고쳐 합치지 못했다: %s. 한쪽을 상대 내용에 맞춘 뒤 다시 부른다(메인 체크아웃의 상태 문서는 Orchestrator가 고친다)." % shown(clashes))
+    return results
+
+
+class Carried:
+    """base..sha에서 실은 상태 문서와, 마지막으로 실을 때 메인 체크아웃에 있던 내용"""
+
+    def __init__(self, repo, base, sha):
+        self.repo, self.places = repo, {}
+        for commit in herdr_gate.carried_commits(base, sha):  # 새것부터
+            kept = repo.line("log", "-1", "--format=%%(trailers:key=%s,valueonly)" % LATEST_KEY, commit)
+            blobs = dict(reversed(x.split(" ", 1)) for x in kept.split("\n") if x)
+            for name in herdr_gate.commit_files(commit):
+                self.places.setdefault(name, (commit, blobs.get(name)))
+
+    def latest(self, name, otherwise):
+        """실을 때의 내용. 싣지 않은 문서면 otherwise 커밋의 내용"""
+        commit, blob = self.places.get(name, (otherwise, None))
+        if blob is None:
+            return self.repo.committed(commit, name)
+        try:
+            return self.repo.git("cat-file", "blob", blob)
+        except Stop:
+            raise Conflict
+
+
+class Aside:
+    """병합하는 동안 치워 두는 파일들. 파일마다 그 옆에 새로 만든 폴더에 두므로 이미 있는 파일과 겹치지 않는다"""
+
+    def __init__(self, root):
+        self.root, self.places = root, {}
+
+    def take(self, name):
+        path = os.path.join(self.root, name)
+        folder = tempfile.mkdtemp(prefix=".herdr-sync-", dir=os.path.dirname(path))
+        place = os.path.join(folder, os.path.basename(path))
+        try:
+            os.rename(path, place)
+        except OSError:
+            os.rmdir(folder)
+            raise
+        self.places[name] = place
+
+    def put_back(self):
+        """치운 파일을 모두 되돌려 본다. 되돌리지 못한 이름 → 까닭과 치워 둔 자리"""
+        stuck = {}
+        for name, place in self.places.items():
+            path = os.path.join(self.root, name)
+            try:
+                if os.path.lexists(path):
+                    raise OSError("그사이 같은 이름의 새 파일이 생겼다")
+                os.rename(place, path)
+            except OSError as e:
+                stuck[name] = "제자리에 되돌리지 못했다(%s). 치워 둔 자리는 %s 이다" % (e, shlex.quote(place))
+                continue
+            with contextlib.suppress(OSError):
+                os.rmdir(os.path.dirname(place))
+        return stuck
+
+
+@contextlib.contextmanager
+def signals_held():
+    """이 안에서 온 종료 신호는 나올 때 받는다: 메인 체크아웃을 반쯤 바꾼 채 끝나지 않게"""
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT, signal.SIGHUP})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+def carry(main, here):
+    if os.path.realpath(main.path) == os.path.realpath(here.path):
+        raise Stop("작업 worktree에서 부른다. 메인 체크아웃에서는 커밋하지 않는다.")
+    if here.git("status", "--porcelain"):
+        raise Stop("이 worktree에 커밋 안 된 변경이 있다. 커밋한 뒤 다시 부른다.")
+    base, head = main.line("rev-parse", "HEAD"), here.line("rev-parse", "HEAD")
+    if not here.holds(base, head):
+        raise Stop("이 브랜치가 메인 체크아웃의 기본 브랜치 커밋(%s)을 담지 않았다. PR을 올리기 전이면 rebase로, 올린 뒤면 merge로 먼저 합친다." % base[:12])
+    os.chdir(here.path)
+    carried = Carried(here, base, head)
+    latest = {name: main.working(name) for name in main.changed_docs() | set(carried.places)}
+    results = merge_all(latest, lambda name: merged(here.committed(head, name), lambda: carried.latest(name, base), latest[name]))
+    results = {name: data for name, data in results.items() if data != here.committed(head, name)}
+    if not results:
+        h.say("실을 상태 문서가 없다(이 브랜치와 메인 체크아웃의 상태 문서가 같다).")
+        return
+    for name, data in results.items():
+        here.put(name, data)
+    here.git("add", "-A", "--", *results)
+    mixed = ["%s: %s %s\n" % (LATEST_KEY, here.store(latest[name]), name) for name in results if results[name] != latest[name]]
+    here.git("commit", "-q", "-m", MESSAGE + "".join(mixed))
+    h.say("상태 문서를 실었다: %s\n  %s" % (here.line("rev-parse", "HEAD")[:12], "\n  ".join(results)))
+
+
+def forward(main, old, new, before, results):
+    """메인 체크아웃을 old에서 new로 옮긴다. 고친 상태 문서는 지금 내용(before)을 지킨 채 합친 내용(results)으로 쓴다.
+    끝내지 못한 문서는 하나씩 알리고 나머지를 끝까지 맞춘 뒤 Stop"""
+    copies = {name: main.store(data) for name, data in before.items() if data is not None}
+    unrelated = main.changed() | set(before)
+    missed = set()
+
+    def miss(name, why):
+        missed.add(name)
+        copy = "\n고치던 내용을 꺼내는 명령:" + main.advice("cat-file", "blob", copies[name]) if name in copies else ""
+        h.say("%s: %s%s" % (shown([name]), why, copy), err=True)
+
+    if before:  # 색인만 새 커밋에 맞추면 고친 작업 파일을 건드리지 않고 빨리 감기가 된다
+        main.git("reset", "-q", new, "--", *before)
+    aside, trouble = Aside(main.path), None
+    try:
+        for name in sorted(before):
+            # git은 new에서 지워진 파일이 작업 폴더에 남아 있으면 멈춘다. 지운 것을 실은 뒤 되살린 문서는 병합하는 동안만 치워 둔다
+            if before[name] is not None and main.committed(new, name) is None:
+                aside.take(name)
+        main.git("merge", "-q", "--ff-only", new)
+    except (Stop, OSError) as e:
+        trouble = e
+        h.say("메인 체크아웃을 %s 에 맞추다 막혔다: %s" % (new[:12], e), err=True)
+    for name, why in aside.put_back().items():
+        miss(name, why)
+    if trouble:
+        try:
+            head = main.line("rev-parse", "HEAD")
+            if head not in (old, new):
+                raise Stop("그사이 HEAD가 %s 로 옮겨졌다" % head[:12])
+        except (Stop, OSError) as e:
+            raise Stop("메인 체크아웃의 HEAD가 %s 인지 %s 인지 확인하지 못해 더 바꾸지 않고 멈춘다(%s). git이 파일 일부를 바꿨을 수 있다. 지우지 말고 [차단]으로 알린다.%s"
+                       % (old[:12], new[:12], e, after_unsure(main, old, new, sorted(before)) if before else ""))
+        if head != new:  # git이 HEAD를 옮긴 뒤 죽었으면 물러나지 않고 마저 맞춘다
+            back_out(main, old, new, before, unrelated)
+    for name, data in sorted(results.items()):
+        if data == before[name] or name in missed:
+            continue
+        try:
+            if main.working(name) != before[name]:
+                raise OSError("그사이 내용이 바뀌었다")
+            main.put(name, data)
+        except OSError as e:
+            miss(name, "작업의 변경을 합치지 못했다(%s). 손으로 합칠 변경을 보는 명령:%s" % (e, main.advice("diff", old, new, "--", name)))
+    if missed or trouble:
+        raise Stop("메인 체크아웃을 %s 에 맞췄지만 위에 적은 것은 끝내지 못했다. 지우지 말고 [차단]으로 알린다." % new[:12])
+
+
+def after_unsure(main, old, new, names):
+    """HEAD를 확인하지 못한 채 멈췄을 때, 이미 new에 맞춰 둔 상태 문서의 색인을 사용자가 바로잡는 방법"""
+    return "\nHEAD를 바로잡은 뒤 상태 문서의 색인을 HEAD에 맞추는 명령:%s\nHEAD가 %s 를 담고 있으면 이어서 손으로 합칠 변경을 보는 명령:%s" \
+        % (main.advice("reset", "-q", "--", *names), new[:12], main.advice("diff", old, new, "--", *names))
+
+
+def back_out(main, old, new, before, unrelated):
+    """old에 남은 메인 체크아웃의 색인을 되돌리고 멈춘다"""
+    if before:
+        try:
+            main.git("reset", "-q", old, "--", *before)
+        except (Stop, OSError) as e:
+            h.say("상태 문서의 색인을 되돌리지 못했다(%s). HEAD에 맞추는 명령:%s" % (e, main.advice("reset", "-q", "--", *sorted(before))), err=True)
+    try:
+        tell_halfway(main, old, new, unrelated)
+    except (Stop, OSError) as e:
+        h.say("git이 이미 바꾼 파일이 있는지 확인하지 못했다(%s). 지우지 말고 [차단]으로 알린다." % e, err=True)
+    raise Stop("메인 체크아웃의 HEAD는 %s 그대로다." % old[:12])
+
+
+def tell_halfway(main, old, new, unrelated):
+    """병합하다 만 git이 바꾼 파일을 알린다. 그사이 사용자가 고쳤을 수도 있어 되돌리지는 않는다"""
+    halfway = sorted((main.changed() - unrelated) & main.names("diff", "--name-only", "--no-renames", "-z", old, new))
+    if halfway:
+        untracked = main.names("ls-files", "--others", "-z", "--", *halfway)
+        ours = [name for name in halfway if only_git_wrote(main, new, name)]
+        # 추적 안 된 파일을 restore에 함께 주면 git이 나머지도 되돌리지 않는다. clean은 추적 안 된 파일만 지운다
+        made, rest = [name for name in ours if name in untracked], [name for name in ours if name not in untracked]
+        edited = [name for name in halfway if name not in ours]
+        if ours:
+            h.say("git이 이미 새 내용으로 바꾼 파일이 있다: %s. 그 뒤 고치지 않았는지 내용을 보고, 되돌린 뒤 다시 부른다. 되돌리는 명령:%s%s"
+                  % (shown(ours), main.advice("clean", "-q", "-f", "--", *made) if made else "",
+                     main.advice("restore", "--staged", "--worktree", "--", *rest) if rest else ""), err=True)
+        if edited:
+            h.say("git이 바꾼 뒤 내용이 또 달라졌거나 git이 쓴 그대로인지 확인하지 못한 파일이 있다: %s. 사용자가 고친 것일 수 있으니 되돌리거나 지우지 말고 [차단]으로 알린다." % shown(edited), err=True)
+
+
+def only_git_wrote(main, new, name):
+    """작업 파일이 new의 내용 그대로라 되돌려도 잃을 것이 없는가"""
+    try:
+        return main.working(name) == main.committed(new, name)
+    except (Stop, OSError):
+        return False
+
+
+def sync(main, _here):
+    branch = main.line("branch", "--show-current")
+    try:
+        default = main.line("symbolic-ref", "--short", "refs/remotes/origin/HEAD").split("/", 1)[1]
+    except Stop:  # 원격의 기본 브랜치를 받아 두지 않은 저장소: 메인 체크아웃의 upstream으로 본다
+        default = ""
+    if not branch or branch != (default or branch) or main.line("for-each-ref", "--format=%(upstream:short)", "refs/heads/" + branch) != "origin/" + branch:
+        raise Stop("메인 체크아웃의 브랜치(%s)가 origin의 기본 브랜치를 따르지 않는다. 메인 체크아웃을 기본 브랜치에 둔 뒤 다시 부른다." % (branch or "없음"))
+    main.git("fetch", "-q", "origin", "+refs/heads/{0}:refs/remotes/origin/{0}".format(branch))
+    old, new = main.line("rev-parse", "HEAD"), main.line("rev-parse", "refs/remotes/origin/" + branch)
+    if not main.holds(old, new):
+        raise Stop("메인 체크아웃에 원격에 없는 커밋이 있다(%s). 빨리 감기로 맞출 수 없다. 지우지 말고 [차단]으로 알린다." % old[:12])
+    os.chdir(main.path)
+    carried = Carried(main, old, new)
+    # 실은 뒤 취소해 old와 같아진 문서도 메인 체크아웃이 고친 것이다. 빼면 빨리 감기가 취소한 내용을 되살린다
+    both = (main.changed_docs() | set(carried.places)) & main.names("diff", "--name-only", "--no-renames", "-z", old, new)
+    before = {name: main.working(name) for name in both}
+    results = merge_all(both, lambda name: merged(before[name], lambda: carried.latest(name, old), main.committed(new, name)))
+    half_staged = sorted(main.half_staged() & both)
+    if half_staged:  # 맞추려면 이 문서들의 색인을 새 커밋으로 바꿔야 하는데, 작업 파일에는 stage한 내용이 없다
+        raise Stop("stage한 뒤 더 고친 상태 문서가 있어 아무것도 바꾸지 않고 멈춘다: %s. 맞추면 stage한 내용이 사라진다. stage를 작업 파일에 맞춘 뒤 다시 부른다. stage한 것과 작업 파일의 차이를 보는 명령:%s"
+                   % (shown(half_staged), main.advice("diff", "--", *half_staged)))
+    with signals_held():
+        forward(main, old, new, before, results)
+    left = sorted(main.changed_docs())
+    h.say("메인 체크아웃을 %s 에 맞췄다. 새로 고친 상태 문서: %s" % (new[:12], ", ".join(left) or "없음"))
+
+
+def main():
+    h.raw_stdio()
+    steps = {"carry": carry, "sync": sync}
+    if len(sys.argv) != 2 or sys.argv[1] not in steps:
+        h.show_usage(USAGE)
+    try:
+        here = Checkout(Checkout(".").line("rev-parse", "--show-toplevel"))
+        common = here.line("rev-parse", "--path-format=absolute", "--git-common-dir")
+        h.ExitTrap.install()
+        lock = common + "/herdr-state-docs"
+        h.lock(lock)
+        h.ExitTrap.set(lambda: h.unlock(lock))
+        steps[sys.argv[1]](Checkout(os.path.dirname(common)), here)
+    except Stop as e:
+        h.say(str(e), err=True)
+        sys.exit(1)
+
+
+main()

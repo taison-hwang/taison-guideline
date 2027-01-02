@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""가짜 gh. 상태는 @DIR@/gh.json, 부른 기록은 @DIR@/gh.log(한 줄에 {"args", "token", "stdin"}). PR의 head와 기준 브랜치는 원격으로 쓰는
+bare 저장소(remote)에서 읽고, 병합도 그 저장소에 실제 병합 커밋을 만든다. 모르는 명령은 끝 코드 90으로 실패한다.
+
+상태의 칸: repo, remote, default, pr(gh pr view의 칸), logins(토큰 → 계정. ""는 로그인된 계정), reviews(남은 리뷰),
+refuse(리뷰를 남길 때 낼 오류), on_review·on_merge(리뷰를 남긴 뒤·병합하기 전에 돌릴 셸 명령)"""
+import json
+import os
+import subprocess
+import sys
+
+DIR = "@DIR@"
+STATE = DIR + "/gh.json"
+args, token = sys.argv[1:], os.environ.get("GH_TOKEN", "")
+stdin = sys.stdin.read() if "--input" in args else ""
+with open(DIR + "/gh.log", "a", encoding="utf-8") as log:
+    log.write(json.dumps({"args": args, "token": token, "stdin": stdin}, ensure_ascii=False) + "\n")
+with open(STATE, encoding="utf-8") as f:
+    state = json.load(f)
+
+
+def save():
+    with open(STATE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False)
+
+
+def fail(message, code=1):
+    sys.stderr.write(message + "\n")
+    sys.exit(code)
+
+
+def git(*words):
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    return subprocess.run(["git", "--git-dir", state["remote"], *who, *words], check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
+
+
+def shell(name):
+    if state.get(name):
+        subprocess.run(["bash", "-c", state[name]], check=True, stdout=subprocess.DEVNULL)
+
+
+def option(*names):
+    return next((args[i + 1] for i, a in enumerate(args[:-1]) if a in names), "")
+
+
+def show(data):
+    wanted = option("--json")
+    data = {k: data[k] for k in wanted.split(",")} if wanted else data
+    print(data[option("--jq").lstrip(".")] if option("--jq") else json.dumps(data, ensure_ascii=False))
+
+
+def pull():
+    pr = dict(state["pr"])
+    pr["headRefOid"] = pr.get("headRefOid") or git("rev-parse", "refs/heads/" + pr["headRefName"])
+    return pr
+
+
+if state.get("broken"):
+    fail(state["broken"], 4)
+elif args[:2] == ["repo", "view"]:
+    show({"nameWithOwner": state["repo"], "defaultBranchRef": {"name": state["default"]}})
+elif args[:2] == ["pr", "view"]:
+    if not state.get("pr") or args[2] not in (state["pr"]["headRefName"], str(state["pr"]["number"])):
+        fail('no pull requests found for branch "%s"' % args[2])
+    show(pull())
+elif args[:2] == ["pr", "merge"]:
+    shell("on_merge")
+    pr = pull()
+    if option("--match-head-commit") != pr["headRefOid"]:
+        fail("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
+    base = git("rev-parse", "refs/heads/" + pr["baseRefName"])
+    tree = git("merge-tree", "--write-tree", base, pr["headRefOid"]).split("\n")[0]
+    made = git("commit-tree", tree, "-p", base, "-p", pr["headRefOid"], "-m", "Merge pull request")
+    git("update-ref", "refs/heads/" + pr["baseRefName"], made)
+    state["pr"].update(state="MERGED", mergeCommit={"oid": made}, headRefOid=pr["headRefOid"])
+    save()
+elif args[:1] == ["api"] and "user" in args:
+    if token not in state["logins"]:
+        fail("gh: Resource not accessible by integration (HTTP 403)")
+    show({"login": state["logins"][token]})
+elif args[:1] == ["api"] and "--input" in args:
+    if state.get("refuse"):
+        fail(state["refuse"])
+    asked = json.loads(stdin)
+    review = {"id": 500 + len(state["reviews"]), "commit_id": asked["commit_id"], "body": asked["body"],
+              "state": {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[asked["event"]]}
+    state["reviews"].append(review)
+    save()
+    show(review)
+    shell("on_review")
+elif args[:1] == ["api"] and "/reviews/" in args[1]:
+    found = [r for r in state["reviews"] if str(r["id"]) == args[1].rsplit("/", 1)[1]]
+    show(found[0]) if found else fail("gh: Not Found (HTTP 404)")
+else:
+    fail("가짜 gh가 모르는 명령: %s" % args, 90)

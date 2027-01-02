@@ -382,13 +382,18 @@ def new_env_settings(have_lines, template_lines):
     return keys, block
 
 
+# 새 프로젝트의 기본값과 다르게 붙이는 칸: 병합 방식은 빈 값(auto)이어야 이미 설치된 프로젝트의 동작이 그대로다
+KEPT_EMPTY = (b"HERDR_MERGE_MODE",)
+
+
 def merge_env():
     """템플릿에 새로 생긴 설정 칸을 끝에 붙인다. 있는 칸의 값은 건드리지 않는다"""
     env = TARGET + "/.agents/harness.env"
     if not os.path.isfile(env):
         return
     have_lines = records(read_bytes(env))
-    tpl = records(read_bytes(HARNESS + "/templates/harness.env"))
+    tpl = [k + b"=" if (k := line.split(b"=", 1)[0]) in KEPT_EMPTY else line
+           for line in records(read_bytes(HARNESS + "/templates/harness.env"))]
     # 셸 판의 awk NR == FNR: 설정 파일이 비면 템플릿도 있는 칸으로 읽어 아무것도 붙이지 않는다
     keys, block = new_env_settings(have_lines, tpl) if have_lines else ([], b"")
     old = [k for k in OBSOLETE_ENV if any(x.startswith(B(k) + b"=") for x in have_lines)]

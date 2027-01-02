@@ -114,5 +114,38 @@ class BackgroundFlagTest(installed.AgentCase):
         self.assertEqual(self.background(), [])
 
 
+
+class OtherBaseTest(installed.AgentCase):
+    """메인 체크아웃 대신 다른 커밋을 기준으로 한 검증(--base)"""
+
+    def test_base(self):
+        """--base를 주면 그 커밋부터의 범위로 요청을 만들고(--bg도 같음), 그 판정은 그 기준으로만 보임"""
+        self.change("first")
+        base = installed.git(self.work, "rev-parse", "HEAD").strip()
+        head = self.change("second")
+        rid, said = self.requested("V-63", "--bg", "--base", base[:12])
+        self.assertIn("herdr-verify --status --base %s V-63" % base[:12], said)
+        req = self.request(rid)
+        self.assertEqual((req["base"], req["sha"]), (base, head))
+        self.assertIn("git diff %s %s" % (base, head), req["prompt"])
+        self.agent_called(rid, "toolu_b")
+        self.agent_stopped(rid, "toolu_b", "판정: PASS")
+        for flags, said in ((("--base", base), "PASS"), ((), "NONE")):
+            code, out, err = self.judge("V-63", "--status", *flags)
+            self.assertEqual((code, out.split()[0], err), (0, said, ""))
+
+    def test_commit_in_main(self):
+        """메인 체크아웃에 이미 들어간 커밋도 원격 기준을 주면 --bg로 요청을 만듦"""
+        base = installed.git(self.work, "rev-parse", "HEAD").strip()
+        self.change("first")
+        installed.git(self.repo, "merge", "-q", "--ff-only", self.work.name)
+        self.requested("V-63", "--bg", "--base", base)
+
+    def test_unknown_base(self):
+        """없는 커밋을 주면 메인 체크아웃 기준으로 바꾸지 않고 끝 코드 2"""
+        self.change("first")
+        self.assertEqual(self.judge("V-63", "--base", "no-such-commit")[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

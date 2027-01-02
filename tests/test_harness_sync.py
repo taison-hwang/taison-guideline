@@ -115,6 +115,46 @@ class NewSettingsTest(installed.HarnessCase):
         self.assertEqual(self.values("HERDR_MAX_VERIFIERS"), ["HERDR_MAX_VERIFIERS=1"])
 
 
+class MergeModeTest(installed.HarnessCase):
+    """병합 방식 칸(HERDR_MERGE_MODE)"""
+
+    def setUp(self):
+        super().setUp()
+        self.project = self.installed()
+        self.env = self.project / ".agents/harness.env"
+
+    def values(self):
+        return [line for line in lines(self.env) if line.startswith("HERDR_MERGE_MODE=")]
+
+    def after_sync(self, line):
+        """그 줄(None이면 칸 없음)을 두고 sync한 뒤의 칸"""
+        self.env.write_text(re.sub(r"(?m)^HERDR_MERGE_MODE=.*\n", "" if line is None else line + "\n", read(self.env)), encoding="utf-8")
+        self.said = self.harness("sync", self.project)
+        self.harness("sync", self.project)
+        return self.values()
+
+    def test_new_project(self):
+        """새 프로젝트(init)의 병합 방식은 pr"""
+        self.assertEqual(self.values(), ["HERDR_MERGE_MODE=pr"])
+
+    def test_missing(self):
+        """병합 방식 칸이 없던 프로젝트는 sync가 빈 값(auto)으로 붙이고 설명도 함께 붙임. 방식이 바뀌지 않음"""
+        self.assertEqual(self.after_sync(None), ["HERDR_MERGE_MODE="])
+        self.assertIn("HERDR_MERGE_MODE", self.said)
+        rows = lines(self.env)
+        self.assertTrue(rows[rows.index("HERDR_MERGE_MODE=") - 1].startswith("#"))
+
+    def test_empty(self):
+        """병합 방식 칸을 비워 둔 프로젝트는 sync 뒤에도 빈 값"""
+        self.assertEqual(self.after_sync("HERDR_MERGE_MODE="), ["HERDR_MERGE_MODE="])
+
+    def test_chosen(self):
+        """병합 방식을 정한 프로젝트는 sync 뒤에도 그 값"""
+        for mode in "auto", "approve", "user", "pr":
+            with self.subTest(mode):
+                self.assertEqual(self.after_sync("HERDR_MERGE_MODE=" + mode), ["HERDR_MERGE_MODE=" + mode])
+
+
 class BrokenMarkersTest(installed.HarnessCase):
     """AGENTS.md 표시가 어긋나면 sync가 멈추고 글을 지우지 않음"""
 

@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import unittest
 
 import installed_project as installed
@@ -18,6 +19,12 @@ from installed_project import read, wait_until
 
 setUpModule = installed.setUpModule
 SMALL = 4 << 20  # 꽉 채울 tmpfs의 크기
+
+# macOS의 mktemp는 인자가 없으면 TMPDIR보다 사용자 임시 폴더를 먼저 쓴다(man mktemp). 다른 OS는 빈 값
+USER_TEMP = subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip().rstrip("/") if sys.platform == "darwin" else ""
+
+# 인자 없는 mktemp와 TMPDIR을 쓰라고 한 mktemp. TMPDIR 밖에 생긴 파일은 자리와 함께 지워지지 않아 바로 지운다
+MAKE = 'plain=$(mktemp) told=$(mktemp --tmpdir)\n[ "${plain%/*}" = "$TMPDIR" ] || rm -f "$plain"\n'
 
 # 자기 pid를 적고, TERM을 무시한 채 TMPDIR에 파일을 계속 만든다(지운 것은 다시 만든다)
 WRITER = '''import itertools, os, signal, sys, time
@@ -39,6 +46,11 @@ def can_mount():
     return bool(shutil.which("bwrap")) and subprocess.run(probe, stderr=subprocess.DEVNULL).returncode == 0
 
 
+def places(tmp):
+    """TMPDIR이 tmp일 때 MAKE의 두 파일이 생길 폴더. macOS에서는 하네스가 인자 없는 mktemp를 옮기지 못한다"""
+    return USER_TEMP or tmp, tmp
+
+
 def dead_pid():
     child = subprocess.Popen(["true"])
     child.wait()
@@ -46,7 +58,7 @@ def dead_pid():
 
 
 class SeatCase(installed.CheckCase):
-    """검사 명령은 받은 TMPDIR·GOTMPDIR과 mktemp가 만든 경로를 단계 이름과 함께 seen에 적는다"""
+    """검사 명령은 받은 TMPDIR·GOTMPDIR과 MAKE가 만든 두 경로를 단계 이름과 함께 seen에 적는다"""
     ROLE, CACHE = "worker-3", "cache"
 
     def setUp(self):
@@ -61,11 +73,11 @@ class SeatCase(installed.CheckCase):
         self.work = self.worktree("work")
 
     def step(self, name, then="true"):
-        script = self.write("step-%s.sh" % name, 'printf "%%s\\n" "%s $TMPDIR $GOTMPDIR $(mktemp)" >>"%s"\n%s\n' % (name, self.seen_log, then))
+        script = self.write("step-%s.sh" % name, MAKE + 'printf "%%s\\n" "%s $TMPDIR $GOTMPDIR $plain $told" >>"%s"\n%s\n' % (name, self.seen_log, then))
         return '"bash %s"' % script
 
     def seen(self):
-        """단계 이름 → (TMPDIR, GOTMPDIR, mktemp가 만든 경로)"""
+        """단계 이름 → (TMPDIR, GOTMPDIR, MAKE가 만든 두 경로)"""
         rows = [line.split(" ") for line in read(self.seen_log).splitlines()] if self.seen_log.exists() else []
         return {row[0]: tuple(row[1:]) for row in rows}
 
@@ -77,8 +89,9 @@ class SeatCase(installed.CheckCase):
         seen = self.seen()
         self.assertEqual(sorted(seen), sorted(steps))
         self.assertEqual(len({row[0] for row in seen.values()}), 1, seen)
-        for tmp, go, made in seen.values():
-            self.assertEqual((tmp, os.path.dirname(made)), (go, tmp))
+        for tmp, go, plain, told in seen.values():
+            self.assertEqual(tmp, go)
+            self.assertEqual((os.path.dirname(plain), os.path.dirname(told)), places(tmp))
             self.assertRegex(tmp, r"\A%s/%s\.[0-9]+\.[^./]+\Z" % (re.escape(str(self.seats)), self.ROLE))
         self.assertEqual(self.left(), [])
         self.assertEqual(os.listdir(str(self.mine)), ["keep"])
@@ -139,7 +152,7 @@ class CommandsTest(SeatCase):
         self.assertEqual(self.check()[0], 0)
         seen = self.seen()
         self.assertEqual({row[:2] for row in seen.values()}, {(str(self.mine), str(self.mine))})
-        self.assertEqual({os.path.dirname(row[2]) for row in seen.values()}, {str(self.mine)})
+        self.assertEqual({(os.path.dirname(row[2]), os.path.dirname(row[3])) for row in seen.values()}, {places(str(self.mine))})
         self.assertFalse(self.seats.parent.exists())
 
 
@@ -356,15 +369,16 @@ class VerifyTest(installed.TimedVerifyCase):
         self.seen = self.tmp / "seen"
         tool = self.agent / "bin/codex"
         tool.rename(self.agent / "codex-real")
-        tool.write_text('#!/usr/bin/env bash\nprintf "%%s\\n" "$TMPDIR" "${GOTMPDIR-}" "$(mktemp)" >"%s"\nexec "%s" "$@"\n'
+        tool.write_text('#!/usr/bin/env bash\n' + MAKE + 'printf "%%s\\n" "$TMPDIR" "${GOTMPDIR-}" "$plain" "$told" >"%s"\nexec "%s" "$@"\n'
                         % (self.seen, self.agent / "codex-real"), encoding="utf-8")
         tool.chmod(0o755)
         self.env["TMPDIR"] = str(self.tmp)
         self.settings(HERDR_RUN_TMP="1")
 
     def assert_seat(self):
-        tmp, go, made = read(self.seen).splitlines()
-        self.assertEqual((os.path.dirname(tmp), go, os.path.dirname(made)), (str(self.seats), tmp, tmp))
+        tmp, go, plain, told = read(self.seen).splitlines()
+        self.assertEqual((os.path.dirname(tmp), go), (str(self.seats), tmp))
+        self.assertEqual((os.path.dirname(plain), os.path.dirname(told)), places(tmp))
         self.assertRegex(os.path.basename(tmp), r"\A%s\.[0-9]+\.[^./]+\Z" % self.ROLE)
         self.assertEqual(os.listdir(str(self.seats)), [])
         return tmp
@@ -411,7 +425,7 @@ class VerifyTest(installed.TimedVerifyCase):
         self.settings(HERDR_RUN_TMP="")
         self.change("PASS")
         self.assertEqual(self.judge("T-1")[0], 0)
-        tmp, go, _ = read(self.seen).splitlines()
+        tmp, go, _, _ = read(self.seen).splitlines()
         self.assertEqual((tmp, go), (str(self.tmp), self.env.get("GOTMPDIR", "")))
         self.assertNotIn("임시 파일", self.prompt())
         self.assertFalse(self.seats.parent.exists())

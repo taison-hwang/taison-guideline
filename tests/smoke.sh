@@ -135,7 +135,7 @@ mkdir -p "$P/.agents/skills/my-own"; echo x >"$P/.agents/skills/my-own/SKILL.md"
 set_env '/^HERDR_VERIFY_MAX_ROUNDS=/d; /^HERDR_CHECK_SKIP_PATHS=/d' "$P/.agents/harness.env"
 "$ROOT/bin/harness" sync "$P" >/dev/null
 # 관문 시험은 검증자 없이 .txt를 바꾸므로 코드 변경 검증(HERDR_VERIFY_CODE)을 끄고, 독립 검증 절에서만 켠다
-set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/' "$P/.agents/harness.env"
+set_env 's/^HERDR_VERIFY_CODE=.*/HERDR_VERIFY_CODE=0/; s/^HERDR_MERGE_MODE=.*/HERDR_MERGE_MODE=/' "$P/.agents/harness.env"
 
 echo "== 잠금(flock 없이 mkdir)"
 py_tests "$ROOT/tests/test_lock.py"
@@ -533,8 +533,11 @@ HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_usage_errors.py"
 echo "== Orchestrator 역할 경계(role-guard)"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_role_guard.py"
 
-echo "== 병합 방식(HERDR_MERGE_MODE: auto·approve·user)"
+echo "== 병합 방식(HERDR_MERGE_MODE: auto·approve·user·pr)"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_merge_mode.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_pr_review.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_pr_guard.py"
+HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_state_docs.py"
 HERDR_TEST_PROJECT="$P" py_tests "$ROOT/tests/test_role_audit.py"
 
 check "[S-H] 실패 이벤트의 소유권·단일성·기존 자원 보존" "python3 -B '$ROOT/tests/test_verify_agent_lifecycle.py'"
@@ -542,7 +545,7 @@ check "세션 종료 보고 전달(herdr-end-report·herdr-tell --project)" "pyt
 check "시간 제한·뒤 작업 떼기의 끝 코드·묶음·신호 계약(herdr-timeout·herdr-detach)" "python3 -B '$ROOT/tests/test_process_tools.py' >/dev/null 2>&1"
 # 위에서 따로 부른 것과, 리팩터링 전부터 실패하는 test_verify_agent_client.py(docs/reviews/2026-12-19-refactor-review.md I-9)를 뺀 나머지
 for t in "$ROOT"/tests/test_*.py; do
-  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_worker_quota.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_errored.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_end_report.py|test_process_tools.py|test_verify_agent_client.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_view_anchor.py|test_view_grid.py|test_view_rearrange.py|test_watch_restart.py|test_watch_waiting.py|test_watch_ensure.py|test_watch_silence.py|test_herdr_scope.py|test_watch_poll_switch.py|test_commander_input.py|test_watch_poll_sending.py|test_watch_poll_transcript.py) continue ;; esac
+  case "${t##*/}" in test_affected_check.py|test_background_check.py|test_bash_guard.py|test_call_contract.py|test_check_gate.py|test_check_inherit.py|test_check_stages.py|test_claude_assets.py|test_claude_limit.py|test_clean_arguments.py|test_clear_waits.py|test_closed_output.py|test_codex_limit.py|test_commander_input.py|test_compact_recovery.py|test_context_signal.py|test_disk_guard.py|test_edit_check.py|test_end_report.py|test_existing_project.py|test_flow_report.py|test_foreign_repo_gate.py|test_guard_kill.py|test_harness_inbox.py|test_harness_sync.py|test_heavy_queue.py|test_herdr_detach.py|test_herdr_scope.py|test_herdr_timeout.py|test_korean_in_shell.py|test_light_work.py|test_lock.py|test_merge_mode.py|test_pr_guard.py|test_pr_review.py|test_process_tools.py|test_project_guides.py|test_received_orders.py|test_report_delivery.py|test_report_target.py|test_role_audit.py|test_role_guard.py|test_role_guides.py|test_session_launcher.py|test_state_docs.py|test_sync_adopt.py|test_turn_report.py|test_usage_errors.py|test_usage_ledger.py|test_verify_agent_age.py|test_verify_agent_background.py|test_verify_agent_calls.py|test_verify_agent_client.py|test_verify_agent_errored.py|test_verify_agent_expired.py|test_verify_agent_fallback.py|test_verify_agent_gate.py|test_verify_agent_handback.py|test_verify_agent_lifecycle.py|test_verify_agent_new_patch.py|test_verify_agent_open_check.py|test_verify_agent_overlap.py|test_verify_agent_reclaim.py|test_verify_agent_request.py|test_verify_agent_sent_back.py|test_verify_agent_unavailable.py|test_verify_agent_verdicts.py|test_verify_cancel.py|test_verify_descendants.py|test_verify_fallback.py|test_verify_gate.py|test_verify_integrity.py|test_verify_light_work.py|test_verify_no_verdict.py|test_verify_same_report.py|test_verify_time_limit.py|test_view_anchor.py|test_view_grid.py|test_view_rearrange.py|test_watch_ensure.py|test_watch_poll_sending.py|test_watch_poll_switch.py|test_watch_poll_transcript.py|test_watch_restart.py|test_watch_silence.py|test_watch_waiting.py|test_worker_quota.py) continue ;; esac
   check "단위 시험 ${t##*/}" "python3 -B '$t' >/dev/null 2>&1"
 done
 check "저장소 전체 링크" "python3 -I '$ROOT/core/skills/writing-project-docs/scripts/check_md_links.py' '$ROOT/README.md' '$ROOT/core' '$ROOT/docs' '$ROOT/templates' >/dev/null"

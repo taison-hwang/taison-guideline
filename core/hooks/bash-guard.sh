@@ -12,6 +12,8 @@
 #   하네스 세션(HERDR_PROJECT)이 무거운 명령(브라우저 e2e, 전체 테스트·빌드)을 herdr-queue 밖에서 실행: 대기열과 메모리 가드를
 #     거치지 않아 여러 세션의 실행이 겹치고 OOM으로 세션·GNOME이 함께 죽는다(2026-11-29~30 oomd 기록 9건). 실행할 스크립트
 #     파일(bash x.sh, ./x.sh)의 본문도 본다. HERDR_HEAVY_GUARD=0(환경 또는 harness.env)이면 보지 않는다
+#   병합 방식 pr에서 워커·Orchestrator가 직접 하는 승인·병합·기본 브랜치 push·강제 push(herdr_prguard.py): 리뷰받은 커밋만
+#     기본 브랜치에 들어가게 herdr-review만 한다
 # 따옴표 안 글자와 히어독 본문은 보지 않는다. 명령을 읽지 못하면 막지 않는다.
 # 이름은 설치된 프로젝트의 hook 설정이 부르는 경로라 .sh를 그대로 둔다.
 import json
@@ -22,6 +24,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
 import herdr_lib as h  # noqa: E402
+import herdr_prguard  # noqa: E402
 
 h.shell_stdio()
 
@@ -188,6 +191,14 @@ def heavy_run(plain, cwd):
     return ""
 
 
+def direct_merge(cmd, cwd):
+    """병합 방식 pr에서 직접 하지 않는 승인·병합·push면 그 까닭, 아니면 빈 값"""
+    if os.environ.get("HERDR_ROLE", "commander") in ("", "commander"):
+        return ""
+    why = herdr_prguard.reason(cmd, cwd or h.pwd())
+    return why if why and h.merge_mode(h.ENV_FILE, quiet=True, timeout=5) == "pr" else ""
+
+
 def main():
     d = h.hook_input()
     # Codex는 셸 도구 이름을 확인하지 못해 matcher 없이 등록한다. patch 본문은 명령이 아니다.
@@ -222,6 +233,11 @@ def main():
     if any("--json" not in m.group(0) for line in plain.split("\n") for m in READ_JQ.finditer(line)):
         deny("화면 읽기(herdr pane read, hc read)는 평문을 낸다. jq로 파싱하지 않는다. 구조화된 값이 필요하면 hc read --json, "
              "hc get <t> --json, herdr pane get·process-info --pane <ID>(JSON)를 쓴다. 인자와 출력 형식은 <명령> --help로 확인한다.")
+
+    why = direct_merge(cmd, h.jq_text(d.get("cwd")))
+    if why:
+        deny(why + ". 병합 방식이 pr라 PR의 승인·병합은 herdr-review만 한다. 워커가 작업 브랜치를 git push -u origin <브랜치>로 올리고 "
+             "gh pr create로 PR을 연 뒤 herdr-review <작업 ID>를 부르면 리뷰·승인·최종 검토·병합까지 한다.")
 
     if heavy_guard_on() and "herdr-queue" not in plain:
         hit = heavy_run(plain, h.jq_text(d.get("cwd")))

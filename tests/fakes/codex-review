@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""PR 리뷰를 맡는 가짜 codex. 부른 인자·폴더·환경을 @DIR@/codex.log에, 받은 지시를 @DIR@/prompt.last에 남긴다.
+@DIR@/codex.json의 칸: verdict(적을 판정. APPROVE면 승인 틀, SILENT면 판정 없이 끝 코드 1, 한 줄에 둘을 적으면 그대로 적는다), finding(판정 뒤에 붙일 글),
+record(기록 파일에 그대로 적을 글. verdict·finding 대신 쓴다. null이면 쓰지 않는다), last(마지막 메시지. 없으면 APPROVE일 때만 승인 틀을 쓴다. null이면 쓰지 않는다.
+두 글의 @OK@는 승인 틀, @SHA@는 리뷰하는 커밋으로 바꾼다),
+model·effort(세션 기록에 남길 값. 없으면 받은 인자, null이면 그 줄을 남기지 않는다), sleep(판정 전에 잘 초), run(판정 전에 돌릴 셸 명령)"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+DIR = Path("@DIR@")
+args = sys.argv[1:]
+plan = json.loads((DIR / "codex.json").read_text(encoding="utf-8"))
+prompt = sys.stdin.read()
+(DIR / "prompt.last").write_text(prompt, encoding="utf-8")
+head = subprocess.run(["git", "rev-parse", "HEAD"], stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
+with open(DIR / "codex.log", "a", encoding="utf-8") as log:
+    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "head": head, "env": dict(os.environ)}, ensure_ascii=False) + "\n")
+
+
+def given(*names):
+    return next((args[i + 1] for i, a in enumerate(args[:-1]) if a in names), "")
+
+
+session = "01a2b362-32f8-7e41-9880-%012d" % os.getpid()
+sys.stderr.write("--------\nsession id: %s\n--------\n" % session)
+folder = Path(os.environ["CODEX_HOME"]) / "sessions/2026/12/27"
+folder.mkdir(parents=True, exist_ok=True)
+model, effort = plan.get("model", given("-m")), plan.get("effort", given("--effort"))
+rows = [{"type": "session_meta", "payload": {"id": session}}]
+if effort is not None:
+    rows.append({"type": "turn_context", "payload": {"model": given("-m"), "effort": effort}})
+if model is not None:
+    rows.append({"type": "token_usage_record", "payload": {"model": model}})
+(folder / ("rollout-2026-12-27T00-00-00-%s.jsonl" % session)).write_text("".join(json.dumps(r) + "\n" for r in rows))
+if plan.get("run"):
+    subprocess.run(["bash", "-c", plan["run"]], check=True)
+time.sleep(plan.get("sleep", 0))
+if plan["verdict"] == "SILENT":
+    sys.stderr.write("ERROR: The model is not supported\n")
+    sys.exit(1)
+if plan["verdict"] == "APPROVE":
+    written, last = "@OK@\n" + ("\n%s\n" % plan["finding"] if "finding" in plan else ""), "@OK@"
+else:
+    written, last = "판정: %s\n\n%s\n" % (plan["verdict"], plan.get("finding", "- 항목 결과")), None
+ok = "판정: APPROVE\n커밋: @SHA@\n막을 것과 조건이 없고, 남길 의견도 없다."
+for path, text in (os.environ["HERDR_VERIFY_RECORD"], plan.get("record", written)), (given("-o"), plan.get("last", last)):
+    if text is not None:
+        Path(path).write_bytes(text.replace("@OK@", ok).replace("@SHA@", head).encode("utf-8"))
