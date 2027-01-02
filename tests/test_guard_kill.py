@@ -209,7 +209,7 @@ class QueueCancelTest(unittest.TestCase):
     def start_all(self):
         """ra의 실행 하나와 대기 하나 사이에 다른 프로젝트의 ra와 같은 프로젝트의 rb를 끼운다"""
         mine = self.start("실행", "demo", "ra", "aaa")
-        others = [self.start("대기", "other", "ra", "bbb"), self.start("대기", "demo", "rb", "ccc")]
+        others = [self.start("실행", "other", "ra", "bbb"), self.start("대기", "demo", "rb", "ccc")]
         return [mine, self.start("대기", "demo", "ra", "ddd")], others
 
     def cancel(self):

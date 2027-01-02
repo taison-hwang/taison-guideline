@@ -40,12 +40,15 @@ class ScopeTest(QueueCase):
 
     def test_supersede로_넣은_줄이라도_다른_역할과_다른_프로젝트의_줄은_남는다(self):
         holder, _ = self.hold()
+        other_holder = self.start("other-h", self.old, "sleep", "60", extra=("--project", "q"))
+        self.wait_ticket("other-h", "run")
         other_role = self.start("worker-1", self.old, "true", extra=("--supersede",), cwd=self.work)
         other_project = self.start("merged", self.old, "true", extra=("--supersede", "--project", "q"), cwd=self.work)
-        wait_until(lambda: len(self.tickets()) == 3)
+        self.assertTrue(wait_until(lambda: len(self.tickets()) == 4))
         newer = self.supersede()
-        wait_until(lambda: len(self.tickets()) == 4)
+        self.assertTrue(wait_until(lambda: len(self.tickets()) == 5))
         holder.terminate()
+        other_holder.terminate()
         self.assertEqual([self.end(p)[0] for p in (other_role, other_project, newer)], [0, 0, 0])
 
     def test_표에_넣은_길이_없는_옛_판의_줄은_거두지_않는다(self):

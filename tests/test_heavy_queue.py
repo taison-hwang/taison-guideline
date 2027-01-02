@@ -81,6 +81,27 @@ class OrderTest(QueueCase):
         self.release(self.hold("a"), self.wait_in_line("b", 1))
         self.assertEqual(self.order(), ["a", "a-end", "b"])
 
+    def test_other_project_does_not_wait(self):
+        """다른 프로젝트의 줄이 돌거나 기다려도 기다리지 않고, 그 줄을 세지 않음"""
+        runs = self.hold("a"), self.wait_in_line("b", 1)
+        other = self.run_shell("a", "echo other >>'%s'; %s" % (self.order_log, until_exists(self.gate)), HERDR_PROJECT="other")
+        wait_until("다른 프로젝트가 돎", lambda: "other" in self.order() or "번째로 기다린다" in other.err)
+        self.assertEqual(self.order(), ["a", "other"], other.err)
+        self.assertEqual(self.queue("ahead", HERDR_PROJECT="other"), "1\n")
+        self.assertEqual(self.queue("ahead"), "2\n")
+        self.release(*runs, other)
+
+    def test_same_project_waits_beside_another(self):
+        """다른 프로젝트의 줄이 함께 돌아도 같은 프로젝트의 줄은 차례로"""
+        other = self.run_shell("a", "echo other >>'%s'; %s" % (self.order_log, until_exists(self.gate)), HERDR_PROJECT="other")
+        wait_until("다른 프로젝트가 돎", lambda: "other" in self.order())
+        runs = self.hold("a"), self.wait_in_line("b", 1)
+        wait_until("순번을 알림", lambda: "번째로 기다린다" in runs[1].err)
+        self.assertIn("1번째로 기다린다 · 앞: demo/a 실행", runs[1].err)
+        self.assertNotIn("other/", runs[1].err)
+        self.release(*runs, other)
+        self.assertEqual(self.order(), ["other", "a", "a-end", "b"])
+
     def test_tells_position(self):
         """기다리는 동안 순번과 앞 검사를 알림"""
         holder, waiting = self.hold("a"), self.wait_in_line("b", 1)
